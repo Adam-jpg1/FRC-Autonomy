@@ -24,6 +24,7 @@ per-cycle ground-truth timeline used by the evaluation).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -102,8 +103,24 @@ def visible_set(pose, targets, others, hfov):
     return out
 
 
+def _wall_stats(ms, deadline_ms, stats):
+    """Whole navigator.plan() wall time measured by the engine (this container,
+    not the Jetson).  Used when decisions run on frozen clocks."""
+    xs = sorted(ms)
+    q = lambda p: round(xs[min(len(xs) - 1, int(p * len(xs)))], 3) if xs else None
+    return {"planning_cycles": len(xs), "cycle_plan_ms_p50": q(0.5), "cycle_plan_ms_p95": q(0.95),
+            "cycle_plan_ms_max": round(xs[-1], 3) if xs else None,
+            "deadline_misses": sum(1 for v in xs if v > deadline_ms), "crossing_switches": stats.get("crossing_switches"),
+            "timing": "engine-measured navigator.plan() wall time on this container; decisions used frozen clocks"}
+
+
 def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, impl_label: str = "current",
-        crossing_mode: Optional[str] = None) -> Dict[str, Any]:
+        crossing_mode: Optional[str] = None, substeps: int = 1,
+        overrides: Optional[Dict[str, Any]] = None, deterministic_planning: bool = True) -> Dict[str, Any]:
+    """``substeps``: physics sub-steps per 20 ms control cycle (contacts are checked
+    at every sub-step; the decision code still runs once per cycle).  1 = the normal
+    suite.  ``overrides``: dotted config overrides that define an implementation
+    variant (e.g. ``{"navigation.unseen_guard_policy": "stop_look"}``)."""
     root = _import_impl(impl_root)
     from frc_perception.app import PerceptionApp
     from frc_perception.config import load_config
@@ -133,7 +150,7 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
     cfg.navigation.search_point_field = None
     if crossing_mode:
         cfg.navigation.crossing_mode = crossing_mode
-    for dotted, value in sc.cfg.items():
+    for dotted, value in list(sc.cfg.items()) + list((overrides or {}).items()):
         obj = cfg
         parts = dotted.split(".")
         for p in parts[:-1]:
@@ -165,6 +182,7 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
     app.start_trace(synchronous=True)
 
     plant_accel = max(cfg.navigation.max_accel_mps2, cfg.navigation.max_decel_mps2)
+    own_r = cfg.navigation.own_robot_radius_m
     plant = RobotPlant(cfg.navigation.drive_profile, *sc.start, max_accel_mps2=plant_accel,
                        max_alpha_radps2=cfg.navigation.max_alpha_radps2)
     history: deque = deque(maxlen=500)
@@ -230,11 +248,32 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
                 role=ObjectRole.GAME_PIECE if is_fuel else ObjectRole.UNKNOWN,
                 confidence=0.85, x_robot_m=rng_m * math.cos(bb), y_robot_m=rng_m * math.sin(bb),
                 range_m=rng_m, bearing_rad=bb, quality=0.9, frame_sequence=frame, alliance_hint="unknown"))
-        obs_sig[0] = hash(tuple((o.class_name, round(o.x_robot_m, 4), round(o.y_robot_m, 4), round(o.timestamp, 4))
-                                for o in out))
+        # Stable across processes (Python's hash() of strings is randomized per process,
+        # which made every pair of runs look different from the first cycle).
+        obs_sig[0] = hashlib.sha1(repr(tuple((o.class_name, round(o.x_robot_m, 4), round(o.y_robot_m, 4),
+                                               round(o.timestamp - T0, 4)) for o in out)).encode()).hexdigest()[:12]
         return out
 
     obs_sig = [0]
+    # Deterministic planning: the A* search is bounded by its expansion budget
+    # only, not by the wall-clock deadline, so a run's decisions do not depend
+    # on how loaded this machine is (24 runs on 4 CPUs changed routes).  The
+    # navigator still MEASURES planning time and deadline misses on its own
+    # clock; those are this container's timings, not the Jetson's.
+    wall_plan = []   # engine-measured wall time of every navigator.plan() call (ms)
+    deadline_ms = float(getattr(app.navigator.cfg, "planning_deadline_s", 0.02)) * 1000.0
+    if deterministic_planning and hasattr(app.navigator, "planner"):
+        app.navigator.planner.clock = lambda: 0.0
+        app.navigator.clock = lambda: 0.0
+        _plan = app.navigator.plan
+
+        def timed_plan(*a, **k):
+            t_0 = time.perf_counter()
+            try:
+                return _plan(*a, **k)
+            finally:
+                wall_plan.append((time.perf_counter() - t_0) * 1000.0)
+        app.navigator.plan = timed_plan
     app.synthetic_observations = "tools/stress: ground truth projected into the camera FOV (occlusion, seeded noise)"
     app._range_results = lambda results, now: observe(now)
 
@@ -306,7 +345,18 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
         fb_queue.append(out.feedback(t - RIO_OFFSET))
         if len(fb_queue) > deg.get("feedback_delay_cycles", 0):
             nt.receiver_feedback = fb_queue.popleft()
-        plant.step((out.left_x, out.left_y, out.right_x), cfg.controller, DT)
+        sub_clear = None
+        if substeps <= 1:
+            plant.step((out.left_x, out.left_y, out.right_x), cfg.controller, DT)
+        else:
+            for j in range(substeps):
+                plant.step((out.left_x, out.left_y, out.right_x), cfg.controller, DT / substeps)
+                ts = rel(t) + DT * (j + 1) / substeps
+                for a in sc.actors:
+                    ax, ay = a.pos(ts)
+                    c = math.hypot(ax - plant.x, ay - plant.y) - own_r - a.radius_m
+                    if sub_clear is None or c < sub_clear[0]:
+                        sub_clear = (round(c, 5), a.name, round(ts, 4))
 
         # simulated intake, scorer and other robots' intakes
         state = routine.status.state if routine else None
@@ -375,10 +425,16 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
                         bool(tr.get("confirmed", True))]
                        for tr in snap["tracks"] if tr["kind"] == "robot"],
             "fuel_tracks": sum(1 for tr in snap["tracks"] if tr["kind"] != "robot"),
-            "plan_ms": navd.get("planning_ms"), "deadline_missed": bool(navd.get("deadline_missed")),
+            "plan_ms": (round(wall_plan[-1], 3) if wall_plan else None) if deterministic_planning else navd.get("planning_ms"),
+            "deadline_missed": (bool(wall_plan) and wall_plan[-1] > deadline_ms) if deterministic_planning
+            else bool(navd.get("deadline_missed")),
             "cands": [[c.get("key"), round(c.get("desirability") or 0.0, 3), c.get("rejected") or "",
                        bool(c.get("selected"))] for c in (navd.get("candidates") or [])][:8],
         }
+        if sub_clear is not None:
+            row["sub_clear"] = list(sub_clear)
+        if navd.get("unseen_guard"):
+            row["guard"] = navd["unseen_guard"]
         if path != prev_path:
             row["path"] = path
             prev_path = path
@@ -402,7 +458,7 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
     raw = {
         "case": sc.case, "family": sc.family, "seed": seed, "impl": impl_label,
         "crossing_mode": cfg.navigation.crossing_mode, "impl_root": app.header["scenario"]["impl_root"],
-        "dt": DT, "duration_s": sc.duration_s, "done_at": done_at,
+        "dt": DT, "substeps": substeps, "overrides": overrides or {}, "deterministic_planning": deterministic_planning, "duration_s": sc.duration_s, "done_at": done_at,
         "outcome": ("done" if done_at is not None else "timeout"),
         "routine_failed": bool(routine is not None and routine.status.state == "FAILED"),
         "pickups": pickups, "scores": scores, "events": events,
@@ -413,8 +469,9 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
         "hfov_rad": hfov, "cam_range_m": CAM_RANGE_M,
         "actors": {a.name: {"radius_m": a.radius_m, "role": a.role, "a_max": a.a_max} for a in sc.actors},
         "field": sc.field, "task": sc.task, "start": list(sc.start),
-        "planning": {k2: stats.get(k2) for k2 in ("planning_cycles", "cycle_plan_ms_p50", "cycle_plan_ms_p95",
-                                                  "cycle_plan_ms_max", "deadline_misses", "crossing_switches")},
+        "planning": ({k2: stats.get(k2) for k2 in ("planning_cycles", "cycle_plan_ms_p50", "cycle_plan_ms_p95",
+                                                   "cycle_plan_ms_max", "deadline_misses", "crossing_switches")}
+                     if not deterministic_planning else _wall_stats(wall_plan, deadline_ms, stats)),
         "wall_s": round(time.perf_counter() - wall0, 2),
         "timeline": timeline,
     }
@@ -431,8 +488,21 @@ def main() -> int:
     ap.add_argument("--impl-root", default=None)
     ap.add_argument("--impl-label", default="current")
     ap.add_argument("--crossing-mode", default=None)
+    ap.add_argument("--substeps", type=int, default=1, help="physics sub-steps per control cycle")
+    ap.add_argument("--wallclock-planning", action="store_true",
+                    help="let the planner's wall-clock deadline cut searches (load-dependent; default off)")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=JSON",
+                    help="config override, e.g. navigation.unseen_guard_policy='\"stop_look\"'")
     a = ap.parse_args()
-    raw = run(a.case, a.seed, a.out, a.impl_root, a.impl_label, a.crossing_mode)
+    ov = {}
+    for kv in a.set:
+        k, _, v = kv.partition("=")
+        try:
+            ov[k] = json.loads(v)
+        except ValueError:
+            ov[k] = v
+    raw = run(a.case, a.seed, a.out, a.impl_root, a.impl_label, a.crossing_mode, a.substeps, ov,
+              deterministic_planning=not a.wallclock_planning)
     print(json.dumps({"case": raw["case"], "outcome": raw["outcome"], "done_at": raw["done_at"],
                       "wall_s": raw["wall_s"], "cycles": len(raw["timeline"])}))
     return 0

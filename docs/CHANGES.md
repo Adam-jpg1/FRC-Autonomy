@@ -160,3 +160,56 @@ in `benchmarks/failing_replays.json`.
 
 Display: the inspector shows the guard's reason in the status line; the
 stress replays add event jumps and the pinned-prediction comparison.
+
+## Lost-robot response and honest benchmarking (after `5d1924c`)
+
+**Behaviour (rover and competition robot).**
+* `navigation.unseen_guard_policy` (new, default `"risk"`). In 5d1924c every
+  robot that left the camera's view near our route made the rover stop and
+  turn to look (`"stop_look"`, still selectable). The risk policy compares the
+  lost robot's plausible area with OUR stopping envelope at the same instant:
+  - plausible area at time τ after it was last seen: a disc centred on its last
+    estimate moved by its last velocity, radius = robot radius +
+    min(½·a·τ², (v_max + |v_last|)·τ, max_reach);
+  - our stopping envelope: the current route at a candidate speed held for
+    `unseen_guard_latency_s` + one cycle, then braking at `max_decel_mps2`;
+  - options, fastest first: continue, slow while progressing (largest cap that
+    keeps `unseen_guard_margin_m`), look while moving (holonomic only), a
+    clear detour around the area, else stop and turn to look;
+  - if the area can reach us even if we brake now, stopping is no protection:
+    the rover keeps the fastest speed whose envelope is never closer to the
+    area than braking would be at the same instant. If we are already inside
+    the area, only motion that never closes on it is allowed.
+  It is re-evaluated every cycle (same-cycle response to an imminent conflict)
+  and uses only tracker output plus stated assumptions; never ground truth.
+* New assumptions (all unverified, `docs/HARDWARE_BRINGUP.md` rows 28–30):
+  `unseen_robot_accel_mps2` 3.0, `unseen_guard_latency_s` 0.10,
+  `unseen_guard_margin_m` 0.10, `unseen_guard_speed_fractions`.
+* Decision records gain `navigation.stopping` (our stopping envelope and its
+  basis) and, for the risk policy, `unseen_guard.options / regions /
+  envelope / action`. Additive keys only.
+* Fixed while developing (never committed): an edit had swallowed the
+  `vx is None` check, so an obstacle inside the stopping distance did not
+  hard-stop. Regression test:
+  `test_obstacle_inside_stopping_distance_still_hard_stops_with_the_risk_guard`.
+
+**Benchmark (tools/stress).**
+* Decisions now run on frozen clocks: the A* search and the navigator's
+  per-cycle budget stop on their expansion budget, not on wall-clock time. 24
+  simulations on 4 CPUs previously changed routes (wait:slow_leader at 5d1924c
+  flipped between a contact and 0.48 m clearance). `navigator.plan()` time is
+  measured by the engine and reported as this container's timing.
+* Every physical contact fails a run, including a robot driving into our
+  stopped rover and robots the camera never saw. The scorecard reports three
+  independent results: physical outcome (contacts, minimum signed clearance and
+  its time), observability (never seen / seen then lost / in view) and planner
+  response (drove into it / struck while moving / struck while stopped). Runs
+  within 0.02 m of contact are re-run with 10 physics sub-steps; both results
+  are shown.
+* Restart delay is split into visibility, track memory, planner, actuation and
+  motion, and every stop of ≥ 1 s gets a "Why are we still stopped?" moment.
+* Blind-side cases: `lost_never_reacquired`, `reacquired` (genuine re-entry),
+  `never_seen_passes`, `side_entry`, and the labelled CONTROL
+  `side_unavoidable`. The original `reenter` manifest and the original
+  occlusion geometry (`occlusion_v1:…`) are kept, unchanged, as preserved
+  failing replays (`benchmarks/failing_replays.json`).

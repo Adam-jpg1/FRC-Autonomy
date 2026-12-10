@@ -116,6 +116,72 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
   check("compare: 'Pin predictions' pins both panes at the same T", pinBoth.length === 2 && pinBoth.every(v => v !== null) && Math.abs(pinBoth[0] - pinBoth[1]) < 0.021, pinBoth);
   if (shots) await page.screenshot({ path: path.join(shots, "compare.png") });
 
+  // ---------------------------------------------------------------- "Why are we still stopped?"
+  const focus = results_json.focus || [];
+  const trap = focus.find(f => f.case === "trap:top_opens");
+  const trapB = (results_json.gallery.find(c => c.case === "trap:top_opens") || { runs: {} }).runs["current@5d1924c"];
+  if (trapB && trapB.replay) {
+    const why = (trapB.events || []).filter(e => e.kind === "why_stopped" && e.why && e.why.open_t !== null);
+    const w = why[why.length - 1] || (trapB.events || []).find(e => e.kind === "why_stopped");
+    await page.goto("file://" + trapB.replay + `#t=${w ? w.t : 0}`);
+    await ready();
+    const def = await page.evaluate(() => getComputedStyle(document.getElementById("whypanel")).display);
+    check("why-stopped: overlay is OFF in the default Drive view", def === "none", def);
+    // jump through the event selector, as a user would
+    const wj = await page.evaluate(() => {
+      const sel = document.getElementById("evkind"); const has = !!sel.querySelector('option[value="why_stopped"]');
+      sel.value = "why_stopped"; window.__inspector.go(0); document.getElementById("evnext").click();
+      const p = document.getElementById("whypanel");
+      return { has, on: getComputedStyle(p).display !== "none", text: p.textContent };
+    });
+    check("why-stopped: 'Why are we still stopped?' is a jump target and turns the overlay on", wj.has && wj.on, { has: wj.has, on: wj.on });
+    await page.evaluate(t => window.__inspector.seekTime(t), w.t);
+    const txt = await page.evaluate(() => document.getElementById("whypanel").textContent);
+    const need = ["stop reason", "robots remembered", "last seen", "stopping envelope", "best rejected alternative",
+                  "route physically open", "HINDSIGHT", "observations supported a route", "receiver applied", "earliest feasible restart", "track memory"];
+    const miss = need.filter(k => !txt.includes(k));
+    check("why-stopped: panel shows last sighting + age, envelope, rejected alternative, restart timings (hindsight labelled)", miss.length === 0, miss.length ? miss : txt.slice(0, 160));
+    if (shots) await page.screenshot({ path: path.join(shots, "why_stopped.png") });
+  } else check("why-stopped: trap:top_opens B replay exists", false);
+  // before / after pages: synchronized, overlay on via #why=1
+  const ba = focus.filter(f => f.before_after);
+  check("before/after: slow leader, trap restart and reversal have synchronized before/after pages",
+        ["wait:slow_leader", "trap:top_opens", "three_futures:reverses"].every(c => ba.some(f => f.case === c)), ba.map(f => f.case));
+  const sl = ba.find(f => f.case === "wait:slow_leader");
+  if (sl) {
+    await page.goto("file://" + sl.before_after + "#why=1");
+    await page.waitForFunction(() => window.__compare && window.__compare.L && window.__compare.R, null, { timeout: 20000 });
+    await page.evaluate(t => window.__compare.seek(t), 5.0);
+    await page.waitForTimeout(400);
+    const st = await page.evaluate(() => ({ T: window.__compare.T, L: window.__compare.L.t, R: window.__compare.R.t,
+      jumps: [...document.querySelectorAll("#ev option")].map(o => o.textContent).filter(t => t.startsWith("★")),
+      names: [document.getElementById("lname").textContent, document.getElementById("rname").textContent] }));
+    check("before/after: both panes at the same simulation time", Math.abs(st.L - 5.0) < 0.021 && Math.abs(st.R - 5.0) < 0.021, st);
+    check("before/after: labelled before (B) / after (C) with a 'first different decision' jump", /before/.test(st.names[0]) && /after/.test(st.names[1]) && st.jumps.some(j => /first different decision/.test(j)), st);
+    const wp = [];
+    for (const f of page.frames().filter(f => f !== page.mainFrame()))
+      wp.push(await f.evaluate(() => !!(window.__inspector && document.getElementById("whypanel").classList.contains("on"))));
+    check("before/after: #why=1 turns the overlay on in both panes", wp.length === 2 && wp.every(Boolean), wp);
+    if (shots) await page.screenshot({ path: path.join(shots, "before_after_slow_leader.png") });
+  }
+  if (sl && sl.a_vs_b) {
+    await page.goto("file://" + sl.a_vs_b + `#t=${Math.max(0, sl.a_vs_b_first_diff_t - 0.3)}`);
+    await page.waitForFunction(() => window.__compare && window.__compare.L && window.__compare.R, null, { timeout: 20000 });
+    await page.waitForTimeout(500);
+    const d = await page.evaluate(() => ({ T: window.__compare.T }));
+    check("A vs B: slow-leader divergence page opens at the first divergent decision", Math.abs(d.T - Math.max(0, sl.a_vs_b_first_diff_t - 0.3)) < 0.05, { d, first: sl.a_vs_b_first_diff_t });
+    if (shots) await page.screenshot({ path: path.join(shots, "a_vs_b_slow_leader.png") });
+  }
+  // gallery: A/B/C section, isolation, three-part scorecard
+  await page.goto("file://" + path.join(out, "index.html"));
+  const gs = await page.evaluate(() => ({ text: document.body.textContent,
+    heads: [...document.querySelectorAll(".card table th")].slice(0, 7).map(t => t.textContent) }));
+  check("gallery: every card shows physical outcome / observability / planner response",
+        ["physical outcome", "observability", "planner response"].every(k => gs.heads.includes(k)), gs.heads);
+  check("gallery: hesitation study + paired-by-seed table + 'every pair where C is worse'",
+        /Hesitation study/.test(gs.text) && /Paired by case and seed/.test(gs.text) && /Every pair where C is worse/.test(gs.text));
+  check("gallery: isolation check reports B == C with only the lost-robot response switched back", /identical cycle for cycle/.test(gs.text));
+
   check("no JavaScript errors on any page", errors.length === 0, errors.slice(0, 3));
   await browser.close();
   fs.writeFileSync(path.join(out, "browser_check.json"), JSON.stringify(results, null, 1));

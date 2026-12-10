@@ -711,6 +711,29 @@ class NavigationConfig:
     #: Stop turning once the last known position is within this angle of our
     #: heading (inside a 70 degree camera's view with some margin).
     unseen_look_half_angle_rad: float = 0.45
+    #: How to respond to a lost robot (same candidates either way: seen moving
+    #: within ``unseen_guard_recent_motion_s``, unseen for ``unseen_guard_after_s``
+    #: .. ``unseen_guard_max_age_s``).
+    #:   "risk"      -- compare where it could plausibly be (last estimate moved
+    #:                  at its last velocity, plus a deviation disc that grows as
+    #:                  0.5 * unseen_robot_accel_mps2 * tau^2, bounded by
+    #:                  unseen_robot_speed_mps and unseen_guard_max_reach_m) with
+    #:                  OUR timed footprint over the stopping envelope; choose the
+    #:                  fastest of continue / slow while progressing (/ turn to
+    #:                  look while moving on a holonomic drive) that keeps
+    #:                  ``unseen_guard_margin_m``; otherwise a clear detour;
+    #:                  otherwise stop and turn to look.
+    #:   "stop_look" -- the 5d1924c behaviour: any route sample inside the
+    #:                  reach disc around the LAST position stops and turns.
+    unseen_guard_policy: str = "risk"
+    #: ASSUMPTIONS about OTHER robots and our own pipeline (not measured):
+    #: an FRC drivetrain accelerates ~3 m/s^2 on carpet; camera-to-command
+    #: latency is unverified until timed on the Jetson.
+    unseen_robot_accel_mps2: float = 3.0
+    unseen_guard_latency_s: float = 0.10
+    unseen_guard_margin_m: float = 0.10
+    #: speed caps tried, as fractions of max_speed_mps, fastest first
+    unseen_guard_speed_fractions: Tuple[float, ...] = (1.0, 0.75, 0.5, 0.3, 0.15)
     #: Hard budgets.  Exceeding either fails the plan with a reason.
     max_plan_time_s: float = 0.020
     max_expansions: int = 40000

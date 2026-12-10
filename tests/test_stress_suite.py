@@ -57,3 +57,72 @@ def test_contacts_are_classified_by_what_the_rover_could_have_seen(tmp_path):
 
     assert with_contact("out_of_view")["contact_details"][0]["class"] == "never_seen"
     assert with_contact("visible")["contact_details"][0]["class"] == "in_view"
+
+
+def run_set(case, seed, out, *sets):
+    cmd = [sys.executable, "-m", "tools.stress.engine", "--case", case, "--seed", str(seed), "--out", str(out)]
+    for s in sets:
+        cmd += ["--set", s]
+    subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+    return json.loads((out / "raw.json").read_text())
+
+
+def test_engine_decisions_do_not_depend_on_wall_clock(tmp_path):
+    """Benchmark-harness finding: the planner's search and the navigator's per-cycle
+    budget stopped on WALL-CLOCK time, so machine load changed routes.  The engine runs
+    decisions on frozen clocks: even a near-zero time budget gives the same behaviour."""
+    a = run("trap:top_opens", 1, tmp_path / "a")
+    b = run_set("trap:top_opens", 1, tmp_path / "b", "navigation.max_plan_time_s=1e-9")
+    assert behaviour_fingerprint(a) == behaviour_fingerprint(b)
+    assert a["deterministic_planning"] is True
+    # planning time is still measured (this container, not the Jetson)
+    assert a["planning"]["planning_cycles"] > 0 and "engine-measured" in a["planning"]["timing"]
+
+
+def test_blind_side_cases_are_distinct():
+    """The original 'reenter' manifest never re-entered the view; the gallery now has
+    distinct never-seen / lost-never-reacquired / genuine re-entry / control cases."""
+    cases = {c for c, _ in SC.gallery_cases() if c.startswith("blind_side:")}
+    assert {"blind_side:lost_never_reacquired", "blind_side:reacquired", "blind_side:never_seen_passes",
+            "blind_side:side_unavoidable", "blind_side:side_entry"} <= cases
+    assert "blind_side:reenter" not in cases
+    SC.build("blind_side:reenter", 1)  # the original manifest is still buildable
+    ctrl = SC.build("blind_side:side_unavoidable", 1)
+    assert ctrl.expect.get("control_contact_expected") and ctrl.description.startswith("CONTROL")
+    assert SC.build("blind_side:reacquired", 1).expect.get("no_contact")
+
+
+def test_occlusion_sweep_never_starts_a_robot_through_our_start():
+    """Repaired v2 geometry: no robot passes within our starting footprint while we would
+    still be there (first second); the v1 geometry is kept as occlusion_v1:... and does."""
+    import math
+
+    def min_gap(case, own_r=0.35):
+        sc = SC.build(case, 1)
+        x0, y0 = sc.start[0], sc.start[1]
+        worst = math.inf
+        for k in range(0, 51):
+            t = k * 0.02
+            for a in sc.actors:
+                x, y = a.pos(t)
+                worst = min(worst, math.hypot(x - x0, y - y0) - own_r - a.radius_m)
+        return worst
+    for case in SC.sweep_cases():
+        if case.startswith("occlusion:sep="):
+            assert min_gap(case) > 0.3, case
+    assert min_gap("occlusion_v1:sep=0.65,angle=90,rel=0.6,turn=1,r=0.35,scale=1") < 0.3
+
+
+def test_restart_delay_is_split_and_explained(tmp_path):
+    """trap:top_opens: the gap opens while the blocking robot is remembered 6 m away,
+    beyond the 5 m in-view clearing range, so the delay is track memory, not planning
+    or actuation; a 'Why are we still stopped?' moment carries the timings."""
+    ev = evaluate(run("trap:top_opens", 1, tmp_path / "t"))
+    late = [r for r in ev["restarts"] if r["stopped_after_feasible_s"] >= 0.5]
+    assert late, ev["restarts"]
+    r = late[0]
+    assert r["open_t"] <= r["evidence_t"] <= r["select_t"] <= r["ack_t"] <= r["move_t"]
+    assert r["evidence_by"] == "expired" and r["intervals_s"]["track_memory"] > 2.0
+    assert r["intervals_s"]["actuation"] < 0.2
+    whys = [e for e in ev["events"] if e["kind"] == "why_stopped" and e["why"]["open_t"] == r["open_t"]]
+    assert whys and whys[0]["t"] >= r["open_t"]   # shown while still stopped after it became feasible

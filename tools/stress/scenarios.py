@@ -22,6 +22,9 @@ from .actors import Actor, drive_to, sporadic_script
 REGRESSION_SEEDS = (1, 2, 3)
 #: held out: never looked at while tuning; reported separately
 HELDOUT_SEEDS = (101, 102, 103)
+#: reserved for ONE final, untouched evaluation after tuning is finished
+#: (``python -m tools.stress.suite --final``); never used while developing.
+FINAL_SEEDS = (201, 202, 203)
 
 
 @dataclass
@@ -158,8 +161,11 @@ def sporadic(seed: int, variant: str = "base") -> Scenario:
 
 
 # ---------------------------------------------------------------------------- 4. two robots cross and occlude
+OCC_MAX_LEAD_M = 1.6
+
+
 def occlusion(seed: int, sep: float = 0.65, angle: float = 90.0, rel: float = 0.6, turn: bool = False,
-              radius: float = 0.35, scale: float = 1.0, variant: str = "") -> Scenario:
+              radius: float = 0.35, scale: float = 1.0, variant: str = "", legacy: bool = False) -> Scenario:
     """Two robots cross ahead of the rover and pass each other at centre
     separation ``sep`` (m), their paths meeting at ``angle`` degrees (0 = side
     by side, same direction), with speed difference ``rel``.  The nearer one
@@ -179,16 +185,33 @@ def occlusion(seed: int, sep: float = 0.65, angle: float = 90.0, rel: float = 0.
         # cross at the meet point with closest approach = sep: shift robot 2 along its normal
         n = (-d2[1], d2[0])
         m2 = (meet[0] + n[0] * sep, meet[1] + n[1] * sep)
-    p2 = (m2[0] - d2[0] * v2 * t_meet, m2[1] - d2[1] * v2 * t_meet)
     end = 9.0
-    r1 = Actor("robot_1", p1, [(end, d1[0] * v1, d1[1] * v1)], radius_m=radius, range_scale=scale)
-    r2 = Actor("robot_2", p2, [(end, d2[0] * v2, d2[1] * v2)], radius_m=radius, range_scale=1.0)
     start = (0.8, 3.2, 0.0)
+    if legacy:
+        # ORIGINAL geometry (kept to reproduce old results): robot 2 starts v2 * t_meet before the
+        # meeting point, which for 90 degrees puts it beside our start; with turn=1 it drives
+        # through our starting footprint at t < 1 s.
+        p2 = (m2[0] - d2[0] * v2 * t_meet, m2[1] - d2[1] * v2 * t_meet)
+        s1 = [(end, d1[0] * v1, d1[1] * v1)]
+        s2 = [(end, d2[0] * v2, d2[1] * v2)]
+    else:
+        # v2: each robot travels at most MAX_LEAD_M before the meeting point (it waits parked
+        # until it must leave), so no robot starts beside us or crosses our starting footprint.
+        # The meeting itself (time, place, separation, angle, speeds) is unchanged.
+        lead2 = min(v2 * t_meet, OCC_MAX_LEAD_M)
+        p2 = (m2[0] - d2[0] * lead2, m2[1] - d2[1] * lead2)
+        s1 = [(end, d1[0] * v1, d1[1] * v1)]
+        # leave early by the time lost while accelerating (actor a_max 3 m/s^2) so the meeting stays on time
+        s2 = [("park", max(0.0, t_meet - lead2 / v2 - v2 / (2 * 3.0))), (end, d2[0] * v2, d2[1] * v2)]
+    r1 = Actor("robot_1", p1, s1, radius_m=radius, range_scale=scale)
+    r2 = Actor("robot_2", p2, s2, radius_m=radius, range_scale=1.0)
     goal = _goal(2.6, 5.2, 90.0) if turn else _goal(2.4, 3.2, 0.0)
-    case = f"occlusion:sep={sep:g},angle={angle:g},rel={rel:g},turn={int(turn)},r={radius:g},scale={scale:g}"
+    case = (f"{'occlusion_v1' if legacy else 'occlusion'}:sep={sep:g},angle={angle:g},rel={rel:g},"
+            f"turn={int(turn)},r={radius:g},scale={scale:g}")
     return Scenario(
         case, "occlusion", "Two robots cross and occlude each other",
-        f"Two robots pass each other {sep:g} m apart (paths at {angle:g} deg, speed difference "
+        ("ORIGINAL v1 GEOMETRY (robot 2 can start beside / drive through our start). " if legacy else "")
+        + f"Two robots pass each other {sep:g} m apart (paths at {angle:g} deg, speed difference "
         f"{rel:g} m/s) in front of the rover; the nearer one hides the other. "
         + ("The rover turns while watching. " if turn else "")
         + f"Bumper radius {radius:g} m, range scale {scale:g}. Checks: merged tracks, ID swaps, "
@@ -213,32 +236,61 @@ def stationary_turn(seed: int) -> Scenario:
 # ---------------------------------------------------------------------------- 5. blind-side entry
 def blind_side(seed: int, variant: str = "reenter") -> Scenario:
     start = (0.8, 2.5, 0.0)
-    if variant == "reenter":
+    goal = _goal(8.5, 2.5, 0.0)
+    actors_extra: List[Actor] = []
+    expect: Dict[str, Any] = {"blind_side": True}
+    if variant in ("reenter", "lost_never_reacquired"):
         # seen early ahead, drives out of the 70-degree view, then comes back across the route
         s0 = (6.0, 3.4)
         script = [("park", 0.5)] + drive_to([(7.0, 5.4)], 0.6, s0, settle=False) \
             + [(0.3, 0.0, 0.0)] + drive_to([(6.5, 0.5)], 1.1, (7.0, 5.4))
-        desc = ("A robot seen early ahead drives out of the camera's view, then comes back across our route; "
-                "it re-enters the view only about 0.5 s before it would reach us.")
+        if variant == "reenter":
+            desc = ("ORIGINAL MANIFEST (kept unchanged so old results reproduce). Intended as a re-entry, but the "
+                    "robot never becomes visible again before contact: identical to lost_never_reacquired.")
+        else:
+            desc = ("Seen then lost, never reacquired: a robot seen early ahead drives out of the camera's view, "
+                    "waits, then comes back toward our route just outside the 70-degree edge. It is never "
+                    "visible again before it reaches us.")
     elif variant == "side_entry":
         s0 = (5.0, 5.8)
         script = drive_to([(5.0, 0.4)], 0.8, s0)
         desc = ("A robot that starts outside the camera's field of view enters it about 1.2 s into the run "
                 "and crosses our route.")
+    elif variant == "reacquired":
+        # Genuine re-entry (lane y = 1.5 for this case): seen ahead-left, leaves the 70-degree view
+        # at ~3.4 s, waits, then cuts back across our lane. Truth-only check (tools/stress geometry):
+        # visible again from ~4.3 s; with NO reaction the rover would hit it at ~7.6 s, so there are
+        # about 3 s to react after reacquisition.
+        start, goal = (0.8, 1.5, 0.0), _goal(8.5, 1.5, 0.0)
+        s0, hide = (6.6, 2.7), (8.0, 4.8)
+        t_arr = 0.3 + math.dist(s0, hide) / 0.9 + 0.3
+        script = [("park", 0.3)] + drive_to([hide], 0.9, s0, settle=False) + [("park", max(0.0, 3.5 - t_arr))] \
+            + drive_to([(6.4, -0.2 + 0.55)], 0.9, hide)
+        desc = ("Seen, lost, then genuinely reacquired: a robot ahead-left drives out of the camera's view, waits, "
+                "then cuts back across our route. It becomes visible again ~3 s before it would reach a rover "
+                "that did not react, so there is a measurable chance to respond.")
+        expect = {"blind_side": True, "no_contact": True, "reach_goal": True}
+    elif variant == "never_seen_passes":
+        s0 = (0.35, 5.5)
+        script = [("park", 1.5)] + drive_to([(0.35, 0.5)], 1.0, s0)
+        desc = ("Never seen, no conflict: a robot crosses our lane BEHIND our start after we have left. The camera "
+                "never sees it and nothing should change.")
+        expect = {"blind_side": True, "no_contact": True, "reach_goal": True}
     elif variant == "side_unavoidable":
         s0 = (2.2, 4.6)
         script = [("park", 0.9)] + drive_to([(2.2, 0.4)], 1.4, s0)
-        desc = ("A fast robot comes straight at our side from outside the field of view and is never visible "
-                "before contact: unavoidable for one forward 70-degree camera.")
+        desc = ("CONTROL (contact expected): a fast robot comes straight at our side from outside the field of "
+                "view and is never visible before contact: unavoidable for one forward 70-degree camera.")
+        expect = {"blind_side": True, "control_contact_expected": True}
     else:
         raise ValueError(variant)
     return Scenario(
         f"blind_side:{variant}", "blind_side", f"Blind-side entry: {variant.replace('_', ' ')}", desc + " "
         "Records first possible visibility, first detection, first avoidance command and remaining stopping "
         "distance. The planner gets no hidden actor state.",
-        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, _goal(8.5, 2.5, 0.0),
-        actors=[Actor("blind", s0, script)], duration_s=25.0,
-        expect={"blind_side": True}, params={"variant": variant},
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, goal,
+        actors=[Actor("blind", s0, script)] + actors_extra, duration_s=25.0,
+        expect=expect, params={"variant": variant},
     )
 
 
@@ -347,8 +399,10 @@ def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
         ("occlusion:sep=0.65,angle=0,rel=0,turn=0,r=0.35,scale=1", lambda s: occlusion(s, 0.65, 0, 0.0)),
         ("occlusion:sep=0.8,angle=90,rel=0.6,turn=1,r=0.35,scale=1", lambda s: occlusion(s, 0.8, 90, 0.6, True)),
         ("occlusion:stationary_turn", lambda s: stationary_turn(s)),
-        ("blind_side:reenter", lambda s: blind_side(s, "reenter")),
+        ("blind_side:lost_never_reacquired", lambda s: blind_side(s, "lost_never_reacquired")),
+        ("blind_side:reacquired", lambda s: blind_side(s, "reacquired")),
         ("blind_side:side_entry", lambda s: blind_side(s, "side_entry")),
+        ("blind_side:never_seen_passes", lambda s: blind_side(s, "never_seen_passes")),
         ("blind_side:side_unavoidable", lambda s: blind_side(s, "side_unavoidable")),
         ("trap:bottom_opens", lambda s: trap(s, "bottom_opens")),
         ("trap:top_opens", lambda s: trap(s, "top_opens")),
@@ -369,12 +423,12 @@ def build(case: str, seed: int) -> Scenario:
         return three_futures(seed, rest)
     if fam == "sporadic":
         return sporadic(seed, rest or "base")
-    if fam == "occlusion":
+    if fam in ("occlusion", "occlusion_v1"):
         if rest == "stationary_turn":
             return stationary_turn(seed)
         kv = dict(p.split("=") for p in rest.split(","))
         return occlusion(seed, float(kv["sep"]), float(kv["angle"]), float(kv["rel"]), kv.get("turn") == "1",
-                         float(kv.get("r", 0.35)), float(kv.get("scale", 1.0)))
+                         float(kv.get("r", 0.35)), float(kv.get("scale", 1.0)), legacy=fam == "occlusion_v1")
     if fam == "blind_side":
         return blind_side(seed, rest)
     if fam == "trap":

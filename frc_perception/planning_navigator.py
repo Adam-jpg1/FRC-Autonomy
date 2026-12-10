@@ -92,6 +92,15 @@ class ActivePlan:
     result: PlanResult
 
 
+def inside_any(nav, pose, cands, now: float, need: float) -> bool:
+    """Is our footprint already within some lost robot's plausible area?"""
+    for t in cands:
+        x0, y0, r0 = nav._lost_disc(t, now - t.last_seen + nav.cfg.unseen_guard_latency_s)
+        if math.hypot(pose.x - x0, pose.y - y0) - r0 - need < 0.0:
+            return True
+    return False
+
+
 class PlanningNavigator:
     """Drop-in replacement for :class:`navigation.Navigator` (same ``plan``)."""
 
@@ -185,6 +194,15 @@ class PlanningNavigator:
             "candidates": [], "selected": None, "obstacles": [],
             "plan": None, "replan_reason": "", "follower": None,
             "planning_ms": 0.0, "deadline_missed": False,
+        }
+        # Our stopping envelope from the speed we last commanded: we keep it for
+        # the assumed latency, then brake at max_decel (both stated assumptions).
+        v_prev = math.hypot(self._last_cmd[0], self._last_cmd[1])
+        lat = self.cfg.unseen_guard_latency_s
+        decision["stopping"] = {
+            "speed_mps": round(v_prev, 3), "decel_mps2": self.cfg.max_decel_mps2, "latency_s": lat,
+            "distance_m": round(v_prev * lat + v_prev * v_prev / (2.0 * max(1e-6, self.cfg.max_decel_mps2)), 3),
+            "basis": "last commanded speed; latency and decel are configured assumptions, not measured",
         }
         self.last_decision = decision
         self.last_pockets = []
@@ -302,9 +320,28 @@ class PlanningNavigator:
             arrived.confidence = pose_estimate.quality
             return self._emit(decision, arrived, now)
 
-        guard = self._unseen_guard(pose, follow, robot_tracks, now)
+        guard = self._unseen_guard(pose, follow, robot_tracks, now, active, selected, obstacles)
         decision["unseen_guard"] = guard
-        if guard is not None:
+        guard_omega = None
+        if guard is not None and guard.get("action") == "detour":
+            result = PlanResult(True, list(guard["detour_path"]), reason="unseen_detour",
+                                length_m=path_length(guard["detour_path"]))
+            self.active = ActivePlan(self._next_plan_id, selected, list(guard["detour_path"]), now, result)
+            self._next_plan_id += 1
+            self._last_plan_time = now
+            self.replans["unseen_detour"] = self.replans.get("unseen_detour", 0) + 1
+            decision["replan_reason"] = "unseen_detour"
+            active = self.active
+            decision["plan"] = self._plan_dict(active)
+            follow = self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
+            decision["follower"] = _follow_dict(follow)
+        if guard is not None and guard.get("action") in ("slow", "look_moving", "detour"):
+            cap = guard.get("speed_cap_mps")
+            if cap is not None:
+                crossing_cap = cap if crossing_cap is None else min(crossing_cap, cap)
+            if guard.get("action") == "look_moving":
+                guard_omega = guard.get("omega_radps")
+        elif guard is not None and guard.get("action", "stop_look") == "stop_look":
             # Stop translating (the plan is kept) and turn to look.
             self._last_cmd = (0.0, 0.0, guard["omega_radps"])
             look = DesiredMotion(
@@ -318,6 +355,8 @@ class PlanningNavigator:
             return self._emit(decision, look, now)
 
         vx, vy, omega = self._limit(follow, pose, safety_obstacles, dt, crossing_cap)
+        if vx is not None and guard_omega is not None:
+            omega = guard_omega   # holonomic: translate along the route while turning to look
         if vx is None:
             stop = DesiredMotion.stopped(
                 "obstacle inside stopping distance; stopping and replanning", "imminent_collision")
@@ -334,6 +373,8 @@ class PlanningNavigator:
             reason += f" (replanned: {replan_reason})"
         if crossing is not None and crossing.action in ("yield", "hold", "detour"):
             reason += f" [crossing: {crossing.action} -- {crossing.reason}]"
+        if guard is not None and guard.get("action") in ("slow", "look_moving", "detour"):
+            reason += f" [lost robot #{guard['track_id']}: {guard['action']} -- {guard['why']}]"
         motion = DesiredMotion(
             vx, vy, omega, reason=reason, target=(selected.x, selected.y),
             confidence=pose_estimate.quality, field_relative=follow.field_relative,
@@ -379,7 +420,13 @@ class PlanningNavigator:
                     return follow
         return self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
 
-    def _unseen_guard(self, pose, follow, robot_tracks: Sequence[Track], now: float) -> Optional[Dict[str, Any]]:
+    def _unseen_guard(self, pose, follow, robot_tracks: Sequence[Track], now: float,
+                      active=None, selected=None, obstacles=None) -> Optional[Dict[str, Any]]:
+        if self.cfg.unseen_guard_policy == "stop_look":
+            return self._unseen_guard_stop_look(pose, follow, robot_tracks, now)
+        return self._unseen_guard_risk(pose, follow, robot_tracks, now, active, selected, obstacles)
+
+    def _unseen_guard_stop_look(self, pose, follow, robot_tracks: Sequence[Track], now: float) -> Optional[Dict[str, Any]]:
         """Recently-seen robot out of view whose reach meets our next motion.
 
         Uses only what the tracker reported (last position and when it was
@@ -471,6 +518,276 @@ class PlanningNavigator:
         rec = self._look_record(track, now - track.last_seen, _bearing(pose, track.x, track.y), "route meets its reach")
         rec["margin_m"] = worst["margin_m"]
         return rec
+
+    def _unseen_guard_risk(self, pose, follow, robot_tracks: Sequence[Track], now: float,
+                           active=None, selected=None, obstacles=None) -> Optional[Dict[str, Any]]:
+        """Respond to a lost robot only as much as it threatens OUR maneuver.
+
+        Uses only what the tracker reported (last estimate, its velocity, when
+        it was last seen) plus stated assumptions (``unseen_robot_accel_mps2``,
+        ``unseen_robot_speed_mps``, ``unseen_guard_latency_s``).  Its plausible
+        area at time ``tau`` after it was last seen is a disc: centre = last
+        estimate moved at its last velocity; radius = robot radius + deviation
+        min(0.5 a tau^2, (v_max + |v_last|) tau, max_reach).  Our footprint is
+        rolled along the route we are following at a candidate speed cap: we
+        keep that speed for the latency plus one control period, then brake at
+        ``max_decel_mps2``; every position of that stopping envelope, at the time
+        we would be there, must clear the disc by ``unseen_guard_margin_m``.
+        Options, fastest first: continue; slow while progressing (largest cap
+        that passes); turn to look while moving (holonomic only); a clear
+        detour; otherwise stop and turn to look.  Re-evaluated every cycle, so
+        an imminent conflict is answered in the same cycle.
+        """
+        cfg = self.cfg
+        if not cfg.unseen_guard or not follow.path:
+            self._look = None
+            return None
+        by_id = {t.track_id: t for t in robot_tracks}
+        for t in moving_robots(cfg, robot_tracks, now, ignore_age=True):
+            self._last_moving[t.track_id] = max(self._last_moving.get(t.track_id, -math.inf), t.t0)
+        for tid in [k for k in self._last_moving if k not in by_id]:
+            del self._last_moving[tid]
+        for tid in [k for k, seen in self._looked.items() if tid_gone(by_id, k, seen)]:
+            del self._looked[tid]
+        if self._look is not None:
+            # A stop-and-look in progress continues until the robot is seen,
+            # forgotten, or its plausible area is clear of our stopping envelope.
+            track = by_id.get(self._look["track_id"])
+            unseen = None if track is None else now - track.last_seen
+            if track is None or unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
+                self._look = None
+            else:
+                bearing = _bearing(pose, track.x, track.y)
+                if abs(bearing) <= cfg.unseen_look_half_angle_rad:
+                    if self._look.get("facing_since") is None:
+                        self._look["facing_since"] = now
+                    elif now - self._look["facing_since"] >= 0.5:
+                        self._looked[track.track_id] = track.last_seen
+                        self._look = None
+                        track = None
+                if track is not None:
+                    rec = self._look_record(track, unseen, bearing, "continuing look")
+                    rec.update(action="stop_look", policy="risk")
+                    return rec
+
+        cands = []
+        for track in robot_tracks:
+            unseen = now - track.last_seen
+            if unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
+                continue
+            if self._looked.get(track.track_id) == track.last_seen:
+                continue
+            if self._last_moving.get(track.track_id, -math.inf) < track.last_seen - cfg.unseen_guard_recent_motion_s:
+                continue
+            cands.append(track)
+        if not cands:
+            return None
+        rest, _ = remaining_path(follow.path, pose.x, pose.y)
+        path = [(pose.x, pose.y)] + [tuple(p) for p in rest[1:]]
+        v_now = max(math.hypot(*self._last_cmd[:2]), 0.0)
+        options = []
+        envs = []
+        best = None
+        for frac in cfg.unseen_guard_speed_fractions:
+            cap = cfg.max_speed_mps * frac
+            ok, worst, info = self._lost_envelope_clear(path, pose, v_now, cap, cands, now)
+            options.append({"name": "continue" if frac >= 1.0 else f"slow {cap:.2f} m/s", "cap_mps": round(cap, 3),
+                            "worst_margin_m": round(worst, 3), "ok": ok, "track_id": info.get("track_id")})
+            if ok and best is None:
+                best = (frac, cap, worst, info)
+            envs.append((frac, cap, worst, info))
+        exposed = None
+        if best is None and envs and not envs[0][3].get("inside"):
+            # Nothing keeps a positive margin.  If the robot could reach us even
+            # if we brake now, stopping is not safer: keep the fastest speed that
+            # is never closer to it than holding would be at the same instant.
+            _, hold_worst, hold_info = self._lost_envelope_clear(path, pose, v_now, 0.0, cands, now)
+            options.append({"name": "hold (brake now)", "cap_mps": 0.0, "worst_margin_m": round(hold_worst, 3),
+                            "ok": hold_worst >= 0.0, "track_id": hold_info.get("track_id")})
+            if hold_worst < 0.0:
+                for frac, cap, worst, info in envs:
+                    if self._no_worse_than_holding(info["env"], hold_info["env"], cands, now):
+                        exposed = (frac, cap, worst, info, hold_worst)
+                        break
+        worst_info = min((o for o in options), key=lambda o: o["worst_margin_m"])
+        tid = (best[3] if best else {}).get("track_id") or worst_info.get("track_id") or cands[0].track_id
+        track = by_id[tid]
+        unseen = now - track.last_seen
+        bearing = _bearing(pose, track.x, track.y)
+        rec = self._look_record(track, unseen, bearing, "")
+        rec.update(policy="risk", options=options, regions=self._lost_regions(cands, now),
+                   envelope=None, latency_s=cfg.unseen_guard_latency_s,
+                   assumed_accel_mps2=cfg.unseen_robot_accel_mps2, assumed_speed_mps=cfg.unseen_robot_speed_mps)
+        if best is not None and best[0] >= 1.0:
+            rec.update(action="continue", speed_cap_mps=None, omega_radps=0.0,
+                       why=f"its plausible area stays {best[2]:.2f} m clear of our stopping envelope",
+                       envelope=best[3].get("envelope"))
+            return rec
+        if best is not None:
+            rec.update(action="slow", speed_cap_mps=round(best[1], 3),
+                       why=(f"full speed would bring our stopping envelope within "
+                            f"{options[0]['worst_margin_m']:.2f} m of where it could be; "
+                            f"{best[1]:.2f} m/s keeps {best[2]:.2f} m"),
+                       envelope=best[3].get("envelope"))
+            if self.drive_profile == "holonomic" and abs(bearing) > cfg.unseen_look_half_angle_rad:
+                rec.update(action="look_moving")   # omega from _look_record: turn toward it while translating
+            else:
+                rec["omega_radps"] = 0.0
+            return rec
+        if exposed is not None:
+            frac, cap, worst, info, hold_worst = exposed
+            rec.update(action="continue" if frac >= 1.0 else "slow",
+                       speed_cap_mps=None if frac >= 1.0 else round(cap, 3), omega_radps=0.0, exposed=True,
+                       why=(f"it could reach us even if we brake now (holding margin {hold_worst:.2f} m); "
+                            f"{cap:.2f} m/s is never closer to it than stopping"),
+                       envelope=info.get("envelope"))
+            if frac < 1.0 and self.drive_profile == "holonomic" and abs(bearing) > cfg.unseen_look_half_angle_rad:
+                rec.update(action="look_moving", omega_radps=self._look_record(track, unseen, bearing, "")["omega_radps"])
+            return rec
+        # nothing on this route is safe: a clear detour, or stop and look
+        if active is not None and selected is not None and obstacles is not None:
+            det = self._lost_detour(pose, selected, obstacles, cands, now, v_now)
+            if det is not None:
+                rec.update(action="detour", detour_path=det["path"], speed_cap_mps=det["cap"], omega_radps=0.0,
+                           why=f"route around where it could be keeps {det['margin']:.2f} m",
+                           envelope=det.get("envelope"))
+                return rec
+        self._look = {"track_id": track.track_id, "facing_since": None}
+        rec.update(action="stop_look",
+                   why=(f"even {cfg.max_speed_mps * min(cfg.unseen_guard_speed_fractions):.2f} m/s would bring our "
+                        f"stopping envelope within {worst_info['worst_margin_m']:.2f} m of where it could be; "
+                        "no clear detour"))
+        return rec
+
+    def _lost_disc(self, track, tau: float) -> Tuple[float, float, float]:
+        cfg = self.cfg
+        vx, vy = (track.vx, track.vy) if track.velocity_valid else (0.0, 0.0)
+        v0 = math.hypot(vx, vy)
+        dev = min(0.5 * cfg.unseen_robot_accel_mps2 * tau * tau, (cfg.unseen_robot_speed_mps + v0) * tau,
+                  cfg.unseen_guard_max_reach_m)
+        return track.x + vx * tau, track.y + vy * tau, cfg.opponent_radius_m + dev
+
+    def _lost_regions(self, cands, now: float) -> List[Dict[str, Any]]:
+        out = []
+        for t in cands:
+            base = now - t.last_seen + self.cfg.unseen_guard_latency_s
+            discs = []
+            for h in (0.0, 0.5, 1.0):
+                x, y, r = self._lost_disc(t, base + h)
+                discs.append([round(x, 3), round(y, 3), round(r, 3), h])
+            out.append({"track_id": t.track_id, "last_xy": [round(t.x, 3), round(t.y, 3)],
+                        "unseen_s": round(now - t.last_seen, 3), "discs": discs})
+        return out
+
+    def _envelope(self, path, v0: float, cap: float) -> List[Tuple[float, float, float]]:
+        """(t, x, y) of our footprint if we keep ``cap`` (reached at the accel /
+        decel limits) for latency + one control period, then brake to a stop."""
+        cfg = self.cfg
+        hold = cfg.unseen_guard_latency_s + 0.1
+        dt = 0.05
+        pts = list(path)
+        seg_i, sx, sy = 0, pts[0][0], pts[0][1]
+        out = [(0.0, sx, sy)]
+        t, v = 0.0, v0
+        while t < 5.0:
+            if t < hold:
+                v = min(cap, v + cfg.max_accel_mps2 * dt) if v < cap else max(cap, v - cfg.max_decel_mps2 * dt)
+            else:
+                v = max(0.0, v - cfg.max_decel_mps2 * dt)
+            step = v * dt
+            while step > 1e-9 and seg_i < len(pts) - 1:
+                bx, by = pts[seg_i + 1]
+                d = math.hypot(bx - sx, by - sy)
+                if d <= step:
+                    sx, sy, step = bx, by, step - d
+                    seg_i += 1
+                else:
+                    sx += (bx - sx) * step / d
+                    sy += (by - sy) * step / d
+                    step = 0.0
+            t += dt
+            out.append((t, sx, sy))
+            if t >= hold and v <= 0.0:
+                break
+        return out
+
+    def _lost_envelope_clear(self, path, pose, v0: float, cap: float, cands, now: float):
+        """Does our stopping envelope at ``cap`` keep clear of every lost robot's
+        plausible area at the time we would be there?  Returns (ok, worst margin,
+        info).  If we are ALREADY inside an area (it could be next to us), the
+        only acceptable motion is one that never closes on its centre."""
+        cfg = self.cfg
+        env = self._envelope(path, v0, cap)
+        need = cfg.own_robot_radius_m + cfg.unseen_guard_margin_m
+        worst, worst_tid = math.inf, None
+        for t in cands:
+            base = now - t.last_seen + cfg.unseen_guard_latency_s
+            x0, y0, r0 = self._lost_disc(t, base)
+            inside = math.hypot(pose.x - x0, pose.y - y0) - r0 - need < 0.0
+            prev = None
+            for tt, x, y in env:
+                cx, cy, r = self._lost_disc(t, base + tt)
+                d = math.hypot(x - cx, y - cy)
+                if inside:
+                    gap = 0.0 if prev is None or d >= prev - 1e-3 else -1.0
+                    prev = d
+                else:
+                    gap = d - r - need
+                if gap < worst:
+                    worst, worst_tid = gap, t.track_id
+        return worst >= 0.0, worst, {"track_id": worst_tid, "inside": inside_any(self, pose, cands, now, need),
+                                     "env": env,
+                                     "envelope": [[round(tt, 2), round(x, 3), round(y, 3)] for tt, x, y in env[::2]]}
+
+    def _gap_series(self, env, cands, now: float, n: int) -> List[float]:
+        """Worst gap to any lost robot's plausible area at each envelope sample;
+        the envelope is held at its final (stopped) position out to ``n`` samples."""
+        cfg = self.cfg
+        need = cfg.own_robot_radius_m + cfg.unseen_guard_margin_m
+        out = []
+        for k in range(n):
+            tt, x, y = env[min(k, len(env) - 1)]
+            tt = k * 0.05
+            g = math.inf
+            for t in cands:
+                cx, cy, r = self._lost_disc(t, now - t.last_seen + cfg.unseen_guard_latency_s + tt)
+                g = min(g, math.hypot(x - cx, y - cy) - r - need)
+            out.append(g)
+        return out
+
+    def _no_worse_than_holding(self, opt_env, hold_env, cands, now: float) -> bool:
+        """Where moving leaves us exposed to a lost robot's plausible area, is
+        braking now any safer at the same instant?  True when, at every time
+        sample, the moving envelope's gap is >= min(0, the holding gap): i.e.
+        the robot could reach us whether we stop or not, and moving never puts
+        us closer to it than stopping would."""
+        n = max(len(opt_env), len(hold_env))
+        go = self._gap_series(opt_env, cands, now, n)
+        gh = self._gap_series(hold_env, cands, now, n)
+        return all(a >= min(0.0, b) - 0.02 for a, b in zip(go, gh))
+
+    def _lost_detour(self, pose, selected, obstacles, cands, now: float, v0: float) -> Optional[Dict[str, Any]]:
+        """A route around the lost robots' plausible areas one second ahead."""
+        cfg = self.cfg
+        extra = []
+        for t in cands:
+            x, y, r = self._lost_disc(t, now - t.last_seen + cfg.unseen_guard_latency_s + 1.0)
+            extra.append(CircleObstacle(x, y, r + cfg.unseen_guard_margin_m, t.track_id, "lost"))
+        result = self.planner.plan((pose.x, pose.y), (selected.x, selected.y), list(obstacles) + extra,
+                                   goal_tolerance_m=selected.tolerance_m, max_expansions=cfg.max_expansions,
+                                   deadline_s=cfg.max_plan_time_s)
+        self.plans_total += 1
+        self.plan_times_s.append(result.plan_time_s)
+        if not result.ok:
+            return None
+        path = [(pose.x, pose.y)] + [tuple(p) for p in result.path[1:]]
+        for frac in cfg.unseen_guard_speed_fractions:
+            cap = cfg.max_speed_mps * frac
+            ok, worst, info = self._lost_envelope_clear(path, pose, v0, cap, cands, now)
+            if ok:
+                return {"path": list(result.path), "cap": round(cap, 3), "margin": worst,
+                        "envelope": info.get("envelope")}
+        return None
 
     def _stale_look(self, pose, robot_tracks: Sequence[Track], now: float) -> Optional[Dict[str, Any]]:
         """While stopped for no_route: turn toward the remembered robot we

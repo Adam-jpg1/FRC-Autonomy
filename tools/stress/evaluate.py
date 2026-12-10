@@ -278,52 +278,49 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
     def ev(t, kind, label, source="evaluation", **kw):
         events.append({"t": round(t, 3), "kind": kind, "label": label, "source": source, **kw})
 
-    # --- clearance / contact
+    # --- clearance / contact (PHYSICAL: every footprint overlap counts, whoever moved)
     min_clear = math.inf
     min_clear_t = None
+    min_clear_with = None
     min_static = math.inf
     contacts = 0
     contact_details: List[Dict[str, Any]] = []
-    in_contact = False
+    in_contact: Dict[str, bool] = {}
     last_visible: Dict[str, float] = {}
-    for r in tl:
+    seen_runs: Dict[str, List[List[float]]] = {}    # visible intervals per robot (ground truth view)
+    sub_min = None
+    for idx, r in enumerate(tl):
         for n, st in (r.get("view") or {}).items():
             if st == "visible":
+                if n not in last_visible or r["t"] - last_visible[n] > dt * 1.5:
+                    seen_runs.setdefault(n, []).append([r["t"], r["t"]])
+                else:
+                    seen_runs[n][-1][1] = r["t"]
                 last_visible[n] = r["t"]
+        if r.get("sub_clear") and (sub_min is None or r["sub_clear"][0] < sub_min[0]):
+            sub_min = r["sub_clear"]
         x, y = r["rover"][0], r["rover"][1]
         c_static = static_distance(field, x, y) - own_r
         min_static = min(min_static, c_static)
-        worst = math.inf
-        worst_n = None
-        for n, s in r["actors"].items():
-            c = math.hypot(s[0] - x, s[1] - y) - own_r - radii[n]
-            if c < worst:
-                worst, worst_n = c, n
-        if worst < min_clear:
-            min_clear, min_clear_t = worst, r["t"]
-        hit = worst <= 0.0 or c_static <= 0.0
-        if hit and not in_contact:
-            contacts += 1
-            if worst <= 0.0:
-                # Who could have known?  'never_seen' = the robot was never in
-                # the camera's view before contact (a coverage limit of one 70
-                # degree camera, not a decision the software could change);
-                # 'seen_then_lost' = it was seen, then left view >1 s before
-                # contact (memory/prediction of unseen robots); 'in_view' = it
-                # was visible within 1 s of contact (a decision failure).
-                lv = last_visible.get(worst_n)
-                cls = ("never_seen" if lv is None else "in_view" if r["t"] - lv <= 1.0 else "seen_then_lost")
-                moving = abs(r["rover"][3]) > 0.05
-                contact_details.append({"t": r["t"], "with": worst_n, "class": cls, "rover_moving": moving,
-                                        "last_visible_t": lv})
-                ev(r["t"], "contact", f"CONTACT with {worst_n} ({cls.replace('_', ' ')}"
-                   f"{'' if moving else ', our rover stopped'})")
-            else:
-                contact_details.append({"t": r["t"], "with": "structure", "class": "structure", "rover_moving": True})
-                ev(r["t"], "contact", "CONTACT (structure)")
-        in_contact = hit
+        gaps = {n: math.hypot(s[0] - x, s[1] - y) - own_r - radii[n] for n, s in r["actors"].items()}
+        gaps["structure"] = c_static
+        for n, c in gaps.items():
+            if n != "structure" and c < min_clear:
+                min_clear, min_clear_t, min_clear_with = c, r["t"], n
+            hit = c <= 0.0
+            if hit and not in_contact.get(n):
+                contacts += 1
+                if n == "structure":
+                    contact_details.append({"t": r["t"], "with": "structure", "class": "structure",
+                                            "rover_moving": abs(r["rover"][3]) > 0.05, "response": "drove into structure"})
+                    ev(r["t"], "contact", "CONTACT (structure)")
+                else:
+                    d = _contact_detail(tl, idx, n, last_visible.get(n), seen_runs.get(n, []), dt)
+                    contact_details.append(d)
+                    ev(r["t"], "contact", f"CONTACT with {n} ({d['class'].replace('_', ' ')}; {d['response']})")
+            in_contact[n] = hit
     if min_clear_t is not None and math.isfinite(min_clear):
-        ev(min_clear_t, "closest", f"closest approach {min_clear:.2f} m")
+        ev(min_clear_t, "closest", f"closest approach {min_clear:.3f} m ({min_clear_with})")
 
     # --- paths, route and target switches
     paths: List[Tuple[float, List]] = []
@@ -535,6 +532,8 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
         "case": raw["case"], "family": raw["family"], "seed": raw["seed"], "impl": raw["impl"],
         "outcome": raw["outcome"], "done_at_s": done_at,
         "contacts": contacts, "contact_details": contact_details, "min_clearance_m": _r(min_clear), "min_clearance_t": min_clear_t,
+        "closest_with": min_clear_with,
+        "min_clearance_substep_m": sub_min[0] if sub_min else None, "substeps": raw.get("substeps", 1),
         "min_static_clearance_m": _r(min_static),
         "pickups": len(raw["pickups"]), "scores": len(raw["scores"]),
         "t_first_pickup_s": raw["pickups"][0]["t"] if raw["pickups"] else None,
@@ -571,6 +570,60 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
         out["degraded"] = _degraded(raw, tl)
     if fam == "crowded_fuel":
         out["fuel"] = {"pickups": raw["pickups"], "scores": [s["t"] for s in raw["scores"]]}
+    # --- look maneuvers (stop to look for a lost robot) and their hindsight necessity
+    looks = []
+    cur = None
+    for i, r in enumerate(tl):
+        if r.get("stop") == "unseen_robot":
+            if cur is None:
+                cur = {"start": r["t"], "end": r["t"], "i": i}
+                looks.append(cur)
+            cur["end"] = r["t"]
+        else:
+            cur = None
+    for lk in looks:
+        i = lk.pop("i")
+        r0 = tl[max(0, i - 1)]
+        path = None
+        for tp, p in paths:
+            if tp <= r0["t"]:
+                path = p
+        lk["duration_s"] = round(lk["end"] - lk["start"] + dt, 3)
+        if path:
+            traj = rollout(path, (r0["rover"][0], r0["rover"][1], r0["rover"][2]), nav, 5.0, v0=max(0.0, r0["rover"][3]))
+            ok, worst = trajectory_clear(traj, actors_at, radii, own_r, r0["t"])
+            lk["continuing_clear_hindsight"] = ok
+            lk["continuing_worst_m"] = _r(worst)
+        else:
+            lk["continuing_clear_hindsight"] = None
+        ev(lk["start"], "look", f"stop to look for a lost robot ({lk['duration_s']:.1f} s"
+           + ("; continuing would have been clear in hindsight" if lk.get("continuing_clear_hindsight") else "") + ")",
+           "decision")
+    out["look_maneuvers"] = len(looks)
+    out["unnecessary_looks_hindsight"] = sum(1 for lk in looks if lk.get("continuing_clear_hindsight"))
+    out["looks"] = looks
+    out["restarts"] = _restarts(raw, tl, episodes, paths, goal_xy, actors_at, radii, own_r, nav, field)
+    out["stopped_after_feasible_s"] = _r(sum(x["stopped_after_feasible_s"] for x in out["restarts"]))
+    for x in out["restarts"]:
+        if x["open_t"] is not None and x["stopped_after_feasible_s"] >= 0.5:
+            ev(x["open_t"], "restart_feasible", f"restart feasible in hindsight; still stopped "
+               f"{x['stopped_after_feasible_s']:.1f} s ({x['cause']})", "evaluation")
+    # "Why are we still stopped?": one moment per stop of >= 1 s.  If a restart was
+    # feasible in hindsight while we stayed stopped, the moment is 0.5 s after that;
+    # otherwise the middle of the stop.  The payload carries the hindsight timings
+    # (labelled as such); the overlay itself draws only what the record holds.
+    for x in out["restarts"]:
+        dur = x["end"] - x["start"]
+        if dur < 1.0:
+            continue
+        late = x["open_t"] is not None and x["stopped_after_feasible_s"] >= 0.5
+        t_why = min(x["end"] - raw["dt"], x["open_t"] + 0.5) if late else x["start"] + dur / 2
+        ev(t_why, "why_stopped", f"Why are we still stopped? ({x['cause']}, {dur:.1f} s"
+           + (f"; feasible in hindsight {x['stopped_after_feasible_s']:.1f} s before we moved)" if late else ")"),
+           "evaluation", why={k: x.get(k) for k in ("start", "end", "cause", "open_t", "evidence_t", "evidence_by",
+                                                    "evidence_tracks", "select_t", "ack_t", "move_t", "intervals_s",
+                                                    "stopped_after_feasible_s")})
+    out["scorecard"] = scorecard(out)
     out["checks"] = _checks(raw, out)
     out["passed"] = all(c["passed"] for c in out["checks"])
     events.sort(key=lambda e: e["t"])
@@ -580,6 +633,68 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def _r(v, n=3):
     return None if v is None or (isinstance(v, float) and not math.isfinite(v)) else round(v, n)
+
+
+
+def _contact_detail(tl, idx, n, lv, runs, dt) -> Dict[str, Any]:
+    """Observability and planner response at a contact with robot ``n``.
+
+    observability -- ``never_seen`` (never in the camera's view before contact),
+    ``seen_then_lost`` (last visible > 1 s before contact), ``in_view`` (visible
+    within 1 s of contact); ``reacquired`` says whether it was seen again after
+    first leaving the view.
+    response -- from the rover's OWN velocity toward the robot at contact:
+    ``struck while stopped`` (rover below 0.05 m/s for the previous 0.5 s),
+    ``drove into it`` (rover closing faster than 0.05 m/s), otherwise
+    ``struck while moving`` (rover moving, but not toward the robot)."""
+    r = tl[idx]
+    t = r["t"]
+    cls = "never_seen" if lv is None else "in_view" if t - lv <= 1.0 else "seen_then_lost"
+    x, y, th, v = r["rover"][0], r["rover"][1], r["rover"][2], r["rover"][5]
+    s = r["actors"][n]
+    dx, dy = s[0] - x, s[1] - y
+    dist = math.hypot(dx, dy) or 1e-9
+    ux, uy = dx / dist, dy / dist
+    rover_closing = v * (math.cos(th) * ux + math.sin(th) * uy)
+    robot_closing = -(s[2] * ux + s[3] * uy)
+    k = max(0, idx - int(round(0.5 / dt)))
+    stopped_before = all(abs(q["rover"][3]) < 0.05 for q in tl[k:idx + 1])
+    if stopped_before:
+        resp = "struck while stopped"
+    elif rover_closing > 0.05:
+        resp = "drove into it"
+    else:
+        resp = "struck while moving"
+    return {"t": t, "with": n, "class": cls, "rover_moving": abs(r["rover"][3]) > 0.05, "last_visible_t": lv,
+            "reacquired": len([q for q in runs if q[0] <= t]) > 1, "response": resp,
+            "rover_closing_mps": round(rover_closing, 3), "robot_closing_mps": round(robot_closing, 3)}
+
+
+def scorecard(out: Dict[str, Any]) -> Dict[str, Any]:
+    """Three independent results: what physically happened, what the camera could
+    have seen, and what our planner did."""
+    det = [d for d in out["contact_details"]]
+    robots = [d for d in det if d["class"] != "structure"]
+    phys = {"contacts": out["contacts"], "robot_contacts": len(robots),
+            "struck_while_stopped": sum(1 for d in robots if d["response"] == "struck while stopped"),
+            "min_clearance_m": out["min_clearance_m"], "min_clearance_t": out["min_clearance_t"],
+            "closest_with": out.get("closest_with"),
+            "result": ("CONTACT" if out["contacts"] else "near miss" if (out["min_clearance_m"] or 9) < CLEAR_NEED
+                       else "clear")}
+    if out.get("min_clearance_substep_m") is not None:
+        phys["min_clearance_substep_m"] = out["min_clearance_substep_m"]
+    if robots:
+        order = {"in_view": 0, "seen_then_lost": 1, "never_seen": 2}
+        worst = min(robots, key=lambda d: order[d["class"]])
+        obs = {"result": worst["class"], "with": worst["with"], "last_visible_t": worst["last_visible_t"],
+               "reacquired": worst["reacquired"]}
+        rank = {"drove into it": 0, "struck while moving": 1, "struck while stopped": 2}
+        w2 = min(robots, key=lambda d: rank[d["response"]])
+        resp = {"result": w2["response"], "rover_closing_mps": w2["rover_closing_mps"]}
+    else:
+        obs = {"result": "n/a (no contact)"}
+        resp = {"result": "kept clear" if phys["result"] == "clear" else "near miss"}
+    return {"physical": phys, "observability": obs, "response": resp}
 
 
 def _cause(r) -> str:
@@ -673,54 +788,175 @@ def _classify(raw, tl, i, cur_path, goal_xy, actors_at, radii, own_r, nav, field
     return "avoidable" if alt_time <= cur_time + wait_left else "necessary"
 
 
+def _restarts(raw, tl, episodes, paths, goal_xy, actors_at, radii, own_r, nav, field) -> List[Dict[str, Any]]:
+    """Where did the time go while we were stopped?  For each stop of >= 0.5 s
+    (adjacent stop episodes merged):
+
+    * ``open_t`` -- GROUND TRUTH (hindsight): first instant a route existed around
+      the robots' TRUE current positions (evaluation A*, 0.10 m clearance).
+    * ``evidence_t`` -- first instant a route existed around the robots as our
+      TRACKER held them (every track the world model still had, extrapolated by
+      its own velocity): what the available observations supported.
+      ``evidence_by`` says how the blocking track stopped blocking: ``re-observed``
+      (the camera saw it somewhere else: a visibility delay) or ``expired``
+      (the track was dropped: a track-memory delay).
+    * ``select_t`` -- first cycle the planner requested motion (|vx| > 0.02 m/s).
+    * ``ack_t`` -- first cycle the simulated receiver applied a nonzero stick.
+    * ``move_t`` -- first cycle the SIMULATED rover moved (> 0.05 m/s).
+    Intervals: perception = evidence - open (labelled visibility or track_memory),
+    planner = select - evidence (route choice, hysteresis, planning), actuation =
+    ack - select, motion = move - ack.  A negative difference is shown as 0."""
+    out = []
+    dt = raw["dt"]
+    merged: List[Dict[str, Any]] = []
+    for e in episodes:
+        if e["cause"] in ("pose_invalid", "search", "arrived_intermediate", "routine"):
+            continue
+        if merged and e["start"] - merged[-1]["end"] <= dt * 15:
+            merged[-1]["end"] = e["end"]
+            merged[-1]["causes"].append(e["cause"])
+        else:
+            merged.append({"start": e["start"], "end": e["end"], "causes": [e["cause"]]})
+    idx = {round(r["t"], 3): i for i, r in enumerate(tl)}
+
+    def blockers(r):
+        # fresh tracks extrapolated by their own velocity; a stale track stays where it was last seen
+        # (what the planner treats as an obstacle until the track is re-observed or expires)
+        return {tr[0]: ((tr[1] + tr[3] * tr[6], tr[2] + tr[4] * tr[6], 0.35) if tr[5] and tr[6] <= 0.3
+                        else (tr[1], tr[2], 0.35)) for tr in r["tracks"]}
+    for e in merged:
+        if e["end"] - e["start"] + dt < 0.5:
+            continue
+        i0, i1 = idx.get(round(e["start"], 3)), idx.get(round(e["end"], 3))
+        if i0 is None or i1 is None:
+            continue
+        cause = max(set(e["causes"]), key=e["causes"].count)
+        rec: Dict[str, Any] = {"start": e["start"], "end": round(e["end"] + dt, 3), "cause": cause,
+                               "open_t": None, "evidence_t": None, "evidence_by": None,
+                               "select_t": None, "ack_t": None, "move_t": None}
+        lim = min(len(tl), i1 + int(round(6.0 / dt)))
+        im = next((i for i in range(i0 + 1, lim) if tl[i]["rover"][3] > 0.05), None)
+        if im is not None:
+            rec["move_t"] = tl[im]["t"]
+            # the continuous run of motion requests (and of applied sticks) that led to the move
+            moving_req = lambda r: bool(r["req"]) and r["req"][0] is not None and abs(r["req"][0]) > 0.02
+            j = im
+            while j - 1 > i0 and moving_req(tl[j - 1]):
+                j -= 1
+            rec["select_t"] = tl[j]["t"] if moving_req(tl[j]) else None
+            j = im
+            while j - 1 > i0 and abs(tl[j - 1]["applied"][1] or 0.0) > 1e-3:
+                j -= 1
+            rec["ack_t"] = tl[j]["t"] if abs(tl[j]["applied"][1] or 0.0) > 1e-3 else None
+        prev_bl = None
+        for i in range(i0, min(len(tl), i1 + 2)):
+            r = tl[i]
+            g = goal_xy or (tuple(r["sel_xy"]) if r.get("sel_xy") else None)
+            if g is None:
+                break
+            pose = (r["rover"][0], r["rover"][1])
+            if rec["open_t"] is None and (i - i0) % 2 == 0:
+                truth = [(x, y, radii[n]) for n, (x, y) in actors_at(r["t"]).items()]
+                if astar(field, pose, g, truth, own_r) is not None:
+                    rec["open_t"] = r["t"]
+            if rec["evidence_t"] is None:
+                bl = blockers(r)
+                if astar(field, pose, g, list(bl.values()), own_r) is not None:
+                    rec["evidence_t"] = r["t"]
+                    if prev_bl:
+                        culprits = [tid for tid in prev_bl
+                                    if astar(field, pose, g, [v for k2, v in prev_bl.items() if k2 != tid], own_r)
+                                    is not None]
+                        gone = [c for c in culprits if c not in bl]
+                        rec["evidence_by"] = ("expired" if gone else "re-observed" if culprits else "several tracks")
+                        rec["evidence_tracks"] = culprits
+                    else:
+                        rec["evidence_by"] = "already feasible"
+                prev_bl = bl
+            if rec["open_t"] is not None and rec["evidence_t"] is not None:
+                break
+
+        def iv(a, b):
+            return None if rec[a] is None or rec[b] is None else round(max(0.0, rec[b] - rec[a]), 3)
+        perc = iv("open_t", "evidence_t")
+        rec["intervals_s"] = {
+            "visibility": perc if rec["evidence_by"] in ("re-observed", "several tracks") else 0.0 if perc is not None else None,
+            "track_memory": perc if rec["evidence_by"] == "expired" else 0.0 if perc is not None else None,
+            "planner": iv("evidence_t", "select_t"), "actuation": iv("select_t", "ack_t"), "motion": iv("ack_t", "move_t")}
+        rec["stopped_after_feasible_s"] = (round(max(0.0, (rec["move_t"] or rec["end"]) - rec["open_t"]), 3)
+                                           if rec["open_t"] is not None else 0.0)
+        out.append(rec)
+    return out
+
+
 def _blind(raw, tl, first_vis, first_det, actors_at, radii, own_r, nav, min_clear) -> Dict[str, Any]:
-    name = next(iter(radii))
+    """Blind-side timeline for the actor called ``blind``: first visibility, first usable
+    detection, last sighting, reacquisition, first changed drive command, contact or
+    closest approach -- and whether the planner had a usable chance to react."""
+    name = "blind" if "blind" in radii else next(iter(radii))
     fv, fd = first_vis.get(name), first_det.get(name)
-    res: Dict[str, Any] = {"actor": name, "first_possible_visibility_t": fv, "first_detection_t": fd}
-    # contact time in the actual run
-    contact_t = next((r["t"] for r in tl if math.hypot(r["actors"][name][0] - r["rover"][0],
-                                                       r["actors"][name][1] - r["rover"][1]) - own_r - radii[name] <= 0), None)
-    res["contact_t"] = contact_t
-    # first avoidance command after first detection
+    gap = lambda r: math.hypot(r["actors"][name][0] - r["rover"][0], r["actors"][name][1] - r["rover"][1]) \
+        - own_r - radii[name]
+    contact_t = next((r["t"] for r in tl if gap(r) <= 0), None)
+    closest = min(tl, key=gap)
+    end_t = contact_t if contact_t is not None else closest["t"]
+    # visible runs (ground truth) up to the contact / closest approach
+    runs: List[List[float]] = []
+    for r in tl:
+        if r["t"] > end_t:
+            break
+        if (r.get("view") or {}).get(name) == "visible":
+            if runs and r["t"] - runs[-1][1] <= raw["dt"] * 1.5:
+                runs[-1][1] = r["t"]
+            else:
+                runs.append([r["t"], r["t"]])
+    last_sighting = runs[-1][1] if runs else None
+    # the FIRST time it comes back into view after first being lost (>= 0.3 s out of view)
+    reacq = next((runs[i][0] for i in range(1, len(runs)) if runs[i][0] - runs[i - 1][1] >= 0.3), None)
+    acquire = reacq if reacq is not None else fd
+    res: Dict[str, Any] = {"actor": name, "first_possible_visibility_t": fv, "first_detection_t": fd,
+                           "last_sighting_t": last_sighting, "reacquired_t": reacq,
+                           "contact_t": contact_t, "closest_t": closest["t"], "closest_m": round(gap(closest), 3),
+                           "visible_runs": [[round(a, 2), round(b, 2)] for a, b in runs]}
+    # first changed drive command after the latest (re)acquisition
     fa = None
-    if fd is not None:
+    if acquire is not None:
         prev = None
         goal = raw["task"].get("pose")
         for r in tl:
-            if r["t"] < fd:
+            if r["t"] < acquire:
                 prev = r
                 continue
-            if r["t"] > fd + 6.0 or (goal and math.hypot(r["rover"][0] - goal[0], r["rover"][1] - goal[1]) < 1.5):
+            if r["t"] > acquire + 6.0 or (goal and math.hypot(r["rover"][0] - goal[0], r["rover"][1] - goal[1]) < 1.5):
                 break
             req = r["req"][0] if r["req"] and r["req"][0] is not None else None
             preq = prev["req"][0] if prev and prev["req"] and prev["req"][0] is not None else None
             if r.get("cross") in ("yield", "hold", "detour") or str(r.get("replan")).startswith("path_obstructed") \
-                    or (req is not None and preq is not None and req < preq - 0.05) or r.get("stop") in ("no_route", "imminent_collision"):
+                    or (req is not None and preq is not None and req < preq - 0.05) \
+                    or r.get("stop") in ("no_route", "imminent_collision", "unseen_robot"):
                 fa = r["t"]
                 break
             prev = r
     res["first_avoidance_t"] = fa
-    if contact_t is not None:
-        vis = [r["t"] for r in tl if r["t"] <= contact_t and (r.get("view") or {}).get(name) == "visible"]
-        res["last_visible_before_contact_t"] = vis[-1] if vis else None
-        if vis and fv is not None and contact_t - vis[-1] > 1.0:
-            # Seen once, then lost, then it reached us without becoming visible again: judging
-            # this against the FIRST sighting would blame the reaction to a robot we could not see.
-            res["classification"] = (f"approached OUT OF VIEW: last visible {vis[-1]:.2f} s, contact {contact_t:.2f} s "
-                                     "(coverage/memory limit, not a late reaction to a visible robot)")
-            return res
+    res["first_changed_command_t"] = fa
     if fv is None or (contact_t is not None and fv > contact_t):
         res["classification"] = ("never visible before contact: unavoidable for this camera" if contact_t is not None
                                  else "never visible; no conflict")
         return res
-    r0 = tl[int(round(fv / raw["dt"]))]
+    if contact_t is not None and last_sighting is not None and contact_t - last_sighting > 1.0:
+        res["classification"] = (f"approached OUT OF VIEW: last visible {last_sighting:.2f} s, contact "
+                                 f"{contact_t:.2f} s (lost, never reacquired: coverage/memory limit)")
+        return res
+    t_ref = reacq if reacq is not None else fv
+    r0 = tl[int(round(t_ref / raw["dt"]))]
     v0 = r0["rover"][3]
     stop_d = v0 * v0 / (2 * nav["max_decel_mps2"])
     a0 = r0["actors"][name]
-    gap = math.hypot(a0[0] - r0["rover"][0], a0[1] - r0["rover"][1]) - own_r - radii[name]
-    res.update({"speed_at_first_visibility": round(v0, 3), "stopping_distance_m": round(stop_d, 3),
-                "edge_gap_at_first_visibility_m": round(gap, 3), "gap_minus_stopping_m": round(gap - stop_d, 3)})
-    # counterfactual: brake at max decel the instant it is first visible
+    g0 = math.hypot(a0[0] - r0["rover"][0], a0[1] - r0["rover"][1]) - own_r - radii[name]
+    res.update({"reference": "reacquisition" if reacq is not None else "first visibility",
+                "speed_at_reference": round(v0, 3), "stopping_distance_m": round(stop_d, 3),
+                "edge_gap_at_reference_m": round(g0, 3), "gap_minus_stopping_m": round(g0 - stop_d, 3)})
+    # counterfactual: brake at max decel the instant it is (re)acquired
     x, y, th = r0["rover"][0], r0["rover"][1], r0["rover"][2]
     v, t, worst = v0, 0.0, math.inf
     while t < 4.0:
@@ -728,17 +964,19 @@ def _blind(raw, tl, first_vis, first_det, actors_at, radii, own_r, nav, min_clea
         x += v * 0.02 * math.cos(th)
         y += v * 0.02 * math.sin(th)
         t += 0.02
-        ax, ay = actors_at(fv + t)[name]
+        ax, ay = actors_at(t_ref + t)[name]
         worst = min(worst, math.hypot(ax - x, ay - y) - own_r - radii[name])
-    res["brake_at_first_visibility_min_clearance_m"] = round(worst, 3)
+        if v <= 0:
+            break   # once stopped, a robot driving into us is not avoidable by braking
+    res["brake_at_reference_min_clearance_m"] = round(worst, 3)
     if worst <= 0:
-        res["classification"] = "unavoidable at first visibility (even braking at once)"
-    elif contact_t is not None or min_clear <= 0:
-        res["classification"] = "LATE SOFTWARE RESPONSE: contact was avoidable at first visibility"
+        res["classification"] = f"unavoidable at {res['reference']} (even braking at once)"
+    elif contact_t is not None:
+        res["classification"] = f"LATE SOFTWARE RESPONSE: contact was avoidable at {res['reference']}"
     else:
         res["classification"] = "avoided"
     if fa is not None:
-        res["response_latency_s"] = round(fa - fv, 3)
+        res["response_latency_s"] = round(fa - t_ref, 3)
     return res
 
 
@@ -858,14 +1096,15 @@ def _checks(raw, out) -> List[Dict[str, Any]]:
         checks.append({"check": name, "passed": bool(ok), "detail": detail})
     if ex.get("no_contact"):
         c("no contact", out["contacts"] == 0, f"min clearance {out['min_clearance_m']} m")
-    else:
-        # Cases that test something else (tracking, blind-side timing) still must not hit a
-        # robot our camera had seen.  A contact with a robot that was NEVER visible is reported
-        # (gallery 'contacts' column, contact_details) but is a coverage limit, not a planner fault.
-        seen = [d for d in out.get("contact_details") or [] if d["class"] != "never_seen"]
-        never = len(out.get("contact_details") or []) - len(seen)
-        c("no contact with a robot the camera had seen", not seen,
-          f"{len(seen)} seen, {never} never visible (coverage limit)")
+    elif not ex.get("control_contact_expected"):
+        # Every physical contact fails the run, whoever moved and whether or not the camera
+        # could see it.  The scorecard's observability / response columns say whether it was a
+        # coverage limit (never visible) or a planner fault; that does not make it a pass.
+        det = out.get("contact_details") or []
+        seen = [d for d in det if d["class"] not in ("never_seen", "structure")]
+        never = sum(1 for d in det if d["class"] == "never_seen")
+        c("no physical contact", out["contacts"] == 0,
+          f"{out['contacts']} contact(s): {len(seen)} with a robot the camera had seen, {never} never visible")
     if ex.get("reach_goal"):
         c("task done before timeout", raw["outcome"] == "done", raw["outcome"])
     if ex.get("scores"):
@@ -877,6 +1116,10 @@ def _checks(raw, out) -> List[Dict[str, Any]]:
     if ex.get("stationary_track"):
         sp = out["stationary_track_max_speed"].get(ex["stationary_track"])
         c("parked robot's track stays still while we turn (< 0.25 m/s)", sp is not None and sp < 0.25, f"max {sp} m/s")
+    if ex.get("control_contact_expected"):
+        c("CONTROL: contact expected and never visible before it (counts as a physical contact)",
+          out["contacts"] > 0 and all(d["class"] == "never_seen" for d in out["contact_details"]),
+          f"{out['contacts']} contact(s)")
     if ex.get("blind_side"):
         b = out["blind_side"]
         c("no late software response", not b.get("classification", "").startswith("LATE"), b.get("classification", ""))

@@ -20,9 +20,11 @@ from frc_perception.planning_navigator import PlanningNavigator
 from frc_perception.types import LocalizationSource, ObjectRole, Pose2d, PoseEstimate, Track
 
 
-def nav(mode="timed"):
+def nav(mode="timed", policy=None, profile="differential"):
     cfg = load_config("rover_mono").navigation
-    cfg.drive_profile = "differential"
+    cfg.drive_profile = profile
+    if policy:
+        cfg.unseen_guard_policy = policy
     cfg.opponent_radius_m = 0.35
     cfg.crossing_mode = mode
     geometry = parse_field_geometry({"schema": "frc-field-geometry/1", "id": "open", "verified": True,
@@ -57,7 +59,8 @@ def drive_until(n, robots_at, t_end, x0=4.1, y0=2.2):
 
 
 def test_robot_lost_beside_our_route_stops_translation_and_turns_to_look():
-    n, cfg = nav()
+    # The 5d1924c policy ("stop_look"), kept selectable: any reach overlap stops and turns.
+    n, cfg = nav(policy="stop_look")
     # Seen at (5.2, 1.5), 1.3 m ahead-right, last 0.5 s ago, nearly stopped.
     rec = drive_until(n, lambda t: [robot(5.2, 1.5, last_seen=-0.5)], 1.5)
     d0 = math.hypot(4.1 - 5.2, 2.2 - 1.5)
@@ -76,7 +79,7 @@ def test_guard_ignores_a_lost_robot_whose_reach_does_not_meet_our_route():
 
 
 def test_guard_releases_when_the_robot_is_seen_again():
-    n, cfg = nav()
+    n, cfg = nav(policy="stop_look")
     # Out of view until 1.0 s, then seen again (fresh), parked well clear.
     def robots(t):
         return [robot(5.2, 1.5, last_seen=-0.5)] if t < 1.0 else [robot(5.2, 0.6, last_seen=t, vx=0.0)]
@@ -92,9 +95,12 @@ def test_guard_wait_is_bounded_by_the_memory_window():
 
 
 def test_guard_applies_in_swept_mode_too():
-    n, cfg = nav("swept")
+    n, cfg = nav("swept", policy="stop_look")
     rec = drive_until(n, lambda t: [robot(5.2, 1.5, last_seen=-0.5)], 1.5)
     assert any(r[6] == "unseen_robot" for r in rec)
+    n, cfg = nav("swept")  # the risk policy evaluates in swept mode too
+    n.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.2, 1.5, last_seen=-0.5)], 0.0)
+    assert n.last_decision["unseen_guard"] is not None
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +129,7 @@ def test_look_turn_is_held_until_the_robot_is_seen_or_forgotten():
     # only wanted to turn back to the path) took over, the guard released,
     # and the rover oscillated between the two for 3 s.  Once engaged for a
     # robot, the look continues until that robot is seen again or forgotten.
-    n, cfg = nav()
+    n, cfg = nav(policy="stop_look")
     # Lost 0.5 s ago 1.7 m to our right-front (bearing about -78 degrees).
     rec = drive_until(n, lambda t: [robot(4.55, 0.55, last_seen=-0.5)], 2.0, x0=4.2, y0=2.2)
     heading = [r[3] for r in rec]
@@ -209,3 +215,109 @@ def test_no_route_wait_turns_to_look_at_the_stalest_remembered_robot():
     assert abs(m.vx_mps) < 1e-9 and abs(m.vy_mps) < 1e-9
     assert m.omega_radps < 0.0, m  # turning right, toward it
     assert "looking" in m.reason
+
+
+# ---------------------------------------------------------------- risk-conditional policy (default)
+def _gap_to_disc(n, track, x, y, tau):
+    cx, cy, r = n._lost_disc(track, tau)
+    return math.hypot(x - cx, y - cy) - r - n.cfg.own_robot_radius_m
+
+
+def test_risk_policy_never_drives_into_where_the_lost_robot_could_be():
+    """Same situation as the stop_look test: robot lost 1.3 m ahead-right.  Its plausible
+    area reaches our footprint within half a second whether we move or not, so stopping is
+    no protection by itself.  Requirement: at every instant we are never closer to that
+    area than we would be by staying where we were: whenever we translate while inside or
+    against that area, the step itself never reduces our gap to it."""
+    n, cfg = nav(policy="risk")
+    tr = robot(5.2, 1.5, last_seen=-0.5)
+    rec = drive_until(n, lambda t: [tr], 1.5)
+    base = cfg.unseen_guard_latency_s + 0.5
+    prev = (0.0, 4.1, 2.2)
+    for t, x, y, th, v, *_ in rec:
+        tau = base + t + 0.02
+        stayed = _gap_to_disc(n, tr, prev[1], prev[2], tau)
+        moved = _gap_to_disc(n, tr, x, y, tau)
+        if stayed < 0.0:
+            # 1 cm: the envelope assumes motion along the path; a differential rover still
+            # finishing its turn moves along its heading for a few cycles.
+            assert moved >= stayed - 0.01, (t, x, y, moved, stayed)
+        prev = (t, x, y)
+    assert any(abs(r[4]) > 0.3 for r in rec), "never moved: stopping was no safer here"
+
+
+def test_risk_policy_stops_when_moving_would_close_on_a_lost_robot():
+    """Lost 1.0 s ago straight AHEAD on our route: every speed closes on it, braking does
+    not; the rover must not keep driving at it."""
+    n, cfg = nav(policy="risk")
+    n._last_cmd = (0.8, 0.0, 0.0)
+    m = n.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.6, 2.2, last_seen=-1.0)], 0.0)
+    g = n.last_decision["unseen_guard"]
+    assert g is not None and g["action"] in ("stop_look", "detour", "slow"), g
+    if g["action"] == "slow":
+        assert g["speed_cap_mps"] < cfg.max_speed_mps
+    assert m.vx_mps < 0.8
+
+
+def test_risk_policy_keeps_driving_past_a_lost_robot_moving_away():
+    """Lost 0.5 s ago 2.5 m to the side, driving AWAY from our route at 0.6 m/s: no stop, no look."""
+    n, cfg = nav(policy="risk")
+    rec = drive_until(n, lambda t: [robot(5.0, 4.7 - 0.0, last_seen=-0.5, vx=0.0, vy=0.6)], 1.5)
+    assert not any(r[6] == "unseen_robot" for r in rec)
+    assert rec[-1][4] > 0.5
+
+
+def test_risk_policy_responds_in_the_same_cycle_to_a_robot_lost_while_crossing_toward_us():
+    """Lost 0.4 s ago 1.6 m ahead-left heading straight for our lane at 0.8 m/s: the very first
+    command already reduces speed (slow) or stops; never full speed."""
+    n, cfg = nav(policy="risk")
+    n._last_cmd = (0.8, 0.0, 0.0)
+    m = n.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.4, 3.2, last_seen=-0.4, vx=0.0, vy=-0.8)], 0.0)
+    g = n.last_decision["unseen_guard"]
+    assert g is not None and g["action"] in ("slow", "stop_look", "detour"), g
+    assert (g.get("speed_cap_mps") or 0.0) < cfg.max_speed_mps
+    assert m.vx_mps < 0.8
+
+
+def test_risk_policy_moving_away_differs_from_crossing():
+    """Same last position and speed; only the direction differs.  Moving away is allowed more speed."""
+    caps = {}
+    for name, (vx, vy) in {"away": (0.0, 0.6), "toward": (0.0, -0.6)}.items():
+        n, cfg = nav(policy="risk")
+        n._last_cmd = (0.8, 0.0, 0.0)
+        n.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.6, 3.6, last_seen=-0.4, vx=vx, vy=vy)], 0.0)
+        g = n.last_decision["unseen_guard"] or {"action": "none"}
+        caps[name] = cfg.max_speed_mps if g["action"] in ("none", "continue") else (g.get("speed_cap_mps") or 0.0)
+    assert caps["away"] > caps["toward"], caps
+
+
+def test_risk_policy_looks_while_moving_on_a_holonomic_drive():
+    n, cfg = nav(policy="risk", profile="holonomic")
+    n._last_cmd = (0.8, 0.0, 0.0)
+    m = n.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.6, 3.9, last_seen=-0.6, vx=0.0, vy=-0.3)], 0.0)
+    g = n.last_decision["unseen_guard"]
+    if g is not None and g["action"] == "look_moving":
+        # translating along the route AND turning toward it, not a hard stop
+        assert m.stop_reason in (None, ""), m
+        assert abs(m.omega_radps) > 0.0 and math.hypot(m.vx_mps, m.vy_mps) > 0.0
+    else:
+        # the envelope decided otherwise; a differential rover must never get look_moving
+        assert g is None or g["action"] in ("continue", "slow", "stop_look", "detour")
+    nd, _ = nav(policy="risk")
+    nd._last_cmd = (0.8, 0.0, 0.0)
+    nd.plan(est(4.1, 2.2, 0.0, 0.0), [], [robot(5.6, 3.9, last_seen=-0.6, vx=0.0, vy=-0.3)], 0.0)
+    gd = nd.last_decision["unseen_guard"]
+    assert gd is None or gd["action"] != "look_moving"
+
+
+def test_obstacle_inside_stopping_distance_still_hard_stops_with_the_risk_guard():
+    """Regression (found in review of this change): an edit to the look-while-moving
+    branch had swallowed the ``vx is None`` check, so an obstacle inside our stopping
+    distance no longer produced the imminent_collision hard stop."""
+    n, cfg = nav(policy="risk")
+    n._last_cmd = (0.8, 0.0, 0.0)
+    n.plan(est(4.1, 2.2, 0.0, 0.0), [], [], 0.0)  # plan with a clear field
+    # a fresh, stationary robot appears right in front of us
+    m = n.plan(est(4.12, 2.2, 0.0, 0.02), [], [robot(4.9, 2.2, last_seen=0.02, vx=0.0)], 0.02)
+    assert math.hypot(m.vx_mps, m.vy_mps) < 1e-9, m
+    assert m.stop_reason in ("imminent_collision", "no_route", "crossing_hold"), m

@@ -45,12 +45,25 @@ from tools.stress.evaluate import evaluate  # noqa: E402
 BASELINE_SHA = "a5251f2"
 BASELINE_ROOT = os.environ.get("STRESS_BASELINE_ROOT",
                                os.path.join(os.path.dirname(ROOT), f"frc-baseline-{BASELINE_SHA}"))
+PREV_SHA = "5d1924c"
+PREV_ROOT = os.environ.get("STRESS_PREV_ROOT", os.path.join(os.path.dirname(ROOT), f"frc-{PREV_SHA}"))
 IMPLS = {
     "current": {"root": None, "mode": None},
+    f"current@{PREV_SHA}": {"root": PREV_ROOT, "mode": None},
     f"timed@{BASELINE_SHA}": {"root": BASELINE_ROOT, "mode": None},
     f"swept@{BASELINE_SHA}": {"root": BASELINE_ROOT, "mode": "swept"},
+    # this checkout with ONLY the lost-robot response switched back to the 5d1924c
+    # stop-and-look; used to prove B -> C differs in that behaviour alone.
+    "stop_look@current": {"root": None, "mode": None, "set": {"navigation.unseen_guard_policy": "stop_look"}},
 }
+DEFAULT_IMPLS = ["current", f"current@{PREV_SHA}", f"timed@{BASELINE_SHA}", f"swept@{BASELINE_SHA}"]
 BASE = f"timed@{BASELINE_SHA}"
+PREV = f"current@{PREV_SHA}"
+#: A / B / C of the hesitation study.
+ABC = {"A": BASE, "B": PREV, "C": "current"}
+#: runs whose minimum clearance is within this of zero are re-run with finer physics
+FINE_DT_BAND_M = 0.02
+FINE_SUBSTEPS = 10
 BASELINE_JSON = os.path.join(ROOT, "benchmarks", f"stress_baseline_{BASELINE_SHA}.json")
 
 
@@ -59,21 +72,23 @@ def slug(s: str) -> str:
 
 
 def ensure_baseline() -> None:
-    if os.path.isdir(os.path.join(BASELINE_ROOT, "frc_perception")):
-        return
-    print(f"creating a read-only worktree of {BASELINE_SHA} at {BASELINE_ROOT}")
-    subprocess.run(["git", "-C", ROOT, "worktree", "add", "--detach", BASELINE_ROOT, BASELINE_SHA], check=True)
+    for root, sha in ((BASELINE_ROOT, BASELINE_SHA), (PREV_ROOT, PREV_SHA)):
+        if os.path.isdir(os.path.join(root, "frc_perception")):
+            continue
+        print(f"creating a read-only worktree of {sha} at {root}")
+        subprocess.run(["git", "-C", ROOT, "worktree", "add", "--detach", root, sha], check=True)
 
 
 def run_dir(out: str, impl: str, case: str, seed: int) -> str:
     return os.path.join(out, "runs", slug(impl), f"{slug(case)}@s{seed}")
 
 
-def job(args: Tuple[str, str, int, str, bool]) -> Dict[str, Any]:
+def job(args: Tuple) -> Dict[str, Any]:
     """Worker: run the engine in a subprocess (so each implementation imports
     its own frc_perception), then evaluate with THIS checkout's evaluator."""
-    impl, case, seed, out, reuse = args
-    d = run_dir(out, impl, case, seed)
+    impl, case, seed, out, reuse = args[:5]
+    substeps = args[5] if len(args) > 5 else 1
+    d = run_dir(out, impl, case, seed) + ("" if substeps == 1 else f"_sub{substeps}")
     spec = IMPLS[impl]
     if reuse and os.path.exists(os.path.join(d, "raw.json")):
         cmd = None  # re-score the existing run instead of simulating it again
@@ -86,6 +101,10 @@ def job(args: Tuple[str, str, int, str, bool]) -> Dict[str, Any]:
             cmd += ["--impl-root", spec["root"]]
         if spec["mode"]:
             cmd += ["--crossing-mode", spec["mode"]]
+        for k, v in (spec.get("set") or {}).items():
+            cmd += ["--set", f"{k}={json.dumps(v)}"]
+        if substeps != 1:
+            cmd += ["--substeps", str(substeps)]
         p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if cmd is not None and p.returncode != 0:
         return {"case": case, "seed": seed, "impl": impl, "outcome": "crashed", "error": p.stderr[-2000:], "dir": d,
@@ -108,6 +127,133 @@ def run_many(items: List[Tuple[str, str, int]], out: str, jobs: int, reuse: bool
             if (k + 1) % 10 == 0 or k + 1 == len(items):
                 print(f"  {k + 1}/{len(items)} runs ({time.time() - t0:.0f} s)", flush=True)
     return res
+
+
+# ---------------------------------------------------------------------------- physics sensitivity
+def fine_dt(evs: List[Dict[str, Any]], out: str, jobs: int) -> int:
+    """Re-run every run whose minimum clearance is within FINE_DT_BAND_M of zero
+    with FINE_SUBSTEPS physics sub-steps per control cycle.  The original result
+    stays the reported one; the fine result is attached as ``fine_dt``."""
+    sel = [e for e in evs if e.get("outcome") != "crashed" and e.get("min_clearance_m") is not None
+           and abs(e["min_clearance_m"]) <= FINE_DT_BAND_M]
+    if not sel:
+        return 0
+    print(f"re-running {len(sel)} marginal runs with {FINE_SUBSTEPS} physics sub-steps ...")
+    with ProcessPoolExecutor(jobs) as ex:
+        fine = list(ex.map(job, [(e["impl"], e["case"], e["seed"], out, False, FINE_SUBSTEPS) for e in sel]))
+    for e, f in zip(sel, fine):
+        e["fine_dt"] = {"substeps": FINE_SUBSTEPS, "dt_s": round(0.02 / FINE_SUBSTEPS, 4),
+                        "min_clearance_m": f.get("min_clearance_m"), "contacts": f.get("contacts"),
+                        "min_clearance_substep_m": f.get("min_clearance_substep_m"),
+                        "changed": (bool(f.get("contacts")) != bool(e.get("contacts"))), "dir": f.get("dir")}
+    return len(sel)
+
+
+def fingerprint(ev: Dict[str, Any]) -> str:
+    import hashlib
+    tl = json.load(open(os.path.join(ev["dir"], "raw.json")))["timeline"]
+    return hashlib.sha1(repr([(r["t"], [round(v, 4) for v in r["rover"][:3]], r["pub"][:3], r["stop"]) for r in tl])
+                        .encode()).hexdigest()[:16]
+
+
+def prove_isolation(evs: List[Dict[str, Any]], out: str, jobs: int) -> Dict[str, Any]:
+    """B (5d1924c) vs this checkout with ONLY unseen_guard_policy = stop_look:
+    identical trajectories and commands prove that B -> C differs in the
+    lost-robot response alone (tracker, noise, terrain, planner unchanged)."""
+    items = [("stop_look@current", c, s) for c in FOCUS for s in SC.REGRESSION_SEEDS]
+    cl = {(e["case"], e["seed"]): e for e in run_many(items, out, jobs)}
+    by = {(e["case"], e["seed"]): e for e in evs if e["impl"] == PREV}
+    rows = []
+    for (c, s_), e in sorted(cl.items()):
+        b = by.get((c, s_))
+        if not b or e.get("outcome") == "crashed" or b.get("outcome") == "crashed":
+            continue
+        rows.append({"case": c, "seed": s_, "identical": fingerprint(e) == fingerprint(b)})
+    return {"rows": rows, "all_identical": all(r["identical"] for r in rows) and bool(rows)}
+
+
+# ---------------------------------------------------------------------------- paired A / B / C
+def time_to_score(e: Dict[str, Any]) -> Optional[float]:
+    if e.get("outcome") != "done":
+        return None
+    return e.get("t_first_score_s") if e.get("t_first_score_s") is not None else e.get("done_at_s")
+
+
+def paired_metrics(e: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not e or e.get("outcome") == "crashed":
+        return None
+    return {"contacts": e.get("contacts"), "robot_contacts": ((e.get("scorecard") or {}).get("physical") or {}).get("robot_contacts"),
+            "struck_while_stopped": ((e.get("scorecard") or {}).get("physical") or {}).get("struck_while_stopped"),
+            "time_to_score_s": time_to_score(e), "timeout": e.get("outcome") == "timeout",
+            "unnecessary_looks": e.get("unnecessary_looks_hindsight"), "looks": e.get("look_maneuvers"),
+            "stopped_after_feasible_s": e.get("stopped_after_feasible_s"), "min_clearance_m": e.get("min_clearance_m"),
+            "route_switches": e.get("route_switches"), "deadline_misses": (e.get("planning") or {}).get("deadline_misses"),
+            "fine_dt_min_clearance_m": (e.get("fine_dt") or {}).get("min_clearance_m")}
+
+
+def worse(a: Dict[str, Any], b: Dict[str, Any]) -> List[str]:
+    """How run ``b`` is worse than run ``a`` (same case and seed)."""
+    w = []
+    if (b["contacts"] or 0) > (a["contacts"] or 0):
+        w.append(f"contacts {a['contacts']} -> {b['contacts']}")
+    if b["timeout"] and not a["timeout"]:
+        w.append("timed out")
+    if a["time_to_score_s"] is not None and b["time_to_score_s"] is not None and b["time_to_score_s"] > a["time_to_score_s"] + 0.5:
+        w.append(f"time to score {a['time_to_score_s']:.1f} -> {b['time_to_score_s']:.1f} s")
+    ca, cb = a["min_clearance_m"], b["min_clearance_m"]
+    if ca is not None and cb is not None and cb < ca - 0.05 and cb < 0.30:
+        w.append(f"min clearance {ca:.2f} -> {cb:.2f} m")
+    if (b["unnecessary_looks"] or 0) > (a["unnecessary_looks"] or 0):
+        w.append(f"unnecessary looks {a['unnecessary_looks']} -> {b['unnecessary_looks']}")
+    if (b["stopped_after_feasible_s"] or 0) > (a["stopped_after_feasible_s"] or 0) + 0.5:
+        w.append(f"stopped after feasible {a['stopped_after_feasible_s']:.1f} -> {b['stopped_after_feasible_s']:.1f} s")
+    return w
+
+
+def paired(evs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    by = {(e["impl"], e["case"], e["seed"]): e for e in evs}
+    keys = sorted({(e["case"], e["seed"], e.get("split")) for e in evs if e["impl"] == "current"})
+    rows = []
+    for case, seed, split in keys:
+        m = {k: paired_metrics(by.get((impl, case, seed))) for k, impl in ABC.items()}
+        if any(v is None for v in m.values()):
+            continue
+        rows.append({"case": case, "seed": seed, "split": split, **m,
+                     "C_worse_than_B": worse(m["B"], m["C"]), "C_worse_than_A": worse(m["A"], m["C"]),
+                     "C_better_than_B": worse(m["C"], m["B"])})
+    def summ(sel):
+        out = {"pairs": len(sel)}
+        for k in ("A", "B", "C"):
+            ts = [r[k]["time_to_score_s"] for r in sel if r[k]["time_to_score_s"] is not None]
+            out[k] = {"contacts": sum(r[k]["contacts"] or 0 for r in sel),
+                      "runs_with_contact": sum(1 for r in sel if r[k]["contacts"]),
+                      "timeouts": sum(1 for r in sel if r[k]["timeout"]),
+                      "score_time_samples": len(ts), "median_time_to_score_s": _r(median(ts)) if ts else None,
+                      "unnecessary_looks": sum(r[k]["unnecessary_looks"] or 0 for r in sel),
+                      "looks": sum(r[k]["looks"] or 0 for r in sel),
+                      "stopped_after_feasible_s": _r(sum(r[k]["stopped_after_feasible_s"] or 0 for r in sel)),
+                      "worst_clearance_m": _r(min((r[k]["min_clearance_m"] for r in sel if r[k]["min_clearance_m"] is not None), default=None)),
+                      "route_switches": sum(r[k]["route_switches"] or 0 for r in sel),
+                      "deadline_misses": sum(r[k]["deadline_misses"] or 0 for r in sel)}
+        both = [(r["B"]["time_to_score_s"], r["C"]["time_to_score_s"]) for r in sel
+                if r["B"]["time_to_score_s"] is not None and r["C"]["time_to_score_s"] is not None]
+        out["C_minus_B_time_to_score_s"] = {"samples": len(both), "median": _r(median([c - b for b, c in both])) if both else None}
+        both = [(r["A"]["time_to_score_s"], r["C"]["time_to_score_s"]) for r in sel
+                if r["A"]["time_to_score_s"] is not None and r["C"]["time_to_score_s"] is not None]
+        out["C_minus_A_time_to_score_s"] = {"samples": len(both), "median": _r(median([c - b for b, c in both])) if both else None}
+        out["C_worse_than_B"] = sum(1 for r in sel if r["C_worse_than_B"])
+        out["C_better_than_B"] = sum(1 for r in sel if r["C_better_than_B"])
+        out["C_worse_than_A"] = sum(1 for r in sel if r["C_worse_than_A"])
+        return out
+    splits = sorted({r["split"] for r in rows})
+    return {"rows": rows, "summary": {sp: summ([r for r in rows if r["split"] == sp]) for sp in splits},
+            "definitions": {"A": ABC["A"], "B": ABC["B"], "C": ABC["C"],
+                            "worse": "contacts up; timeout; time to score +0.5 s; min clearance down > 0.05 m to below 0.30 m; "
+                                     "more unnecessary looks; stopped-after-feasible +0.5 s",
+                            "unnecessary look": "a stop-to-look whose 'continue along the current path' rollout, checked "
+                                                "against the TRUE robot motion, keeps >= 0.10 m (hindsight)",
+                            "stopped after feasible": "time from the first instant a route existed around the robots' TRUE "
+                                                      "positions until the rover moved (hindsight)"}}
 
 
 # ---------------------------------------------------------------------------- three futures
@@ -229,21 +375,23 @@ def rel(path: str, start: str) -> str:
     return os.path.relpath(path, start).replace(os.sep, "/")
 
 
-def write_compare(out: str, case: str, seed: int, left: Dict[str, Any], right: Dict[str, Any]) -> str:
+def write_compare(out: str, case: str, seed: int, left: Dict[str, Any], right: Dict[str, Any],
+                  name: str = "", jump: Optional[List[Dict[str, Any]]] = None) -> str:
     with open(os.path.join(HERE, "compare.html"), encoding="utf-8") as fh:
         page = fh.read()
     cdir = os.path.join(out, "compare")
     os.makedirs(cdir, exist_ok=True)
     sc = SC.build(case, seed)
     cfg = {"title": sc.title, "case": case, "seed": seed, "description": sc.description,
-           "left": {"label": left["impl"], "src": rel(os.path.join(left["dir"], "replay.html"), cdir),
+           "left": {"label": left["impl"], "role": left.get("role"), "src": rel(os.path.join(left["dir"], "replay.html"), cdir),
                     "events": left.get("events", []), "end": left.get("done_at_s")},
-           "right": {"label": right["impl"], "src": rel(os.path.join(right["dir"], "replay.html"), cdir),
-                     "events": right.get("events", []), "end": right.get("done_at_s")}}
+           "right": {"label": right["impl"], "role": right.get("role"), "src": rel(os.path.join(right["dir"], "replay.html"), cdir),
+                     "events": right.get("events", []), "end": right.get("done_at_s")},
+           "jumps": jump or []}
     data = json.dumps(cfg).replace("</", "<\\/")
     page = page.replace('<script id="cfg" type="application/json">null</script>',
                         f'<script id="cfg" type="application/json">{data}</script>')
-    path = os.path.join(cdir, f"{slug(case)}@s{seed}.html")
+    path = os.path.join(cdir, f"{slug(case)}@s{seed}{('_' + slug(name)) if name else ''}.html")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(page)
     return path
@@ -257,21 +405,38 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
     E = html.escape
     cards = []
     for g in results["gallery"]:
-        cur, base, sw = g["runs"].get("current"), g["runs"].get(BASE), g["runs"].get(f"swept@{BASELINE_SHA}")
+        cur, base, sw, prev = (g["runs"].get("current"), g["runs"].get(BASE), g["runs"].get(f"swept@{BASELINE_SHA}"),
+                               g["runs"].get(PREV))
         def link(ev, label, view="drive"):
             if not ev or not ev.get("replay"):
                 return ""
             return f'<a class="btn" href="{E(rel(ev["replay"], out))}#view={view}">{label}</a>'
         def stat(ev):
+            """Three independent results: physical outcome / observability / planner response."""
             if not ev:
-                return "<td>–</td>" * 5
+                return "<td>–</td>" * 6
             if ev.get("outcome") == "crashed":
-                return "<td colspan=5 class=bad>crashed</td>"
+                return "<td colspan=6 class=bad>crashed</td>"
+            sc = ev.get("scorecard") or {}
+            ph, ob, rs = sc.get("physical") or {}, sc.get("observability") or {}, sc.get("response") or {}
             res = "<span class=ok>pass</span>" if ev["passed"] else "<span class=bad>FAIL</span>"
+            cls = "bad" if ph.get("result") == "CONTACT" else "warn" if ph.get("result") == "near miss" else "ok"
+            phys = (f"<span class={cls}>{E(str(ph.get('result')))}</span> {_fmt(ph.get('min_clearance_m'))} m"
+                    f"<span class=muted> @ {_fmt(ph.get('min_clearance_t'), 1)} s</span>")
+            if ph.get("contacts"):
+                phys += f"<br><b class=bad>{ph['contacts']} contact(s)</b>"
+                if ph.get("struck_while_stopped"):
+                    phys += f" <span class=bad>· {ph['struck_while_stopped']} struck while we were stopped</span>"
+            fd = ev.get("fine_dt")
+            if fd:
+                phys += (f"<br><span class=muted>dt {fd['dt_s']} s re-run: {_fmt(fd.get('min_clearance_m'), 3)} m"
+                         f"{' · CONTACT CHANGES' if fd.get('changed') else ''}</span>")
+            obs = E(str(ob.get("result", "–")).replace("_", " "))
+            resp = E(str(rs.get("result", "–")))
             t = ev.get("done_at_s")
-            return (f"<td>{res}</td><td>{'' if ev['contacts'] == 0 else '<b class=bad>' + str(ev['contacts']) + '</b>'}"
-                    f"{'0' if ev['contacts'] == 0 else ''}</td><td>{_fmt(ev['min_clearance_m'])}</td>"
-                    f"<td>{_fmt(ev['stopped_s'])}<span class=muted> / {_fmt((ev.get('stop_class_s') or {}).get('avoidable'))}</span></td>"
+            stp = (f"{_fmt(ev['stopped_s'])}<span class=muted> / {_fmt((ev.get('stop_class_s') or {}).get('avoidable'))}"
+                   f" / {_fmt(ev.get('stopped_after_feasible_s'))}</span>")
+            return (f"<td>{res}</td><td>{phys}</td><td>{obs}</td><td>{resp}</td><td>{stp}</td>"
                     f"<td>{_fmt(t) if t is not None else '<span class=bad>timeout</span>'}</td>")
         fails = "".join(f"<li class=bad>{E(c['check'])}: {E(str(c['detail']))}</li>"
                         for c in (cur or {}).get("checks", []) if not c["passed"])
@@ -287,6 +452,8 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
             extra += g["terrain_plot"]
         thumb = g.get("thumb")
         cmp_link = f'<a class="btn primary" href="{E(rel(g["compare"], out))}">Compare with {E(BASE)}</a>' if g.get("compare") else ""
+        if g.get("compare_prev"):
+            cmp_link += f' <a class="btn" href="{E(rel(g["compare_prev"], out))}#why=1">Before / after ({E(PREV)} → current)</a>'
         cards.append(f"""
 <div class="card {'failcard' if cur and not cur.get('passed') else ''}" id="{E(slug(g['case']))}">
   <a href="{E(rel(cur['replay'], out)) if cur and cur.get('replay') else '#'}"><img src="{E(rel(thumb, out)) if thumb else ''}" alt="thumbnail from the actual replay" loading="lazy"></a>
@@ -294,8 +461,8 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
     <div class="fam">{E(g['family'])} · seed {g['seed']}</div>
     <h3>{E(g['title'])}</h3>
     <p>{E(g['description'])}</p>
-    <table><tr><th></th><th>result</th><th>contacts</th><th>min clear (m)</th><th>stopped / avoidable (s)</th><th>done at (s)</th></tr>
-      <tr><td>current</td>{stat(cur)}</tr><tr><td>{E(BASE)}</td>{stat(base)}</tr><tr><td class=muted>swept@{BASELINE_SHA}</td>{stat(sw)}</tr></table>
+    <table><tr><th></th><th>checks</th><th>physical outcome</th><th>observability</th><th>planner response</th><th>stopped / avoidable / after feasible (s)</th><th>done at (s)</th></tr>
+      <tr><td>C current</td>{stat(cur)}</tr><tr><td>B {E(PREV)}</td>{stat(prev)}</tr><tr><td>A {E(BASE)}</td>{stat(base)}</tr><tr><td class=muted>swept@{BASELINE_SHA}</td>{stat(sw)}</tr></table>
     {'<ul>' + fails + '</ul>' if fails else ''}
     {extra}
     <div class="btns">{link(cur, 'Drive')} {link(cur, 'Field', 'field')} {cmp_link} {link(sw, 'Swept replay')}</div>
@@ -313,6 +480,39 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
           <div class=muted>{E(ev['case'])} · seed {ev['seed']} · {E(ev['impl'])}</div>
           <div class=btns><a class="btn primary" href="{E(href)}">Open at that moment</a></div>
           <div class=cmd><code>{E(rerun_cmd(ev['case'], ev['seed'], ev['impl']))}</code><button class=copy>Copy</button></div></div>""")
+    fsec = []
+    for f in results.get("focus", []):
+        ab = f.get("abc") or {}
+        def cell(k):
+            m = ab.get(k)
+            if not m:
+                return "<td>–</td>"
+            tt = m["time_to_score_s"]
+            return (f"<td>{'<b class=bad>CONTACT</b> ' if m['contacts'] else ''}{_fmt(m['min_clearance_m'])} m · "
+                    f"{_fmt(tt, 1) + ' s' if tt is not None else '<span class=bad>no score</span>'} · looks {m['looks']}"
+                    f" ({m['unnecessary_looks']} unnecessary) · after-feasible {_fmt(m['stopped_after_feasible_s'], 1)} s</td>")
+        links = ""
+        if f.get("before_after"):
+            links += f'<a class="btn primary" href="{E(rel(f["before_after"], out))}#why=1&t={(f.get("why_t") or 0):.2f}">Before / after: why still stopped?</a>'
+        if f.get("a_vs_b"):
+            links += f' <a class="btn" href="{E(rel(f["a_vs_b"], out))}#t={max(0.0, (f.get("a_vs_b_first_diff_t") or 0) - 0.3):.2f}">A vs B: first divergent decision ({_fmt(f.get("a_vs_b_first_diff_t"))} s)</a>'
+        fsec.append(f"<tr><td><b>{E(f['case'])}</b> · seed {f['seed']}</td>{cell('A')}{cell('B')}{cell('C')}<td>{links}</td></tr>")
+    pr = results.get("paired") or {}
+    prow = []
+    for sp, a in (pr.get("summary") or {}).items():
+        for k in ("A", "B", "C"):
+            x = a[k]
+            prow.append(f"<tr><td>{E(sp)}</td><td>{k} {E(ABC[k])}</td><td>{a['pairs']}</td><td>{x['contacts']} ({x['runs_with_contact']} runs)</td>"
+                        f"<td>{x['timeouts']}</td><td>{_fmt(x['median_time_to_score_s'])} <span class=muted>n={x['score_time_samples']}</span></td>"
+                        f"<td>{x['looks']} / {x['unnecessary_looks']}</td><td>{_fmt(x['stopped_after_feasible_s'], 1)}</td>"
+                        f"<td>{_fmt(x['worst_clearance_m'])}</td><td>{x['route_switches']}</td><td>{x['deadline_misses']}</td></tr>")
+        prow.append(f"<tr><td colspan=11 class=muted>{E(sp)}: C − B time to score median {_fmt(a['C_minus_B_time_to_score_s']['median'])} s "
+                    f"(n={a['C_minus_B_time_to_score_s']['samples']}); C − A {_fmt(a['C_minus_A_time_to_score_s']['median'])} s "
+                    f"(n={a['C_minus_A_time_to_score_s']['samples']}); C worse than B in {a['C_worse_than_B']} pairs, better in {a['C_better_than_B']}; "
+                    f"C worse than A in {a['C_worse_than_A']}</td></tr>")
+    wrows = "".join(f"<tr><td>{E(r['split'])}</td><td>{E(r['case'])}</td><td>{r['seed']}</td><td class=bad>{E('; '.join(r['C_worse_than_B']) or '–')}</td>"
+                    f"<td class=bad>{E('; '.join(r['C_worse_than_A']) or '–')}</td></tr>"
+                    for r in pr.get("rows", []) if r["C_worse_than_B"] or r["C_worse_than_A"])
     summ = results["summary"]
     rows = []
     for impl in IMPLS:
@@ -341,7 +541,7 @@ main{{padding:18px 28px}} h2{{font-size:16px;margin:22px 0 10px}}
 .body{{padding:12px 14px}} .fam{{font-size:11.5px;color:#6b727c;text-transform:uppercase;letter-spacing:.4px}}
 h3{{margin:2px 0 4px;font-size:15px}} p{{margin:0 0 8px;color:#3d434c;font-size:13px}}
 table{{border-collapse:collapse;font-size:12px;margin:6px 0;width:100%}} td,th{{padding:3px 6px;border-bottom:1px solid #eef0f2;text-align:left;font-variant-numeric:tabular-nums}}
-th{{color:#6b727c;font-weight:500}} .ok{{color:#1f7a45}} .bad{{color:#c0392b}} .muted{{color:#8a919a}}
+th{{color:#6b727c;font-weight:500}} .ok{{color:#1f7a45}} .bad{{color:#c0392b}} .warn{{color:#b86e00}} .muted{{color:#8a919a}}
 .btn{{display:inline-block;padding:5px 10px;border:1px solid #d5d9de;border-radius:8px;background:#fff;color:#22262c;text-decoration:none;font-size:12.5px;margin:2px 4px 2px 0;cursor:pointer}}
 .btn.primary{{background:#22262c;color:#fff;border-color:#22262c}}
 .cmd{{display:flex;gap:6px;align-items:center;margin-top:6px}} .cmd code{{flex:1;font-size:11.5px;background:#f4f5f7;padding:4px 6px;border-radius:6px;overflow-x:auto;white-space:nowrap}}
@@ -360,6 +560,21 @@ Generated {E(meta['generated'])} on {E(meta['platform'])} · current = {E(meta['
 <main>
 <h2>Start here</h2><div class=hls>{''.join(hl)}</div>
 <h2>Gallery (seed {SC.REGRESSION_SEEDS[0]})</h2><div class=grid>{''.join(cards)}</div>
+<h2>Hesitation study: A = {E(BASE)}, B = {E(PREV)}, C = current</h2>
+<div class=note>Same actor scripts and seeds. B and C differ only in how the rover responds to a robot it has lost sight of
+(stop-and-look in B; risk to our own maneuver in C); a run of C with that one setting switched back (stop_look@current)
+reproduces B cycle for cycle. Each cell: min clearance · time to score · stop-to-look maneuvers (unnecessary in hindsight) ·
+time still stopped after a route was physically open (hindsight).</div>
+<table class=wide><tr><th>case</th><th>A</th><th>B</th><th>C</th><th></th></tr>{''.join(fsec)}</table>
+<div class=note>Isolation check (B vs C with only the lost-robot response switched back), {len((results.get('isolation') or {}).get('rows', []))} runs:
+{'<b class=ok>identical cycle for cycle</b>' if (results.get('isolation') or {}).get('all_identical') else '<b class=bad>NOT identical: see results.json isolation</b>'}</div>
+<h2>Paired by case and seed (A / B / C)</h2>
+<div class=note>{E(str((pr.get('definitions') or {}).get('worse', '')))}. Unnecessary look: {E(str((pr.get('definitions') or {}).get('unnecessary look', '')))}.
+Final seeds {SC.FINAL_SEEDS} are reserved and appear here only when the suite is run with --final.</div>
+<table class=wide><tr><th>split</th><th>implementation</th><th>pairs</th><th>contacts</th><th>timeouts</th><th>median time to score</th><th>looks / unnecessary</th>
+<th>stopped after feasible</th><th>worst clearance</th><th>route switches</th><th>deadline misses</th></tr>{''.join(prow)}</table>
+<h3>Every pair where C is worse</h3>
+<table class=wide><tr><th>split</th><th>case</th><th>seed</th><th>C worse than B</th><th>C worse than A</th></tr>{wrows or '<tr><td colspan=5>none</td></tr>'}</table>
 <h2>Totals by implementation</h2>
 <div class=note>regression seeds {SC.REGRESSION_SEEDS}, held-out seeds {SC.HELDOUT_SEEDS} (never used for tuning), sweeps: behaviour/geometry
 variations. Times in seconds. Stops are split into <b>avoidable</b> / <b>necessary</b> / <b>unclassified</b> as defined in docs/STRESS_TESTS.md.
@@ -427,7 +642,11 @@ def terrain_svg(evs: Dict[str, Dict[str, Any]]) -> str:
 
 
 # ---------------------------------------------------------------------------- main flows
-def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool = False) -> Dict[str, Any]:
+FOCUS = ["wait:slow_leader", "trap:top_opens", "trap:bottom_opens", "three_futures:reverses", "three_futures:clears"]
+
+
+def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool = False,
+                 final: bool = False) -> Dict[str, Any]:
     gseed = SC.REGRESSION_SEEDS[0]
     gcases = [c for c, _ in SC.gallery_cases()]
     items: List[Tuple[str, str, int]] = []
@@ -438,6 +657,10 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
                 items.append((impl, case, seed)); splits[(impl, case, seed)] = "regression"
             for seed in SC.HELDOUT_SEEDS:
                 items.append((impl, case, seed)); splits[(impl, case, seed)] = "heldout"
+        if final:
+            for case in gcases:
+                for seed in SC.FINAL_SEEDS:
+                    items.append((impl, case, seed)); splits[(impl, case, seed)] = "final"
         if full:
             for case in SC.sweep_cases():
                 for seed in SC.REGRESSION_SEEDS + SC.HELDOUT_SEEDS:
@@ -448,6 +671,8 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
     by = {(e["impl"], e["case"], e["seed"]): e for e in evs}
     for e in evs:
         e["split"] = splits[(e["impl"], e["case"], e["seed"])]
+    n_fine = fine_dt(evs, out, jobs)
+    isolation = prove_isolation(evs, out, jobs) if PREV in impls else None
 
     # gallery replays + three-futures divergence
     gallery = []
@@ -475,7 +700,7 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
             ev = by.get((impl, case, gseed))
             if ev:
                 g["runs"][impl] = ev
-                if impl in ("current", BASE) or not ev.get("passed", True):
+                if impl in ("current", BASE, PREV) or not ev.get("passed", True):
                     replays.append((ev, extra.get(impl, [])))
         gallery.append(g)
     print(f"building {len(replays)} replays ...")
@@ -483,11 +708,43 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
         for ev, path in zip([r[0] for r in replays], ex.map(lambda r: build_replay(*r), replays)):
             ev["replay"] = path
     for g in gallery:
-        cur, base = g["runs"].get("current"), g["runs"].get(BASE)
+        cur, base, prev = g["runs"].get("current"), g["runs"].get(BASE), g["runs"].get(PREV)
         if cur and base and cur.get("replay") and base.get("replay"):
             g["compare"] = write_compare(out, g["case"], g["seed"], base, cur)
+        if cur and prev and cur.get("replay") and prev.get("replay"):
+            d = divergence(prev, cur)
+            jumps = [{"t": d["first_cmd_diff_t"], "label": "first different decision (B vs C)"}] if d["first_cmd_diff_t"] is not None else []
+            jumps += [{"t": e["t"], "label": f"{lab}: {e['label']}"} for lab, ev_ in (("before", prev), ("after", cur))
+                      for e in ev_.get("events", []) if e["kind"] == "why_stopped"]
+            prev_c = dict(prev, impl=f"B = {PREV}", role="before"); cur_c = dict(cur, impl="C = current", role="after")
+            g["compare_prev"] = write_compare(out, g["case"], g["seed"], dict(prev_c), dict(cur_c), "before_after",
+                                              sorted(jumps, key=lambda j: j["t"]))
+            g["divergence_prev"] = d
         if g["family"] == "terrain":
             g["terrain_plot"] = terrain_svg({k: v for k, v in g["runs"].items() if k in ("current", BASE)})
+
+    # A vs B: where 5d1924c first departed from a5251f2, and the focus before/after links
+    focus = []
+    for case in FOCUS:
+        g = next((x for x in gallery if x["case"] == case), None)
+        if not g:
+            continue
+        a, b, c = g["runs"].get(BASE), g["runs"].get(PREV), g["runs"].get("current")
+        item = {"case": case, "seed": g["seed"], "title": g["title"]}
+        if a and b and a.get("replay") and b.get("replay"):
+            d = divergence(a, b)
+            item["a_vs_b"] = write_compare(out, case, g["seed"], dict(a, impl=f"A = {BASE}", role="A"),
+                                           dict(b, impl=f"B = {PREV}", role="B"), "A_vs_B",
+                                           [{"t": d["first_cmd_diff_t"], "label": "first different decision (A vs B)"}]
+                                           if d["first_cmd_diff_t"] is not None else [])
+            item["a_vs_b_first_diff_t"] = d["first_cmd_diff_t"]
+        if g.get("compare_prev"):
+            item["before_after"] = g["compare_prev"]
+            item["b_vs_c_first_diff_t"] = g["divergence_prev"]["first_cmd_diff_t"]
+            whys = [e["t"] for e in (b or {}).get("events", []) if e["kind"] == "why_stopped"]
+            item["why_t"] = whys[0] if whys else item["b_vs_c_first_diff_t"]
+        item["abc"] = {k: paired_metrics(g["runs"].get(v)) for k, v in ABC.items()}
+        focus.append(item)
 
     # highlights over every run (with a replay built on demand)
     def worst(pred_key, sel):
@@ -558,10 +815,13 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
                         f"{os.cpu_count()} CPUs, Python {platform.python_version()}",
                         "current_rev": rev + (" + uncommitted changes" if dirty else ""), "baseline": BASELINE_SHA,
                         "regression_seeds": SC.REGRESSION_SEEDS, "heldout_seeds": SC.HELDOUT_SEEDS},
-               "gallery": gallery, "highlights": hl, "summary": summary,
+               "gallery": gallery, "highlights": hl, "summary": summary, "focus": focus,
+               "paired": paired(evs), "fine_dt_reruns": n_fine, "isolation": isolation,
                "runs": [{k: v for k, v in e.items() if k not in ("events",)} for e in evs]}
     with open(os.path.join(out, "results.json"), "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=1, default=str)
+    with open(os.path.join(out, "paired.json"), "w", encoding="utf-8") as fh:
+        json.dump(results["paired"], fh, indent=1, default=str)
     page = gallery_page(out, results)
     print(f"gallery: {page}")
     return results
@@ -571,8 +831,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(ROOT, "stress_output"))
     ap.add_argument("--jobs", type=int, default=max(1, min(8, (os.cpu_count() or 2))))
-    ap.add_argument("--impls", default=",".join(IMPLS))
+    ap.add_argument("--impls", default=",".join(DEFAULT_IMPLS))
     ap.add_argument("--full", action="store_true", help="also run the behaviour/geometry sweeps")
+    ap.add_argument("--final", action="store_true",
+                    help="ALSO run the reserved final seeds %s (use once, after tuning)" % (SC.FINAL_SEEDS,))
     ap.add_argument("--no-open", action="store_true")
     ap.add_argument("--reuse-runs", action="store_true",
                     help="re-score existing raw.json runs instead of simulating again (rebuilds replays/gallery only)")
@@ -622,7 +884,7 @@ def main() -> int:
         print("wrote", BASELINE_JSON, len(evs), "runs")
         return 0
     os.makedirs(a.out, exist_ok=True)
-    gallery_flow(a.out, impls, a.jobs, a.full, a.reuse_runs)
+    gallery_flow(a.out, impls, a.jobs, a.full, a.reuse_runs, a.final)
     if not a.no_open:
         webbrowser.open("file://" + os.path.join(os.path.abspath(a.out), "index.html"))
     return 0

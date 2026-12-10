@@ -92,6 +92,74 @@
    "what": "Relaxed validity for the whole path when inside the margin -> contact in crossing_scenarios clears/swept.",
    "focused_test": "tests/test_unseen_guard.py::test_escape_relaxation_covers_only_the_escape_leg",
    "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  },
+  {
+   "bug": "imminent_stop_swallowed",
+   "what": "While adding look-while-moving to the risk policy, an edit replaced the 'vx is None' check, so an obstacle inside our stopping distance no longer produced the imminent_collision hard stop (and look-while-moving became a hard stop). Caught by the holonomic look test before any benchmark used it.",
+   "focused_test": "tests/test_unseen_guard.py::test_obstacle_inside_stopping_distance_still_hard_stops_with_the_risk_guard",
+   "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  },
+  {
+   "bug": "load_dependent_decisions",
+   "what": "Benchmark runs were not deterministic: the planner's A* search and the navigator's per-cycle planning budget stop on WALL-CLOCK time, so running 24 simulations on 4 CPUs changed routes (slow_leader B flipped between contact and 0.48 m clearance). The engine now runs decisions on frozen clocks (expansion budget only) and measures navigator.plan() time itself. The three a5251f2 fingerprints above still reproduce exactly.",
+   "focused_test": "tests/test_stress_suite.py::test_engine_decisions_do_not_depend_on_wall_clock",
+   "note": "benchmark-harness defect; affects only the stress engine"
+  }
+ ],
+ "found_on_5d1924c": [
+  {
+   "bug": "lost_robot_stop_look_contact",
+   "kind": "planner",
+   "case": "wait:slow_leader",
+   "seed": 1,
+   "implementation": "current@5d1924c",
+   "what": "At 1.46 s the stop-and-look guard stopped the rover and turned it back toward a slow leader that was moving away in the other lane; seeing it again pulled the rover onto the bottom gap behind it (6 s at 0.2 m/s), it replanned to the top route at 11.8 s from a worse spot, and at 21.4 s drove into the leader, which had turned north out of view 9.6 s earlier (outside the 3 s guard window).",
+   "focused_test": "tests/test_unseen_guard.py::test_risk_policy_keeps_driving_past_a_lost_robot_moving_away",
+   "metrics_at_5d1924c": {
+    "outcome": "done",
+    "contacts": 1,
+    "min_clearance_m": -0.046,
+    "done_at_s": 27.6399999999945,
+    "stopped_s": 0.12
+   },
+   "behaviour_fingerprint_sha256": "e01d114be42de17624177e5711eb7008a16f317d0c94f9f02ceaa7c71524ad8f",
+   "regenerate": "python -m tools.stress.suite --case 'wait:slow_leader' --seed 1 --impl 'current@5d1924c' --open"
+  },
+  {
+   "bug": "blind_side_reenter_never_reentered",
+   "kind": "scenario",
+   "case": "blind_side:reenter",
+   "seed": 1,
+   "implementation": "current@5d1924c",
+   "what": "SCENARIO DEFECT (original manifest kept unchanged): named 're-enter', but the robot never comes back into the camera's view before contact, so it cannot test re-acquisition. Replaced in the gallery by blind_side:lost_never_reacquired (same script, honest name) and blind_side:reacquired (genuine re-entry with time to react).",
+   "focused_test": "tests/test_stress_suite.py::test_blind_side_cases_are_distinct",
+   "metrics_at_5d1924c": {
+    "outcome": "done",
+    "contacts": 1,
+    "min_clearance_m": -0.62,
+    "done_at_s": 17.119999999996594,
+    "stopped_s": 5.16
+   },
+   "behaviour_fingerprint_sha256": "08c3fbec5eaf3c1445b86186587d95b91d3d374ce3baa9824965c9b9c6aad0c2",
+   "regenerate": "python -m tools.stress.suite --case 'blind_side:reenter' --seed 1 --impl 'current@5d1924c' --open"
+  },
+  {
+   "bug": "occlusion_sweep_through_start",
+   "kind": "scenario",
+   "case": "occlusion_v1:sep=0.65,angle=90,rel=0.6,turn=1,r=0.35,scale=1",
+   "seed": 1,
+   "implementation": "current@5d1924c",
+   "what": "SCENARIO DEFECT (original v1 geometry kept as occlusion_v1:...): the second crossing robot started on our starting footprint's path and drove through it within ~1 s, before the camera could ever see it. The repaired sweep parks it at most 1.6 m before the meeting point until it has to leave.",
+   "focused_test": "tests/test_stress_suite.py::test_occlusion_sweep_never_starts_a_robot_through_our_start",
+   "metrics_at_5d1924c": {
+    "outcome": "done",
+    "contacts": 1,
+    "min_clearance_m": -0.171,
+    "done_at_s": 10.719999999997867,
+    "stopped_s": 0.06
+   },
+   "behaviour_fingerprint_sha256": "1983aef91a6efc037c9c3ec4cbd805c1d445c25b46bb139aa94fcca21506ffa8",
+   "regenerate": "python -m tools.stress.suite --case 'occlusion_v1:sep=0.65,angle=90,rel=0.6,turn=1,r=0.35,scale=1' --seed 1 --impl 'current@5d1924c' --open"
   }
  ]
 }

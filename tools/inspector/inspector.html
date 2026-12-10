@@ -69,6 +69,11 @@
   #pinbar { position: absolute; left: 50%; transform: translateX(-50%); top: 96px; display: none; align-items: center; gap: 8px;
     background: #fff7ef; border: 1px solid #f0c9a0; color: #7a3d00; border-radius: 10px; padding: 5px 10px; font-size: 12.5px; box-shadow: var(--shadow); z-index: 3; }
   #pinbar.on { display: flex; }
+  #whypanel { position: absolute; left: 12px; top: 96px; width: 330px; max-height: calc(100% - 190px); overflow: auto; background: rgba(255,255,255,.97);
+    border-radius: 12px; box-shadow: var(--shadow); padding: 10px 12px; font-size: 12.5px; display: none; z-index: 4; }
+  #whypanel.on { display: block; } #whypanel h3 { margin: 0 0 6px; font-size: 14px; }
+  #whypanel .row { margin: 4px 0; } #whypanel .k { color: var(--ink3); } #whypanel .hind { color: #6b3fa0; }
+  #whypanel table { border-collapse: collapse; width: 100%; margin-top: 4px; } #whypanel td { padding: 2px 4px; border-bottom: 1px solid #eef0f2; font-variant-numeric: tabular-nums; }
   #pinbar b { font-variant-numeric: tabular-nums; }
   body.embed #bar { display: none; } body.embed #legend { bottom: 10px; } body.embed #zoom { bottom: 10px; }
   .badge.ended { color: #fff; background: #5d646e; }
@@ -87,6 +92,7 @@
   <button class="btn" id="golive" hidden>Return to live ▸</button>
 </div>
 <div id="pinbar"><span id="pintext"></span><button class="btn" id="pinadv" title="Advance 0.5 s, keeping the pinned prediction">+0.5 s</button><button class="btn" id="unpin">Unpin</button></div>
+<div id="whypanel"></div>
 <div id="top"><div id="status"><div class="main" id="smain">Loading…</div><div class="sub" id="ssub"></div></div></div>
 <div id="tr">
   <div style="position:relative">
@@ -99,6 +105,7 @@
       <label><input type="checkbox" data-layer="scores"> Score terms</label>
       <label><input type="checkbox" data-layer="inflation"> Planner inflation &amp; predictions</label>
       <label><input type="checkbox" data-layer="coverage"> Camera coverage outline</label>
+      <label><input type="checkbox" data-layer="why"> Why are we still stopped? (overlay)</label>
       <label><input type="checkbox" data-layer="truth"> SIM ground truth (evaluation only)</label>
       <div class="note">Ground truth exists only in simulations. It is drawn as purple outlines and never fills gaps in perception.</div>
     </div>
@@ -145,7 +152,7 @@ const deg = r => r * 180 / Math.PI;
 const S = {
   header: null, snaps: [], keys: new Set(), index: 0, playing: false, live: false, follow: true,
   view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false, pin: null, embed: false, ended: null,
-  layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false },
+  layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false },
 };
 window.__inspector = { S };
 
@@ -368,6 +375,7 @@ const EVENT_LABELS = {
   recovery: "Recoveries", contact: "CONTACT", maneuver: "Crossing maneuvers", route_switch: "Route switches",
   stop: "Stops (evaluated)", routine: "Routine steps", other_pickup: "Other robot pickups (truth)",
   first_obs_diff: "First different observation", first_cmd_diff: "First different command",
+  why_stopped: "Why are we still stopped?", restart_feasible: "Restart feasible (hindsight)", look: "Stop-to-look maneuvers",
 };
 const relT = s => s.t - (S.snaps.length ? S.snaps[0].t : 0);
 function indexForTime(t) {
@@ -595,6 +603,7 @@ function render() {
   drawPinned(P, s, labels);
   if (S.layers.truth && s.sim) drawTruth(P, s, labels);
   drawTargetLabel(P, s, labels);
+  if (S.layers.why) drawWhy(P, s, pose, labels);
   // labels last, nearest wins on overlap
   const placed = [];
   labels.sort((a, b) => (b.prio || 0) - (a.prio || 0));
@@ -968,6 +977,106 @@ function crossingDetails(s) {
   o.push(`<p class="muted">Robots are predicted at constant velocity with uncertainty that grows with time; our motion follows the exact follower path with the configured acceleration, braking and turn limits. Margin = clearance − required separation at the same instant.</p>`);
   return o.join("");
 }
+// ---------------------------------------------------------------- "Why are we still stopped?"
+// Everything drawn comes from the displayed record (tracks, planner obstacles,
+// the lost-robot guard, the stopping envelope, candidates).  Restart timings
+// in the panel come from the stress evaluator and are marked HINDSIGHT when
+// they use simulated ground truth the rover never had.
+const isStopped = s => { const m = motionOf(s); return !!(m.stop_reason || m.hard_stop) ||
+  (Math.abs(m.vx_mps || 0) + Math.abs(m.vy_mps || 0) < 1e-6); };
+function whyEventAt(s) {
+  const t = relT(s), evs = (S.headerEvents || []).filter(e => e.kind === "why_stopped" && e.why);
+  return evs.find(e => t >= e.why.start - 0.05 && t <= e.why.end + 0.05) || null;
+}
+function bestRejected(s) {
+  const n = nav(s), g = n.unseen_guard;
+  if (g && g.options && g.options.length) {
+    const bad = g.options.filter(o => !o.ok).sort((a, b) => b.worst_margin_m - a.worst_margin_m)[0];
+    if (bad) return { what: bad.name, why: `stopping envelope would come within ${num(bad.worst_margin_m, 2)} m of where robot #${bad.track_id} could be` };
+  }
+  const cr = crossingOf(s);
+  if (cr && cr.options) {
+    const ch = chosenOption(cr);
+    const alt = cr.options.filter(o => o !== ch).sort((a, b) => (b.min_margin_m ?? -9) - (a.min_margin_m ?? -9))[0];
+    if (alt) return { what: alt.name, why: (alt.feasible ? "feasible but scored worse" : "infeasible")
+      + (alt.min_margin_m !== null && alt.min_margin_m !== undefined ? `; margin ${num(alt.min_margin_m, 2)} m` : "")
+      + (alt.robot_id !== null && alt.robot_id !== undefined ? ` to robot #${alt.robot_id}` : "")
+      + (alt.at_t_s !== null && alt.at_t_s !== undefined ? ` at +${num(alt.at_t_s, 1)} s` : "") };
+  }
+  const c = (n.candidates || []).filter(c2 => c2.rejected).sort((a, b) => (b.desirability || 0) - (a.desirability || 0))[0];
+  if (c) return { what: targetName(c), why: c.rejected.replace(/_/g, " "), at: [c.x, c.y] };
+  return null;
+}
+function drawWhy(P, s, pose, labels) {
+  if (!pose || !isStopped(s)) return;
+  const n = nav(s), g = n.unseen_guard, own = DIMS().own, margin = ((S.header || {}).own_robot || {}).safety_margin_m || 0;
+  // plausible motion region: the guard's discs if it evaluated one, else the area the planner keeps clear
+  const regions = (g && g.regions) || [];
+  for (const r of regions) for (const [x, y, rad, h] of r.discs) {
+    fillPoly(groundPoly(P, circlePts(x, y, rad, 36)), h === 0 ? "rgba(184,110,0,.10)" : null, "rgba(184,110,0,.75)", 1.4, h ? [6, 4] : null);
+    const q = P.pt(x + rad * 0.7, y + rad * 0.7); if (q && h) labels.push({ x: q.x, y: q.y, text: `could be here by +${h} s`, color: C.amber, force: true, prio: 3 });
+  }
+  const guarded = new Set(regions.map(r => r.track_id));
+  for (const o of n.obstacles || []) {
+    if (guarded.has(o.track_id) || o.kind === "predicted") continue;
+    fillPoly(groundPoly(P, circlePts(o.x, o.y, o.radius_m + own + margin, 30)), "rgba(184,110,0,.06)", "rgba(184,110,0,.55)", 1.2, [3, 3]);
+  }
+  // last observed position of every robot track, with its age
+  for (const t of (s.tracks || []).filter(t2 => t2.kind === "robot")) {
+    const x = t.observed_x ?? t.x, y = t.observed_y ?? t.y, q = P.pt(x, y); if (!q) continue;
+    ctx.save(); ctx.strokeStyle = "#22262c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q.x, q.y, 6, 0, 2 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(q.x - 9, q.y); ctx.lineTo(q.x + 9, q.y); ctx.moveTo(q.x, q.y - 9); ctx.lineTo(q.x, q.y + 9); ctx.stroke(); ctx.restore();
+    const age = t.age_s ?? (t.last_seen !== undefined ? s.t - t.last_seen : null);
+    labels.push({ x: q.x, y: q.y + 40, text: `#${t.id} last seen ${age === null ? "?" : num(age, 1) + " s"} ago`, bold: true, force: true, prio: 4 });
+  }
+  // our stopping envelope
+  const env = g && g.envelope;
+  if (env && env.length > 1) {
+    const pts = env.map(e => [e[1], e[2]]);
+    ribbon(P, pts, 2 * own, "rgba(47,111,237,.16)");
+    const e = pts[pts.length - 1]; fillPoly(groundPoly(P, circlePts(e[0], e[1], own, 28)), null, C.routeEdge, 1.5, [5, 4]);
+  } else if (n.stopping) {
+    const d = n.stopping.distance_m || 0, at = frameAt(pose.x, pose.y, pose.theta);
+    const e = at(d, 0); fillPoly(groundPoly(P, circlePts(e[0], e[1], own, 28)), "rgba(47,111,237,.08)", C.routeEdge, 1.5, [5, 4]);
+    const q = P.pt(e[0], e[1]); if (q) labels.push({ x: q.x, y: q.y, text: `stopping envelope ${num(d, 2)} m`, color: C.routeEdge, force: true, prio: 2 });
+  }
+  const br = bestRejected(s);
+  if (br && br.at) {
+    const q = P.pt(br.at[0], br.at[1]);
+    if (q) { ctx.strokeStyle = "#8b929c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(q.x - 6, q.y - 6); ctx.lineTo(q.x + 6, q.y + 6); ctx.moveTo(q.x + 6, q.y - 6); ctx.lineTo(q.x - 6, q.y + 6); ctx.stroke(); }
+  }
+}
+function updateWhy() {
+  const el = $("whypanel"), s = S.snaps[S.index];
+  if (!S.layers.why || !s) { el.classList.remove("on"); return; }
+  el.classList.add("on");
+  const m = motionOf(s), n = nav(s), g = n.unseen_guard, o = ["<h3>Why are we still stopped?</h3>"];
+  if (!isStopped(s)) { o.push(`<div class="row muted">Not stopped at this instant (${esc(short(m.reason) || "moving")}).</div>`); }
+  else {
+    o.push(`<div class="row"><span class="k">stop reason</span> <b>${esc((m.stop_reason || "hard stop").replace(/_/g, " "))}</b><br>${esc(short(m.reason))}</div>`);
+    const robots = (s.tracks || []).filter(t => t.kind === "robot");
+    if (robots.length) o.push(`<div class="row"><span class="k">robots remembered</span> ` + robots.map(t =>
+      `#${t.id} at (${num(t.observed_x ?? t.x, 2)}, ${num(t.observed_y ?? t.y, 2)}) m, seen ${num(t.age_s, 1)} s ago (${esc(t.freshness)})`).join("<br>") + "</div>");
+    if (g) o.push(`<div class="row"><span class="k">lost robot #${g.track_id}</span> ${esc(g.action || "")}: ${esc(g.why || "")}`
+      + (g.assumed_accel_mps2 ? `<br><span class="muted">assumed: its accel ${g.assumed_accel_mps2} m/s², top speed ${g.assumed_speed_mps} m/s, our latency ${g.latency_s} s (not measured)</span>` : "") + "</div>");
+    if (n.stopping) o.push(`<div class="row"><span class="k">stopping envelope</span> ${num(n.stopping.distance_m, 2)} m from ${num(n.stopping.speed_mps, 2)} m/s at ${n.stopping.decel_mps2} m/s² + ${n.stopping.latency_s} s latency <span class="muted">(assumed)</span></div>`);
+    const br = bestRejected(s);
+    o.push(`<div class="row"><span class="k">best rejected alternative</span> ` + (br ? `<b>${esc(br.what)}</b> — ${esc(br.why)}` : "<span class='muted'>none recorded</span>") + "</div>");
+  }
+  const e = whyEventAt(s);
+  if (e) {
+    const w = e.why, f = v => v === null || v === undefined ? "<span class='muted'>–</span>" : `${num(v, 2)} s`, iv = w.intervals_s || {};
+    o.push(`<div class="row"><span class="k">this stop</span> ${f(w.start)} → ${f(w.end)} (${esc(w.cause)})</div><table>
+      <tr><td class="hind">route physically open</td><td>${f(w.open_t)}</td><td class="hind">HINDSIGHT (sim truth)</td></tr>
+      <tr><td>observations supported a route</td><td>${f(w.evidence_t)}</td><td>${esc(w.evidence_by || "")}</td></tr>
+      <tr><td>planner selected it</td><td>${f(w.select_t)}</td><td></td></tr>
+      <tr><td>receiver applied nonzero stick</td><td>${f(w.ack_t)}</td><td>simulated receiver</td></tr>
+      <tr><td>rover moved</td><td>${f(w.move_t)}</td><td>simulated plant</td></tr></table>
+      <div class="row"><span class="k">delay split</span> visibility ${f(iv.visibility)} · track memory ${f(iv.track_memory)} · planner ${f(iv.planner)} · actuation ${f(iv.actuation)} · motion ${f(iv.motion)}</div>
+      <div class="row"><span class="k">earliest feasible restart</span> <span class="hind">${f(w.open_t)} in hindsight</span>; ${f(w.evidence_t)} from what the rover could know</div>`);
+  } else o.push(`<div class="row muted">No evaluated restart timings for this instant (only stress-suite replays carry them).</div>`);
+  el.innerHTML = o.join("");
+}
 function drawTruth(P, s, labels) {
   const sim = s.sim, r = sim.robot_radius_m || 0.35;
   for (const [k, v] of Object.entries(sim.robots || {})) {
@@ -1070,6 +1179,7 @@ function renderUI() {
   if (S.drawer) $("details").innerHTML = details(S.index);
   window.__inspector.status = d;
   updatePinBar();
+  updateWhy();
   $("ended").hidden = S.ended === null; if (S.ended !== null) $("ended").textContent = `RUN ENDED AT ${S.ended.toFixed(2)} s`;
   if (S.embed && parent !== window && s) parent.postMessage({ type: "inspector-state", t: relT(s), cycle: s.cycle, end: relT(S.snaps[S.snaps.length - 1]),
     pinned: window.__inspector.pinned || null, run: ((S.header || {}).scenario || {}).implementation || "" }, "*");
@@ -1190,7 +1300,11 @@ function step(d) { setPlaying(false); S.ended = null; go(S.index + d); }
 function jumpEvent(dir) {
   const list = EVENTS[$("evkind").value] || [];
   const target = dir > 0 ? list.find(k => k > S.index) : [...list].reverse().find(k => k < S.index);
-  if (target !== undefined) { setPlaying(false); go(target); }
+  if (target !== undefined) {
+    setPlaying(false);
+    if ($("evkind").value === "why_stopped") setLayer("why", true);
+    go(target);
+  }
 }
 $("play").onclick = () => setPlaying(!S.playing);
 $("back").onclick = () => step(-1); $("fwd").onclick = () => step(1);
@@ -1201,13 +1315,16 @@ $("evprev").onclick = () => jumpEvent(-1); $("evnext").onclick = () => jumpEvent
 $("pinbtn").onclick = () => { setPlaying(false); setPin(S.index); };
 $("unpin").onclick = () => setPin(null);
 $("pinadv").onclick = () => { setPlaying(false); S.ended = null; go(indexForTime(relT(S.snaps[S.index]) + 0.5)); };
+function setLayer(k, on) {
+  S.layers[k] = on; const cb = document.querySelector(`#layers input[data-layer="${k}"]`); if (cb) cb.checked = on;
+}
 function seekTime(t) {
   const last = S.snaps.length ? relT(S.snaps[S.snaps.length - 1]) : 0;
   S.ended = t > last + 0.03 ? last : null;
   go(indexForTime(t)); return S.index;
 }
 window.__inspector.seekTime = seekTime; window.__inspector.relT = relT; window.__inspector.pinnedPredictions = pinnedPredictions;
-window.__inspector.setPin = setPin; window.__inspector.indexForTime = indexForTime;
+window.__inspector.setPin = setPin; window.__inspector.setLayer = setLayer; window.__inspector.indexForTime = indexForTime;
 // Test hooks used by tools/stress/browser_check.js (no effect unless called).
 window.__inspector.timeAt = i => (i >= 0 && i < S.snaps.length ? relT(S.snaps[i]) : null);
 window.__inspector.tamperAfter = i => { for (let k = i + 1; k < S.snaps.length; k++)
