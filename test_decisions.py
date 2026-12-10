@@ -752,6 +752,10 @@ class DecisionHarness:
         cfg.detector.require_cuda = False  # scripted detector, no GPU involved
         cfg.controller.enabled = False     # SAFETY: never enabled here
         cfg.logging.decision_log_enabled = False  # snapshots built, not written
+        # Synthetic scenarios on the (perimeter-only, unverified) competition
+        # map: the geometry gate is a deployment safeguard, tested on its own
+        # in tests/test_planner.py.  A scenario may set it back to False.
+        cfg.navigation.allow_unverified_geometry = True
         cfg.localization.require_tag_initialization = spec.pose_mode != "odometry_only"
 
         for dotted, value in spec.config.items():

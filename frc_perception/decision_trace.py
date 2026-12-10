@@ -1,11 +1,14 @@
 """One versioned snapshot per decision, recorded and displayed OFF the control path.
 
-Schema ``frc-decision/1`` -- one JSON object per control cycle::
+Schema ``frc-decision/2`` -- one JSON object per control cycle (``/1`` logs still load)::
 
     schema, run_id, cycle, t                 identity + local monotonic time
     frames[]       camera, seq, epoch, timestamp, timestamp_source,
                    uncertainty_s, age_s      (which images this decision used)
-    pose           x, y, theta, valid, source, invalid_reason, quality, timestamp
+    pose           valid; x, y, theta (NULL when invalid -- never a placeholder);
+                   last_trusted {x, y, theta, t, age_s, source}; source,
+                   invalid_reason, quality, odometry_age_s, tag_age_s,
+                   estimate_time (when computed; not an age)
     tracks[]       id, kind, class, role, alliance, x/y (estimate),
                    observed_x/y (last measurement), predicted_x/y (now),
                    vx, vy, velocity_valid, age_s, freshness, hits, last_frame
@@ -14,7 +17,11 @@ Schema ``frc-decision/1`` -- one JSON object per control cycle::
                    follower consumed (plan_id), obstacles, follower phase,
                    replan reason, planning time
     command        requested (navigation) / published (controller) / applied
-                   (receiver feedback, ``null`` unless the receiver says so)
+                   (receiver feedback, ``null`` unless the receiver says so);
+                   ack {status: acknowledged | previous | stale | none, ...}
+                   says whether "applied" answers THIS cycle's heartbeat;
+                   measured: robot-frame velocity from RIO odometry
+    navigation.follower.path   the exact path the follower consumed
     visibility[]   camera field-of-view wedges: observed vs unseen space
     unknowns[]     explicit list of missing data -- never silently absent
     sim            OPTIONAL, evaluation only: simulated ground truth.  The
@@ -47,7 +54,9 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = "frc-decision/1"
+SCHEMA = "frc-decision/2"
+#: Older logs this code still reads.
+READABLE_SCHEMAS = ("frc-decision/1", SCHEMA)
 HEADER_SCHEMA = "frc-decision-header/1"
 
 
@@ -252,11 +261,22 @@ def viz_payload(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     pose = snapshot.get("pose") or {}
     nav = snapshot.get("navigation") or {}
     plan = nav.get("plan") or {}
-    path = plan.get("path") or []
-    heading = float(pose.get("theta") or 0.0)
+    follower = nav.get("follower") or {}
+    # The path the follower consumed this cycle (falls back to the plan for
+    # old records); empty when nothing is being followed.
+    path = follower.get("path") or plan.get("path") or []
     flat_path: List[float] = []
-    for p in path:
-        flat_path += [float(p[0]), float(p[1]), heading]
+    for i, p in enumerate(path):
+        q = path[min(i + 1, len(path) - 1)] if len(path) > 1 else p
+        r = path[i - 1] if i == len(path) - 1 and i > 0 else p
+        a, b = (r, p) if i == len(path) - 1 and i > 0 else (p, q)
+        flat_path += [float(p[0]), float(p[1]), math.atan2(b[1] - a[1], b[0] - a[0])]
+    if pose.get("valid") and pose.get("x") is not None:
+        robot_pose = [pose["x"], pose["y"], pose["theta"]]
+    else:
+        # Never a placeholder: an invalid pose publishes NO robot pose.  The
+        # last trusted one (with its age) is in snapshot_json.
+        robot_pose = []
     robots: List[float] = []
     fuel: List[float] = []
     for t in snapshot.get("tracks", []):
@@ -271,7 +291,7 @@ def viz_payload(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "cycle": int(snapshot.get("cycle", 0)),
         "schema": SCHEMA,
-        "robot_pose": [pose.get("x") or 0.0, pose.get("y") or 0.0, heading],
+        "robot_pose": robot_pose,
         "pose_valid": bool(pose.get("valid")),
         "plan_id": int(plan.get("plan_id", -1)),
         "plan_poses": flat_path,
@@ -320,7 +340,7 @@ def load_run(path_or_dir: str) -> Dict[str, Any]:
     for record in read_log(files):
         if record.get("schema") == HEADER_SCHEMA:
             header = header or record
-        elif record.get("schema") == SCHEMA:
+        elif record.get("schema") in READABLE_SCHEMAS:
             snapshots.append(record)
     return {"header": header, "snapshots": snapshots, "files": files}
 
@@ -328,6 +348,7 @@ def load_run(path_or_dir: str) -> Dict[str, Any]:
 __all__ = [
     "DecisionRecorder",
     "HEADER_SCHEMA",
+    "READABLE_SCHEMAS",
     "LatestOnlyPublisher",
     "SCHEMA",
     "config_identity",

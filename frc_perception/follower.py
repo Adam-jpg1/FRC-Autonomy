@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from .config import NavigationConfig
 from .geometry import clamp, wrap_angle
@@ -42,6 +42,10 @@ class FollowCommand:
     remaining_m: float
     heading_error_rad: float
     lookahead: Optional[Point] = None
+    #: The exact path this command was computed from: the closest point on
+    #: the plan to the robot, then the remaining waypoints to the end.  The
+    #: display draws THIS, never a re-derived route.
+    path: Optional[List[Point]] = None
 
 
 def stopping_speed(remaining_m: float, decel: float) -> float:
@@ -65,6 +69,11 @@ class _Base:
             stopping_speed(remaining, cfg.max_decel_mps2),
         )
 
+    @staticmethod
+    def _with_path(follow: FollowCommand, rest) -> FollowCommand:
+        follow.path = [tuple(p) for p in rest]
+        return follow
+
     def _arrival(self, pose: Pose2d, remaining: float, final_heading: Optional[float]) -> FollowCommand:
         if final_heading is not None:
             error = wrap_angle(final_heading - pose.theta)
@@ -87,6 +96,9 @@ class HolonomicFollower(_Base):
         face_point: Optional[Point] = None,
     ) -> FollowCommand:
         rest, _ = remaining_path(path, pose.x, pose.y)
+        return self._with_path(self._command(pose, path, rest, tolerance_m, final_heading, face_point), rest)
+
+    def _command(self, pose, path, rest, tolerance_m, final_heading, face_point) -> FollowCommand:
         goal = path[-1]
         remaining = path_length(rest) + math.hypot(rest[0][0] - pose.x, rest[0][1] - pose.y) if rest else 0.0
         if math.hypot(goal[0] - pose.x, goal[1] - pose.y) <= tolerance_m:
@@ -127,6 +139,9 @@ class DifferentialFollower(_Base):
         face_point: Optional[Point] = None,
     ) -> FollowCommand:
         rest, _ = remaining_path(path, pose.x, pose.y)
+        return self._with_path(self._command(pose, path, rest, tolerance_m, final_heading, face_point), rest)
+
+    def _command(self, pose, path, rest, tolerance_m, final_heading, face_point) -> FollowCommand:
         goal = path[-1]
         remaining = path_length(rest) + math.hypot(rest[0][0] - pose.x, rest[0][1] - pose.y) if rest else 0.0
         if math.hypot(goal[0] - pose.x, goal[1] - pose.y) <= tolerance_m:

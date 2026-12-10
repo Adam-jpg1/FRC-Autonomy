@@ -129,6 +129,7 @@ def run(out_dir: str, seconds: float, seed: int) -> dict:
     cfg = load_config(profile="rover_mono")
     cfg.networktables.server_override = "127.0.0.1"  # never used: in-memory NT
     cfg.localization.require_tag_initialization = False  # no tags in this sim
+    cfg.navigation.allow_unverified_geometry = True  # SIMULATION on the synthetic practice map
     cfg.localization.apriltag.field_layout_path = os.path.join(out_dir, "no-tag-layout.json")
     cfg.navigation.opponent_radius_m = OTHER_ROBOT_RADIUS
     cfg.navigation.search_point_field = None

@@ -35,6 +35,7 @@ def headless_config() -> AppConfig:
         CameraConfig(name="cam0", enabled=False),
         CameraConfig(name="cam1", enabled=False),
     ]
+    cfg.navigation.allow_unverified_geometry = True  # simulated loop; see test_planner for the gate
     return cfg
 
 

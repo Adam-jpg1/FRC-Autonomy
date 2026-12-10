@@ -104,6 +104,7 @@ def main() -> int:
 
         cfg.networktables.server_override = "127.0.0.1"  # in-memory NT, never contacted
         cfg.localization.require_tag_initialization = False
+        cfg.navigation.allow_unverified_geometry = True  # simulation only
         cfg.controller.enabled = True  # in memory only: feeds the simulated receiver
         nt = ScriptedNT()
         app = PerceptionApp(cfg, nt=nt)

@@ -565,6 +565,15 @@ class NavigationConfig:
     #: Never target a point closer than this to a field wall.
     wall_margin_m: float = 0.50
 
+    #: Autonomous motion from the planner needs field geometry marked
+    #: ``verified: true`` (measured / taken from official drawings).  An
+    #: unverified map -- e.g. the competition file, which has the perimeter
+    #: only, or the SYNTHETIC practice map -- still plans and is displayed,
+    #: but the navigator outputs a hard stop with stop_reason
+    #: ``geometry_unverified``.  Set True ONLY for simulation, or after you
+    #: have deliberately accepted the map (the offline demo sets it).
+    allow_unverified_geometry: bool = False
+
     # -- Approach ----------------------------------------------------------
     max_speed_mps: float = 2.0           # MUST INPUT: your drivetrain's safe assisted-driving speed cap, m/s
     max_omega_radps: float = 3.0         # MUST INPUT: your drivetrain's safe assisted-driving turn-rate cap, rad/s

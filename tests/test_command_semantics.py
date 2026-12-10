@@ -222,6 +222,7 @@ def _enabled_app():
     cfg.localization.require_tag_initialization = False
     cfg.logging.decision_log_enabled = False
     cfg.controller.enabled = True  # in memory only: nothing is connected
+    cfg.navigation.allow_unverified_geometry = True  # simulation
     nt = ScriptedNT()
     app = PerceptionApp(cfg, nt=nt)
     app.navigator.set_goal(NamedPose("goal", 12.0, 4.0, None, 0.2))

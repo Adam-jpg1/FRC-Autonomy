@@ -109,6 +109,9 @@ class PlanningNavigator:
         )
         self.follower = make_follower(cfg)
         self.drive_profile = cfg.drive_profile
+        #: Unverified geometry never authorizes motion (see
+        #: NavigationConfig.allow_unverified_geometry).
+        self.motion_authorized = bool(geometry.verified or cfg.allow_unverified_geometry)
         #: Explicit drive-to-pose goal (routine / taped-goal trial).  When set,
         #: fuel is ignored and this is the only candidate.
         self.goal: Optional[NamedPose] = None
@@ -577,6 +580,21 @@ class PlanningNavigator:
         return rvx, 0.0, omega
 
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
+        decision["motion_authorized"] = self.motion_authorized
+        if not self.motion_authorized and not motion.hard_stop and (
+            motion.vx_mps or motion.vy_mps or motion.omega_radps
+        ):
+            # Plan and candidates stay in the record for the display; the
+            # robot is told to stop.  The would-be motion is kept for review.
+            decision["unauthorized_motion"] = {
+                "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,
+                "reason": motion.reason,
+            }
+            held = DesiredMotion.stopped(
+                f"field geometry {self.geometry.label} is not verified: autonomous motion "
+                f"not authorized (would have: {motion.reason})", "geometry_unverified")
+            held.target, held.plan_id = motion.target, motion.plan_id
+            motion = held
         if motion.hard_stop or motion.translation_inhibited:
             self._last_cmd = (0.0, 0.0, motion.omega_radps if not motion.hard_stop else 0.0)
         if not motion.drive_profile:
@@ -621,6 +639,8 @@ def _follow_dict(follow: FollowCommand) -> Dict[str, Any]:
         "heading_error_rad": follow.heading_error_rad,
         "lookahead": None if follow.lookahead is None else list(follow.lookahead),
         "field_relative": follow.field_relative,
+        # The path the command above was computed from (display draws this).
+        "path": None if follow.path is None else [list(p) for p in follow.path],
     }
 
 

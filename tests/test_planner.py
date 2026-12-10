@@ -15,6 +15,12 @@ from frc_perception.sim import RobotPlant
 from frc_perception.types import LocalizationSource, ObjectRole, Pose2d, PoseEstimate, Track
 from frc_perception.virtual_controller import VirtualController
 
+
+def SimNav(**kw):
+    """Simulation-only: these tests use the SYNTHETIC/unverified maps on purpose."""
+    kw.setdefault("allow_unverified_geometry", True)
+    return NavigationConfig(**kw)
+
 FRC = bounds_only(16.541, 8.069)
 PRACTICE = "data/fields/practice_synthetic.json"
 
@@ -48,7 +54,7 @@ def test_reported_repro_legacy_navigator_drives_into_the_blocked_pocket():
 
 def test_reported_repro_planner_routes_around_the_robot():
     """AFTER: desirability unchanged, but the route is feasible and bends."""
-    cfg = NavigationConfig()
+    cfg = SimNav()
     nav = PlanningNavigator(cfg, FRC)
     motion = nav.plan(pose_est(3, 4), [fuel(1, 8, 4)], [robot(2, 6.4, 4)], 0.0)
     plan = nav.last_decision["plan"]
@@ -68,7 +74,7 @@ def test_reported_repro_planner_routes_around_the_robot():
 # -- planner geometry ------------------------------------------------------------
 
 def test_no_route_through_an_inflated_obstacle_and_explicit_stop():
-    cfg = NavigationConfig()
+    cfg = SimNav()
     wall_of_robots = [robot(i, 6.4, 0.4 + 0.8 * i) for i in range(10)]
     nav = PlanningNavigator(cfg, FRC)
     motion = nav.plan(pose_est(3, 4), [fuel(100, 8, 4)], wall_of_robots, 0.0)
@@ -125,7 +131,7 @@ def test_planning_respects_its_time_budget():
 
 
 def test_moving_and_stale_robots_are_inflated_with_bounded_prediction():
-    cfg = NavigationConfig(prediction_steps=3, prediction_horizon_s=0.75, max_stale_growth_m=0.6)
+    cfg = SimNav(prediction_steps=3, prediction_horizon_s=0.75, max_stale_growth_m=0.6)
     nav = PlanningNavigator(cfg, FRC)
     circles = nav.obstacles([robot(1, 5, 4, vx=1.0, last_seen=0.0)], now=0.1)
     assert len(circles) == 4  # observed + 3 predicted
@@ -136,7 +142,7 @@ def test_moving_and_stale_robots_are_inflated_with_bounded_prediction():
 
 
 def test_teammates_are_obstacles_too():
-    nav = PlanningNavigator(NavigationConfig(), FRC)
+    nav = PlanningNavigator(SimNav(), FRC)
     teammate = robot(5, 6.4, 4, role=ObjectRole.FRIENDLY)
     nav.plan(pose_est(3, 4), [fuel(1, 8, 4)], [teammate], 0.0)
     assert len(nav.last_decision["plan"]["path"]) >= 3
@@ -145,7 +151,7 @@ def test_teammates_are_obstacles_too():
 # -- target selection -------------------------------------------------------------
 
 def test_desirability_is_separate_from_feasibility():
-    nav = PlanningNavigator(NavigationConfig(), FRC)
+    nav = PlanningNavigator(SimNav(), FRC)
     # Near pocket behind a wall of robots; far pocket reachable.
     wall = [robot(10 + i, 5.0, 2.0 + 0.8 * i) for i in range(6)] + \
            [robot(20 + i, 5.0 + 0.8 * i, 6.0) for i in range(4)] + \
@@ -160,7 +166,7 @@ def test_desirability_is_separate_from_feasibility():
 
 
 def test_target_switch_hysteresis():
-    cfg = NavigationConfig(target_switch_margin=0.75, target_min_dwell_s=0.5, replan_period_s=0.1)
+    cfg = SimNav(target_switch_margin=0.75, target_min_dwell_s=0.5, replan_period_s=0.1)
     nav = PlanningNavigator(cfg, FRC)
     a, b = fuel(1, 6.0, 4.0), fuel(2, 3.0, 6.5)
     nav.plan(pose_est(3, 4), [a, b], [], 0.0)
@@ -176,7 +182,7 @@ def test_target_switch_hysteresis():
 
 
 def test_obstruction_triggers_replan():
-    cfg = NavigationConfig(replan_period_s=5.0)
+    cfg = SimNav(replan_period_s=5.0)
     nav = PlanningNavigator(cfg, FRC)
     nav.plan(pose_est(3, 4), [fuel(1, 8, 4)], [], 0.0)
     first = nav.last_decision["plan"]["plan_id"]
@@ -186,7 +192,7 @@ def test_obstruction_triggers_replan():
 
 
 def test_pose_invalid_inhibits_translation():
-    nav = PlanningNavigator(NavigationConfig(), FRC)
+    nav = PlanningNavigator(SimNav(), FRC)
     motion = nav.plan(pose_est(3, 4, valid=False), [fuel(1, 8, 4)], [], 0.0)
     assert motion.translation_inhibited and motion.vx_mps == 0 and motion.vy_mps == 0
     assert motion.stop_reason == "pose_invalid"
@@ -196,7 +202,7 @@ def test_pose_invalid_inhibits_translation():
 
 @pytest.mark.parametrize("moving,stationary", [(True, True), (True, False), (False, True), (False, False)])
 def test_search_rotation_settings_are_independent(moving, stationary):
-    cfg = NavigationConfig(search_rotate_while_moving=moving, search_rotate_when_stationary=stationary)
+    cfg = SimNav(search_rotate_while_moving=moving, search_rotate_when_stationary=stationary)
     assert search_rotation(cfg) == (1.0 if moving else 0.0, 1.0 if stationary else 0.0)
     # Stationary: no search point configured.
     legacy = Navigator(cfg).plan(pose_est(3, 4), [], [], 0.0)
@@ -215,7 +221,7 @@ def test_search_rotation_settings_are_independent(moving, stationary):
 
 
 def test_deprecated_flag_only_controls_moving_search():
-    cfg = NavigationConfig(rotate_while_searching=False, search_rotate_while_moving=True,
+    cfg = SimNav(rotate_while_searching=False, search_rotate_while_moving=True,
                            search_rotate_when_stationary=True)
     assert search_rotation(cfg) == (0.0, 1.0)
 
@@ -224,6 +230,7 @@ def test_deprecated_flag_only_controls_moving_search():
 
 def closed_loop(profile, geometry, start, goal=None, fuel_tracks=(), robots=(), cycles=1500):
     cfg = load_config(profile=profile)
+    cfg.navigation.allow_unverified_geometry = True  # simulation on synthetic / unverified maps
     cfg.controller.enabled = True  # in-memory only: the plant is simulated
     nav = PlanningNavigator(cfg.navigation, geometry)
     controller = VirtualController(cfg.controller)
@@ -277,7 +284,7 @@ def test_holonomic_robot_reaches_fuel_around_a_robot():
 
 
 def test_unseen_robot_grows_until_the_goal_is_unreachable_then_stops_explicitly():
-    nav = PlanningNavigator(NavigationConfig(), FRC)
+    nav = PlanningNavigator(SimNav(), FRC)
     ghost = robot(2, 6.4, 4, last_seen=0.0)
     nav.plan(pose_est(3, 4), [fuel(1, 8, 4)], [ghost], 0.0)
     assert nav.last_decision["plan"] is not None

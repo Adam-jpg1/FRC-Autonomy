@@ -38,15 +38,16 @@ import math
 import os
 import signal
 import time
-from collections import deque
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from collections import OrderedDict, deque
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .alliance import alliance_from_is_red, normalize_class, role_for_class, role_for_hint
 from .apriltag_locator import AprilTagLocalizer, to_grayscale
 from .camera import CameraManager, build_camera_manager
 from .config import AppConfig, CLASS_FUEL
 from .decision_trace import (
-    DecisionRecorder, LatestOnlyPublisher, make_header, new_run_id, viz_payload,
+    SCHEMA as DECISION_SCHEMA, DecisionRecorder, LatestOnlyPublisher, make_header, new_run_id,
+    viz_payload,
 )
 from .detector import YoloDetector
 from .field_geometry import bounds_only, try_load_field_geometry
@@ -146,6 +147,17 @@ class PerceptionApp:
         self.viz: Optional[LatestOnlyPublisher] = None
         self.last_snapshot: Dict[str, Any] = {}
         self.trail: deque = deque(maxlen=400)
+        #: The last pose the estimator called VALID: (x, y, theta, t, source).
+        #: An invalid cycle's record shows THIS (with its age), never a
+        #: placeholder coordinate.
+        self._last_trusted: Optional[Tuple[float, float, float, float, str]] = None
+        #: heartbeat -> published axes, so receiver feedback can be checked
+        #: against what was actually sent for the heartbeat it echoes.
+        self._published_by_heartbeat: "OrderedDict[int, Tuple[float, float, float]]" = OrderedDict()
+        self._ack: Dict[str, Any] = {"status": "none"}
+        #: Two most recent distinct odometry samples (for measured motion).
+        self._odom_samples: deque = deque(maxlen=2)
+
         self.projection_drops: Dict[str, int] = {}
         self.repeated_tag_frames = 0
         self._last_tag_frame: Dict[str, Any] = {}
@@ -379,6 +391,12 @@ class PerceptionApp:
             return
         x, y, theta, rio_timestamp = reading
         self.estimator.update_odometry(Pose2d(x, y, theta), rio_timestamp, now)
+        last = self._odom_samples[-1][1] if self._odom_samples else None
+        if last is None or rio_timestamp > last:
+            self._odom_samples.append((Pose2d(x, y, theta), rio_timestamp))
+        elif rio_timestamp < last:  # RIO clock reset: old samples are meaningless
+            self._odom_samples.clear()
+            self._odom_samples.append((Pose2d(x, y, theta), rio_timestamp))
 
     def _detect_tags(self, frames: Dict[str, Any], now: float) -> List[TagObservation]:
         if not self.apriltags.available:
@@ -681,6 +699,7 @@ class PerceptionApp:
         else:
             status.applied_known = False
             status.receiver_gate = "no receiver feedback"
+        self._ack = self._acknowledgement(status, feedback, allowed_lag)
         payload = {
             "cycle": status.cycle, "semantic": status.semantic, "reason": status.reason,
             "requested_vx": status.requested_vx, "requested_vy": status.requested_vy,
@@ -782,20 +801,24 @@ class PerceptionApp:
             yaw = math.radians(cam.yaw_deg or 0.0)
             cx = pose.x + cam.mount_x_m * math.cos(pose.theta) - cam.mount_y_m * math.sin(pose.theta)
             cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
+            valid = pose_estimate.valid
             visibility.append({
-                "camera": cam.name, "x": cx, "y": cy, "heading": pose.theta + yaw,
+                # Robot frame (always known: the camera is bolted on).
+                "mount_x": cam.mount_x_m, "mount_y": cam.mount_y_m, "yaw": yaw,
+                "yaw_rad_measured": cam.yaw_deg is not None,
+                # Field frame only when the pose is trusted.
+                "x": cx if valid else None, "y": cy if valid else None,
+                "heading": (pose.theta + yaw) if valid else None,
                 "hfov_rad": math.radians(cam.horizontal_fov_deg),
                 "range_m": self.cfg.ranging.max_range_m if hasattr(self.cfg.ranging, "max_range_m") else 6.0,
                 "had_frame": cam.name in frames, "yaw_measured": cam.yaw_deg is not None,
             })
-        status = self._command_status_cached()
+        status = self._command_status_cached(now)
         snap: Dict[str, Any] = {
-            "schema": "frc-decision/1", "run_id": self.run_id, "cycle": self.stats.frame_counter,
+            "schema": DECISION_SCHEMA, "run_id": self.run_id, "cycle": self.stats.frame_counter,
             "t": now,
             "frames": frame_records,
-            "pose": {"x": pose.x, "y": pose.y, "theta": pose.theta, "valid": pose_estimate.valid,
-                     "source": pose_estimate.source.value, "invalid_reason": pose_estimate.invalid_reason,
-                     "quality": pose_estimate.quality, "timestamp": pose_estimate.timestamp},
+            "pose": self._pose_record(pose_estimate, now),
             "tracks": tracks,
             "navigation": navigation,
             "command": status,
@@ -822,7 +845,112 @@ class PerceptionApp:
             snap["sim"] = {"evaluation_only": True, **self.sim_ground_truth()}
         return snap
 
-    def _command_status_cached(self) -> Dict[str, Any]:
+    def _pose_record(self, pose_estimate, now: float) -> Dict[str, Any]:
+        """The pose as the decision saw it.
+
+        INVALID => x/y/theta are null: the estimator's placeholder numbers
+        are never published as a location.  ``last_trusted`` is the most
+        recent VALID pose and how old it is, so every viewer (replay, live,
+        a late-joining live viewer) shows the same thing without needing
+        history.  Ages are explicit: ``odometry_age_s`` is time since the
+        RIO odometry timestamp last ADVANCED (Jetson clock), ``tag_age_s``
+        time since the last accepted AprilTag fix.  ``estimate_time`` is when
+        this estimate was computed (== the cycle time; not an age).
+        """
+        pose = pose_estimate.pose
+        valid = bool(pose_estimate.valid)
+        odom_age = self.estimator.odometry.age_s(now)
+        tag_time = getattr(self.estimator, "_last_accepted_tag_time", None)
+        if valid:
+            # Stamp with the time of the newest EVIDENCE behind the pose, not
+            # the cycle: a pose that stays valid inside the stale window is
+            # built from an older odometry sample (or tag fix).
+            evidence = []
+            if math.isfinite(odom_age):
+                evidence.append(now - odom_age)
+            if tag_time is not None:
+                evidence.append(tag_time)
+            evidence_time = max(evidence) if evidence else now
+            self._last_trusted = (pose.x, pose.y, pose.theta, evidence_time, pose_estimate.source.value, now)
+        last = self._last_trusted
+        return {
+            "valid": valid,
+            "x": pose.x if valid else None, "y": pose.y if valid else None,
+            "theta": pose.theta if valid else None,
+            "source": pose_estimate.source.value, "invalid_reason": pose_estimate.invalid_reason,
+            "quality": pose_estimate.quality, "estimate_time": pose_estimate.timestamp,
+            "odometry_age_s": odom_age if math.isfinite(odom_age) else None,
+            "tag_age_s": None if tag_time is None else now - tag_time,
+            # age_s = now - time of the evidence behind that pose;
+            # valid_until = the last cycle the estimator called it valid.
+            "last_trusted": None if last is None else {
+                "x": last[0], "y": last[1], "theta": last[2], "t": last[3],
+                "age_s": now - last[3], "source": last[4], "valid_until": last[5]},
+        }
+
+    def _acknowledgement(self, status, feedback, allowed_lag: int) -> Dict[str, Any]:
+        """What the receiver has acknowledged, relative to what we just sent.
+
+        The receiver answers a heartbeat AFTER it arrives, so on the cycle a
+        command is published the newest feedback normally echoes the
+        PREVIOUS heartbeat.  That is labelled ``previous`` (this cycle's
+        command is awaiting acknowledgement), not presented as the response
+        to this cycle.  ``matches_published`` compares the echoed values
+        with what this process published for that same heartbeat.
+        """
+        hb = int(status.heartbeat)
+        self._published_by_heartbeat[hb] = (
+            status.published_left_x, status.published_left_y, status.published_right_x)
+        while len(self._published_by_heartbeat) > 64:
+            self._published_by_heartbeat.popitem(last=False)
+        if feedback is None:
+            return {"status": "none", "published_heartbeat": hb,
+                    "text": "no receiver feedback"}
+        try:
+            echoed = int(feedback.get("applied_heartbeat", -1))
+        except (TypeError, ValueError):
+            echoed = -1
+        lag = hb - echoed
+        sent = self._published_by_heartbeat.get(echoed)
+        matches = None
+        if sent is not None and status.applied_known:
+            got = (status.applied_left_x, status.applied_left_y, status.applied_right_x)
+            matches = all(abs(a - b) <= 1e-3 for a, b in zip(sent, got))
+        if not status.applied_known:
+            state, text = "stale", f"stale feedback (echoes heartbeat {echoed}, {lag} behind)"
+        elif lag == 0:
+            state, text = "acknowledged", f"acknowledged heartbeat {hb}"
+        else:
+            state, text = "previous", (f"awaiting acknowledgement of {hb}; "
+                                       f"latest feedback is for {echoed} ({lag} cycle(s) earlier)")
+        return {"status": state, "published_heartbeat": hb, "echoed_heartbeat": echoed,
+                "lag_cycles": lag, "allowed_lag_cycles": allowed_lag,
+                "matches_published": matches, "gate": str(feedback.get("gate", "")),
+                "published_for_echoed": None if sent is None else list(sent), "text": text}
+
+    def _measured_motion(self, now: float) -> Optional[Dict[str, Any]]:
+        """Robot-frame velocity from two distinct RIO odometry samples.
+
+        This is what the robot's own odometry reports (encoders / gyro),
+        differenced on the RIO's clock.  It is not ground truth, and it is
+        absent when odometry is not advancing.
+        """
+        if len(self._odom_samples) < 2 or not self.estimator.odometry.is_fresh(now):
+            # Not advancing: there is no current measurement (never repeat
+            # the last velocity as if it were still being measured).
+            return None
+        (p0, t0), (p1, t1) = self._odom_samples
+        dt = t1 - t0
+        if not (0.0 < dt < 0.5):
+            return None
+        dx, dy = (p1.x - p0.x) / dt, (p1.y - p0.y) / dt
+        c, s_ = math.cos(p1.theta), math.sin(p1.theta)
+        return {"vx": c * dx + s_ * dy, "vy": -s_ * dx + c * dy,
+                "omega": math.atan2(math.sin(p1.theta - p0.theta), math.cos(p1.theta - p0.theta)) / dt,
+                "source": "roboRIO odometry (not ground truth)", "sample_dt_s": dt,
+                "sample_age_s": self.estimator.odometry.age_s(now)}
+
+    def _command_status_cached(self, now: float) -> Dict[str, Any]:
         status = self.controller.last_status
         return {
             "semantic": status.semantic, "reason": status.reason,
@@ -838,6 +966,10 @@ class PerceptionApp:
                          "right_x": status.applied_right_x, "heartbeat": status.applied_heartbeat}
                         if status.applied_known else None),
             "receiver_gate": status.receiver_gate,
+            # applied above is ONLY ever the newest acknowledged heartbeat;
+            # ack says whether that is this cycle's command or an earlier one.
+            "ack": dict(self._ack),
+            "measured": self._measured_motion(now),
         }
 
     def _trace(self, frames, pose_estimate, motion, now: float) -> None:

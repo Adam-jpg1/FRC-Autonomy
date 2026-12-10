@@ -74,6 +74,28 @@ def test_latest_only_publisher_skips_instead_of_queueing():
 def test_viz_payload_carries_the_cycle_and_the_consumed_plan():
     payload = viz_payload(dict(snap(7), trail=[[0, 0, 0], [1, 1, 0]]))
     assert payload["cycle"] == 7 and payload["plan_id"] == 3
-    assert payload["plan_poses"] == [1.0, 2.0, 0.1, 3.0, 4.0, 0.1]
+    # Each pose points along the path (here 45 degrees), not the robot heading.
+    assert payload["plan_poses"][0:2] == [1.0, 2.0] and payload["plan_poses"][3:5] == [3.0, 4.0]
+    assert abs(payload["plan_poses"][2] - 0.785398) < 1e-5 and abs(payload["plan_poses"][5] - 0.785398) < 1e-5
     assert json.loads(payload["snapshot_json"])["cycle"] == 7
     assert payload["target_pose"] == [3, 4, 0.0]
+
+
+def test_viz_payload_draws_the_follower_path_not_the_original_plan():
+    s = snap(8)
+    s["navigation"]["follower"] = {"path": [[2.0, 3.0], [3.0, 4.0]]}
+    assert viz_payload(s)["plan_poses"][:2] == [2.0, 3.0]
+
+
+def test_invalid_pose_publishes_no_robot_pose_rather_than_the_origin():
+    s = snap(9)
+    s["pose"] = {"valid": False, "x": None, "y": None, "theta": None,
+                 "last_trusted": {"x": 1.0, "y": 2.0, "theta": 0.1, "age_s": 0.3}}
+    assert viz_payload(s)["robot_pose"] == []
+    assert not viz_payload(s)["pose_valid"]
+
+
+def test_old_schema_logs_still_load(tmp_path):
+    path = tmp_path / "decisions-old-000.jsonl"
+    path.write_text(json.dumps(HEADER) + "\n" + json.dumps(dict(snap(1), schema="frc-decision/1")) + "\n")
+    assert [s["cycle"] for s in load_run(str(path))["snapshots"]] == [1]
