@@ -40,3 +40,4 @@ demo_output/
 # Crossing scenario output
 crossing_output/
 stress_output/
+stress_output_final/
