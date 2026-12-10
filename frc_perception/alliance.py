@@ -14,7 +14,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from .config import CLASS_BUMPER_BLUE, CLASS_BUMPER_RED, CLASS_FUEL
+from typing import Tuple
+
+from .config import (
+    CLASS_ALLIANCE_HINT,
+    CLASS_BUMPER_BLUE,
+    CLASS_BUMPER_RED,
+    CLASS_FUEL,
+    CLASS_ROBOT,
+    ROBOT_CLASSES,
+)
 from .types import Alliance, ObjectRole
 
 
@@ -56,6 +65,39 @@ def role_for_class(class_name: str, alliance: Alliance) -> ObjectRole:
     return ObjectRole.UNKNOWN
 
 
+def kind_for_class(class_name: str) -> str:
+    """"game_piece" | "robot" | "" -- the PHYSICAL kind, colour ignored."""
+    if class_name == CLASS_FUEL:
+        return "game_piece"
+    if class_name in ROBOT_CLASSES:
+        return "robot"
+    return ""
+
+
+def normalize_class(class_name: str, mono: bool) -> Tuple[str, str]:
+    """(canonical class, alliance hint) for one detection.
+
+    Every robot class becomes the generic ``robot``.  The colour the
+    detector claimed survives only as a HINT -- and in mono mode not even
+    that: a black-and-white image carries no colour, so a legacy
+    ``bumper_red``/``bumper_blue`` prediction from it is noise and the
+    alliance is ``unknown``.  Nothing here, or anywhere, infers alliance
+    from brightness.
+    """
+    if class_name in ROBOT_CLASSES:
+        hint = "unknown" if mono else CLASS_ALLIANCE_HINT.get(class_name, "unknown")
+        return CLASS_ROBOT, hint
+    return class_name, "unknown"
+
+
+def role_for_hint(hint: str, alliance: Alliance) -> ObjectRole:
+    """Role of a robot whose CONFIRMED colour is ``hint``."""
+    if hint not in ("red", "blue") or alliance is Alliance.UNKNOWN:
+        return ObjectRole.UNKNOWN
+    ours = "red" if alliance is Alliance.RED else "blue"
+    return ObjectRole.FRIENDLY if hint == ours else ObjectRole.OPPONENT
+
+
 def is_obstacle(role: ObjectRole, treat_unknown_as_obstacle: bool = True) -> bool:
     """Should a robot with this role be avoided?
 
@@ -63,9 +105,10 @@ def is_obstacle(role: ObjectRole, treat_unknown_as_obstacle: bool = True) -> boo
     stale) is avoided.  Refusing to drive through a robot we cannot
     identify is always safe; the opposite is not.
 
-    A FRIENDLY robot is never added to the opponent list -- avoidance of
-    teammates is the human driver's job and adding them here would make
-    the opponent count wrong.
+    This answers the LEGACY question "is this a non-friendly robot?" used
+    for the ``opponents_field_*`` NetworkTables keys.  It is NOT the
+    collision question any more: since v2 every physical robot, teammates
+    included, is a navigation obstacle (``WorldModel.obstacle_robots``).
     """
     if role is ObjectRole.OPPONENT:
         return True
@@ -74,4 +117,11 @@ def is_obstacle(role: ObjectRole, treat_unknown_as_obstacle: bool = True) -> boo
     return False
 
 
-__all__ = ["alliance_from_is_red", "is_obstacle", "role_for_class"]
+__all__ = [
+    "alliance_from_is_red",
+    "is_obstacle",
+    "kind_for_class",
+    "normalize_class",
+    "role_for_class",
+    "role_for_hint",
+]

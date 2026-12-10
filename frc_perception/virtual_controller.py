@@ -33,7 +33,7 @@ from typing import Optional, Tuple
 
 from .config import ControllerConfig
 from .geometry import clamp, rotate_vector
-from .types import ControllerState, DesiredMotion, MechanismCommand
+from .types import CommandStatus, ControllerState, DesiredMotion, MechanismCommand
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,29 @@ def mechanism_policy(
 
 
 class VirtualController:
-    """Stateful adapter: holds slew state and the heartbeat counter."""
+    """Stateful adapter: holds slew state and the heartbeat counter.
+
+    STOP SEMANTICS (the reason this class has more than one branch)
+    -------------------------------------------------------------
+    The slew limiter exists to stop the RIO seeing a step from 0 to full
+    deflection.  It must never be the reason the robot keeps driving after
+    navigation said stop.  So a command carries its intent explicitly:
+
+    ===========================  ===============================================
+    ``motion.hard_stop``         every axis published as 0.0 THIS cycle; all
+                                 slew history cleared.
+    ``translation_inhibited``    left_x / left_y published as 0.0 THIS cycle,
+                                 their history cleared; right_x (search
+                                 rotation) keeps its ordinary slew limit.
+    stale command                (``now - motion.stamp > max_command_age_s``)
+                                 treated as a hard stop.
+    disabled / ``motion=None``   neutral gamepad, ``enabled=false``, history
+                                 cleared.
+    ordinary driving             every axis slew limited as before.
+    ===========================  ===============================================
+
+    ``last_status`` records requested vs published for every cycle.
+    """
 
     def __init__(self, cfg: ControllerConfig) -> None:
         self.cfg = cfg
@@ -102,6 +124,7 @@ class VirtualController:
         self._last_update: Optional[float] = None
         self._logged_enabled: Optional[bool] = None
         self._warned_unmapped_mechanism = False
+        self.last_status = CommandStatus()
 
     @property
     def heartbeat(self) -> int:
@@ -110,6 +133,11 @@ class VirtualController:
     def neutral(self) -> ControllerState:
         """A fully neutral state carrying the current heartbeat."""
         return ControllerState(enabled=False, heartbeat=self._heartbeat)
+
+    def _clear(self, *axes: str) -> Tuple[str, ...]:
+        for axis in axes:
+            setattr(self, "_" + axis, 0.0)
+        return tuple(axes)
 
     def command_axes(
         self, motion: DesiredMotion, robot_theta: float
@@ -138,6 +166,7 @@ class VirtualController:
         robot_theta: float,
         now: float,
         pose_valid: bool = False,
+        cycle: int = 0,
     ) -> ControllerState:
         """Produce the gamepad state for this cycle.
 
@@ -158,10 +187,41 @@ class VirtualController:
                 logger.info("virtual controller disabled (publishing neutral)")
             self._logged_enabled = self.cfg.enabled
 
+        status = CommandStatus(cycle=cycle, heartbeat=self._heartbeat)
+        if motion is not None:
+            status.requested_vx = motion.vx_mps
+            status.requested_vy = motion.vy_mps
+            status.requested_omega = motion.omega_radps
+            status.requested_field_relative = motion.field_relative
+            status.reason = motion.stop_reason or motion.reason
+            if motion.stamp is not None:
+                status.command_age_s = max(0.0, now - motion.stamp)
+
         if not self.cfg.enabled or motion is None:
             # Reset slew memory so re-enabling always starts from a stop.
-            self._left_x = self._left_y = self._right_x = 0.0
+            status.cleared_axes = self._clear("left_x", "left_y", "right_x")
+            status.semantic = "disabled" if not self.cfg.enabled else "no_command"
+            self.last_status = status
             return self.neutral()
+
+        hard_stop = motion.hard_stop
+        if (
+            motion.stamp is not None
+            and self.cfg.max_command_age_s is not None
+            and now - motion.stamp > self.cfg.max_command_age_s
+        ):
+            hard_stop = True
+            status.reason = (
+                f"stale command ({(now - motion.stamp) * 1000.0:.0f} ms old, "
+                f"limit {self.cfg.max_command_age_s * 1000.0:.0f} ms)"
+            )
+
+        if hard_stop:
+            status.cleared_axes = self._clear("left_x", "left_y", "right_x")
+            status.semantic = "hard_stop"
+            state = ControllerState(enabled=True, heartbeat=self._heartbeat)
+            self._finish(status, state)
+            return state
 
         forward, left, ccw = self.command_axes(motion, robot_theta)
 
@@ -175,8 +235,16 @@ class VirtualController:
         left_x = apply_deadband(clamp(left_x, -limit, limit), self.cfg.deadband)
         right_x = apply_deadband(clamp(right_x, -limit, limit), self.cfg.deadband)
 
-        self._left_y = slew(self._left_y, left_y, self.cfg.slew_rate_per_s, dt)
-        self._left_x = slew(self._left_x, left_x, self.cfg.slew_rate_per_s, dt)
+        if motion.translation_inhibited:
+            # Zero NOW. The previous output is not allowed to bleed through
+            # the slew limiter for even one cycle.
+            status.cleared_axes = self._clear("left_x", "left_y")
+            status.semantic = "translation_inhibited"
+            left_x = left_y = 0.0
+        else:
+            status.semantic = "drive"
+            self._left_y = slew(self._left_y, left_y, self.cfg.slew_rate_per_s, dt)
+            self._left_x = slew(self._left_x, left_x, self.cfg.slew_rate_per_s, dt)
         self._right_x = slew(self._right_x, right_x, self.cfg.slew_rate_per_s, dt)
 
         state = ControllerState(
@@ -194,7 +262,15 @@ class VirtualController:
             motion, pose_valid=pose_valid, has_target=motion.target is not None
         )
         self._apply_mechanism(state, mechanism)
+        self._finish(status, state)
         return state
+
+    def _finish(self, status: CommandStatus, state: ControllerState) -> None:
+        status.published_enabled = state.enabled
+        status.published_left_x = state.left_x
+        status.published_left_y = state.left_y
+        status.published_right_x = state.right_x
+        self.last_status = status
 
     def _apply_mechanism(self, state: ControllerState, mechanism: MechanismCommand) -> None:
         """Map mechanism intents onto gamepad buttons.

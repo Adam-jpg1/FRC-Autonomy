@@ -158,6 +158,12 @@ class Navigator:
                 # No field coordinates were used, so this command is not
                 # field-relative even when the drive normally is.
                 field_relative=False,
+                # Translation axes go to exactly zero THIS cycle, past the
+                # controller's slew limiter.
+                translation_inhibited=True,
+                stop_reason="pose_invalid",
+                # Decided NOW from present knowledge (the pose is bad).
+                stamp=now,
             )
 
         pose = pose_estimate.pose
@@ -363,7 +369,8 @@ class Navigator:
         pose_estimate: PoseEstimate,
     ) -> DesiredMotion:
         """No usable fuel, but the pose IS valid: search."""
-        omega = self.cfg.search_rotation_radps if self.cfg.rotate_while_searching else 0.0
+        moving_omega, stationary_omega = search_rotation(self.cfg)
+        omega = moving_omega
 
         target = self.cfg.search_point_field
         if target is None:
@@ -372,8 +379,9 @@ class Navigator:
             return DesiredMotion(
                 vx_mps=0.0,
                 vy_mps=0.0,
-                omega_radps=self.cfg.search_rotation_radps,
-                reason="no fuel known; rotating to search (no search point configured)",
+                omega_radps=stationary_omega,
+                reason="no fuel known; rotating to search (no search point configured)"
+                if stationary_omega else "no fuel known; holding (stationary search rotation disabled)",
                 target=None,
                 confidence=0.0,
             )
@@ -384,8 +392,9 @@ class Navigator:
             return DesiredMotion(
                 vx_mps=0.0,
                 vy_mps=0.0,
-                omega_radps=self.cfg.search_rotation_radps,
-                reason="at search point; rotating to search",
+                omega_radps=stationary_omega,
+                reason="at search point; rotating to search"
+                if stationary_omega else "at search point; holding (stationary search rotation disabled)",
                 target=target,
                 confidence=pose_estimate.quality * 0.5,
             )
@@ -410,6 +419,19 @@ class Navigator:
             target=target,
             confidence=pose_estimate.quality * 0.5,
         )
+
+
+def search_rotation(cfg: NavigationConfig) -> Tuple[float, float]:
+    """(omega while MOVING to the search point, omega while STATIONARY).
+
+    Two independent settings.  The deprecated ``rotate_while_searching``,
+    when set, overrides the MOVING one only -- which is all it ever did.
+    """
+    moving = cfg.search_rotate_while_moving
+    if cfg.rotate_while_searching is not None:
+        moving = bool(cfg.rotate_while_searching)
+    rate = cfg.search_rotation_radps
+    return (rate if moving else 0.0, rate if cfg.search_rotate_when_stationary else 0.0)
 
 
 def filter_usable_tracks(
@@ -441,4 +463,5 @@ __all__ = [
     "cluster_fuel",
     "filter_usable_tracks",
     "path_clearance",
+    "search_rotation",
 ]

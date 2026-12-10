@@ -26,10 +26,11 @@ own frame has +X pointing OUT of the tag face toward a viewer, +Z up, and
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -61,6 +62,10 @@ class FieldMap:
     length_m: float
     width_m: float
     source_path: str = ""
+    #: sha256 of the file bytes, and which known official layout it is
+    #: ("2026-rebuilt-welded", "2026-rebuilt-andymark" or "unrecognized").
+    sha256: str = ""
+    variant: str = "unrecognized"
 
     def has(self, tag_id: int) -> bool:
         return tag_id in self.tags
@@ -149,18 +154,47 @@ def parse_field_layout(payload: dict, source_path: str = "") -> FieldMap:
     return FieldMap(tags=tags, length_m=length, width_m=width, source_path=source_path)
 
 
+#: Official WPILib layouts verified for this repository (allwpilib tag
+#: v2026.2.2, commit 7ca35e5678cf32caec6a1a866ca51d0136c4c398, directory
+#: apriltag/src/main/native/resources/edu/wpi/first/apriltag/).  sha256 is of
+#: the exact file bytes.  See scripts/download_field_layout.py.
+KNOWN_LAYOUTS = {
+    "315f71b1cfd7291a656f99fb4a8762d4fe4a31019a9784ec674119c0ea727f5a": {
+        "variant": "2026-rebuilt-welded", "file": "2026-rebuilt-welded.json",
+        "git_blob": "8c5a52de874a12a50c9881919ed09c1771114abf",
+        "length_m": 16.541, "width_m": 8.069, "tags": 32,
+    },
+    "9b44d503e056e8303b6cee7ec65b0cf770cbea2e475516c03b95f8fcfdee49ca": {
+        "variant": "2026-rebuilt-andymark", "file": "2026-rebuilt-andymark.json",
+        "git_blob": "ecc03907dab8f378b18602d2de37a01f378c1483",
+        "length_m": 16.518, "width_m": 8.043, "tags": 32,
+    },
+}
+
+
+def identify_layout(data: bytes) -> Tuple[str, str]:
+    """(sha256, variant) of raw layout bytes."""
+    digest = hashlib.sha256(data).hexdigest()
+    known = KNOWN_LAYOUTS.get(digest)
+    return digest, (known["variant"] if known else "unrecognized")
+
+
 def load_field_map(path: str) -> FieldMap:
     """Load and validate the layout JSON at ``path``."""
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            payload = json.load(handle)
+        with open(path, "rb") as handle:
+            data = handle.read()
     except FileNotFoundError as exc:
         raise FieldLayoutError(
             f"field layout not found at {path!r}; run scripts/download_field_layout.py"
         ) from exc
-    except json.JSONDecodeError as exc:
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise FieldLayoutError(f"field layout at {path!r} is not valid JSON: {exc}") from exc
-    return parse_field_layout(payload, source_path=path)
+    field_map = parse_field_layout(payload, source_path=path)
+    field_map.sha256, field_map.variant = identify_layout(data)
+    return field_map
 
 
 def try_load_field_map(path: str):

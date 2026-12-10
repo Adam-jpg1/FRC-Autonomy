@@ -1,0 +1,22 @@
+# Ultralytics dataset descriptor: FUEL + generic ROBOT (alliance-free).
+#
+# Use with detector.model_schema = "fuel_robot" and
+# detector.class_names = ["fuel", "robot"] (frc_perception/config.py).
+# Required for a black-and-white camera: a mono image cannot show bumper
+# colour, so the model must not be asked to guess it.  Alliance, where it
+# matters, comes from a COLOUR camera with the legacy3 model, confirmed over
+# several frames by the world model -- never from brightness.
+#
+# Build this dataset from an existing legacy3 one WITHOUT touching it:
+#   python training/convert_labels.py --src ../dataset --dst ../dataset_fuel_robot [--grayscale]
+#
+# MUST INPUT: set `path` to the converted dataset root.
+
+path: ../dataset_fuel_robot
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: fuel
+  1: robot

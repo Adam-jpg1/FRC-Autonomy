@@ -25,6 +25,7 @@ import cv2  # noqa: E402
 
 from frc_perception.camera import ThreadedCamera, list_video_devices  # noqa: E402
 from frc_perception.config import CameraConfig, load_config  # noqa: E402
+from frc_perception.image_format import check_frame_size, inspect_frame, to_display_bgr  # noqa: E402
 from frc_perception.logging_setup import setup_logging  # noqa: E402
 
 
@@ -80,6 +81,8 @@ def main() -> int:
     parser.add_argument("--fps", type=int, help="override requested frame rate")
     parser.add_argument("--no-window", action="store_true", help="print stats only")
     parser.add_argument("--seconds", type=float, default=0.0, help="exit after N seconds")
+    parser.add_argument("--profile", default=None,
+                        help="config profile (frc_dual_color | frc_single_color | rover_mono); default $FRC_PROFILE or frc_dual_color")
     args = parser.parse_args()
 
     if args.list:
@@ -87,7 +90,7 @@ def main() -> int:
     if not args.camera:
         raise SystemExit("give --camera NAME|/dev/path|INDEX, or --list")
 
-    cfg = load_config()
+    cfg = load_config(args.profile)
     setup_logging(cfg.logging)
     camera_cfg = resolve_camera(cfg, args.camera)
     if args.width:
@@ -105,6 +108,7 @@ def main() -> int:
     started = time.monotonic()
     last_print = 0.0
     exit_code = 0
+    reported_format = None
     try:
         while True:
             now = time.monotonic()
@@ -114,6 +118,25 @@ def main() -> int:
             frame = camera.read_latest()
             health = camera.health()
             age_ms = health.last_frame_age_s * 1000.0
+
+            if frame is not None:
+                fmt = inspect_frame(frame.image)
+                if fmt != reported_format:
+                    reported_format = fmt
+                    print(
+                        f"{camera_cfg.name}: frame array {fmt.width}x{fmt.height} "
+                        f"{fmt.dtype} channels={fmt.channels} layout={fmt.layout} "
+                        f"content={'MONO' if fmt.is_mono else 'COLOUR'}; "
+                        f"negotiated {getattr(camera, 'negotiated', {}) or 'unknown'}; "
+                        f"config color_mode={camera_cfg.color_mode!r}"
+                    )
+                    if fmt.is_mono and not camera_cfg.is_mono:
+                        print("  NOTE: the picture is grayscale but the config says color; "
+                              "use --profile rover_mono (or set color_mode='mono').")
+                    if camera_cfg.has_calibrated_intrinsics:
+                        problem = check_frame_size(fmt, *camera_cfg.calibration_size)
+                        if problem:
+                            print(f"  WARNING: {problem}")
 
             if now - last_print >= 1.0:
                 last_print = now
@@ -135,7 +158,7 @@ def main() -> int:
                 time.sleep(0.05)
                 continue
 
-            display = frame.image.copy()
+            display = to_display_bgr(frame.image)
             lines = [
                 f"{camera_cfg.name}  {display.shape[1]}x{display.shape[0]}",
                 f"fps {health.fps:.1f}   age {age_ms:.0f} ms   seq {frame.seq}",

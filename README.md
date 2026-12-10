@@ -14,6 +14,30 @@ robot.** The roboRIO is the safety gate, always.
 > none of those were present when it was written. See
 > [What is verified and what is not](#what-is-verified-and-what-is-not).
 
+### Planner, mono rover and decision display (new)
+
+| what | command | doc |
+|---|---|---|
+| all tests | `python -m pytest -q` and `python test_decisions.py --scenario all --quiet` | [TESTING_DECISIONS.md](TESTING_DECISIONS.md) |
+| offline demo (simulated rover, real decision code) | `python scripts/offline_demo.py --screenshot` | below |
+| open the replay | open `demo_output/replay.html` in a browser | [docs/VISUALIZATION.md](docs/VISUALIZATION.md) |
+| live read-only view | `python tools/live_bridge.py --team <team>` then http://127.0.0.1:5810/ | [docs/VISUALIZATION.md](docs/VISUALIZATION.md) |
+| mono camera preview | `python scripts/camera_preview.py --profile rover_mono --camera cam0` | [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md) |
+| mono calibration | `python scripts/calibrate_intrinsics.py --profile rover_mono --camera cam0 --square-size <m>` | [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md) |
+| preflight for a profile | `python run.py --profile rover_mono --check` | [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md) |
+| taped-goal trial | `python scripts/goal_trial.py --sim`, then `--profile rover_mono`, then `--enable-drive` | [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md) |
+| field layout | `python scripts/download_field_layout.py --variant welded` | [docs/FIELD_DATA.md](docs/FIELD_DATA.md) |
+| receiver (robot project) | implement the gate and the feedback table | [docs/RECEIVER_CONTRACT.md](docs/RECEIVER_CONTRACT.md) |
+| what changed, compatibility | | [docs/CHANGES.md](docs/CHANGES.md) |
+
+Profiles: `frc_dual_color` (default, unchanged), `frc_single_color`,
+`rover_mono` (one black-and-white camera, differential drive, synthetic
+practice map). Select one with `--profile` or `FRC_PROFILE`.
+
+The offline demo uses **synthetic detections and a simulated rover**. It
+tests decision code, not camera accuracy, and it does not show that a real
+rover moves.
+
 ---
 
 ## Contents
@@ -468,7 +492,14 @@ conflating them hides whether capture or inference is the bottleneck.
 known alliance that is the opposing robots. With the alliance unknown or
 stale it also includes robots that cannot be classified — refusing to
 drive through a robot we cannot identify is always safe. Robots positively
-identified as **friendly are never in this list**.
+identified as **friendly are never in this list** (unchanged v1 meaning).
+
+**Navigation no longer uses this list for collision avoidance.** It avoids
+*every* robot, teammates included; that set is published as
+`robots_field_x/y` / `robot_obstacle_count`, with `confirmed_opponent_count`,
+`teammate_count` and `unknown_robot_count` alongside. Stop semantics are in
+`nav_hard_stop`, `nav_translation_inhibited` and `nav_stop_reason`. See
+[docs/CHANGES.md](docs/CHANGES.md).
 
 ### Published — table `VirtualController`
 
@@ -637,7 +668,7 @@ clone, a JetPack-safe environment, running the scenarios and interactive
 mode, and CUDA/PyTorch verification kept separate.
 
 ```bash
-python test_decisions.py --scenario all      # 26 scenarios, PASS/FAIL
+python test_decisions.py --scenario all      # 27 scenarios, PASS/FAIL
 python test_decisions.py --interactive       # type values, see decisions
 ```
 
@@ -697,7 +728,9 @@ the virtual controller (neutral default, clamp, deadband, slew,
 heartbeat), the camera freshness rule, the NT contract, config validation,
 and the app loop end to end.
 
-It requires only `numpy` and `pytest` — no OpenCV, no torch, no hardware.
+It requires only `numpy` and `pytest`, plus `opencv-python-headless` and
+`pupil-apriltags` for the image-format, calibration and tag tests (those
+are skipped when the packages are missing). No torch, no hardware.
 
 ---
 

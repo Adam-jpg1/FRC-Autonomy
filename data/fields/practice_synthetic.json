@@ -1,0 +1,25 @@
+{
+  "schema": "frc-field-geometry/1",
+  "id": "practice-synthetic-v1",
+  "name": "SYNTHETIC practice area (offline testing only)",
+  "synthetic": true,
+  "verified": false,
+  "source": {
+    "origin": "Made up for offline simulation and the demo. NOT a measurement of any real room or field.",
+    "replace_with": "Tape-measure your practice area and copy this file (see docs/FIELD_DATA.md)."
+  },
+  "field": {"length_m": 8.0, "width_m": 5.0},
+  "obstacles": [
+    {"name": "crate", "type": "rect", "x_min": 3.6, "y_min": 1.6, "x_max": 4.4, "y_max": 2.6},
+    {"name": "post", "type": "circle", "x": 6.0, "y": 3.8, "radius_m": 0.15}
+  ],
+  "poses": {
+    "start":   {"x": 1.0, "y": 1.0, "theta_deg": 0.0,   "tolerance_m": 0.15},
+    "staging": {"x": 2.0, "y": 2.5, "theta_deg": 0.0,   "tolerance_m": 0.20},
+    "score":   {"x": 6.9, "y": 2.5, "theta_deg": 0.0,   "tolerance_m": 0.12},
+    "taped_goal": {"x": 4.0, "y": 4.0, "theta_deg": 90.0, "tolerance_m": 0.10}
+  },
+  "todo": [
+    "Every number here is synthetic. Measure the real practice area before trusting a route."
+  ]
+}

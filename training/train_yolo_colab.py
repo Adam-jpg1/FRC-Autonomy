@@ -40,7 +40,25 @@ import sys
 import zipfile
 from typing import Dict, List, Optional, Tuple
 
-CLASS_NAMES: Tuple[str, ...] = ("fuel", "bumper_blue", "bumper_red")
+#: Two supported label schemas.  MUST match DetectorConfig.model_schema /
+#: class_names in frc_perception/config.py (validate_config checks it).
+#:   legacy3    -- fuel, bumper_blue, bumper_red (the original colour model)
+#:   fuel_robot -- fuel, robot (alliance-free; required for a mono camera)
+SCHEMAS: Dict[str, Tuple[str, ...]] = {
+    "legacy3": ("fuel", "bumper_blue", "bumper_red"),
+    "fuel_robot": ("fuel", "robot"),
+}
+CLASS_NAMES: Tuple[str, ...] = SCHEMAS["legacy3"]
+
+
+def set_schema(name: str) -> Tuple[str, ...]:
+    """Select the label schema for every step below."""
+    global CLASS_NAMES
+    if name not in SCHEMAS:
+        raise ValueError(f"unknown schema {name!r}; one of {sorted(SCHEMAS)}")
+    CLASS_NAMES = SCHEMAS[name]
+    print(f"label schema: {name} -> {CLASS_NAMES}")
+    return CLASS_NAMES
 SPLITS = ("train", "val", "test")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
@@ -659,8 +677,14 @@ def run_all(
     batch: int = 16,
     drive_dir: str = "",
     visualize: bool = True,
+    schema: str = "legacy3",
 ) -> Optional[str]:
-    """Install, validate, train, validate, export."""
+    """Install, validate, train, validate, export.
+
+    ``schema="fuel_robot"`` trains the alliance-free model; convert an
+    existing legacy dataset first with training/convert_labels.py.
+    """
+    set_schema(schema)
     install_ultralytics()
 
     root = extract_dataset(dataset_zip, dataset_root) if dataset_zip else find_dataset_root(dataset_root)

@@ -27,6 +27,8 @@ def calibrated_camera(name="cam0", index=0) -> CameraConfig:
         mount_x_m=0.3, mount_y_m=0.0, mount_z_m=0.6,
         pitch_deg=18.0, yaw_deg=0.0, roll_deg=0.0,
         distance_poly=(1.02, -0.05),
+        # v2: timing is a measurement too (test value, not a real camera's).
+        exposure_latency_s=0.02,
     )
 
 
@@ -39,6 +41,9 @@ def complete_config() -> AppConfig:
     cfg.detector.bumper_width_m = 0.8
     cfg.localization.apriltag.tag_size_m = 0.1651
     cfg.navigation.search_point_field = (8.0, 4.0)
+    # v2: bumper boxes are ranged at the bumper-bottom plane (test value).
+    for name in ("bumper_blue", "bumper_red", "robot"):
+        cfg.ranging.class_contact_height_m[name] = 0.05
     return cfg
 
 
@@ -263,4 +268,75 @@ def test_a_result_age_below_the_frame_freshness_limit_warns():
 def test_a_zero_inference_budget_fails():
     cfg = complete_config()
     cfg.max_inferences_per_cycle = 0
+    assert "FAIL" in severities(cfg)
+
+
+# ---------------------------------------------------------------------------
+# v2: profiles, mono, measured-vs-missing angles, optional devices
+# ---------------------------------------------------------------------------
+
+
+def test_a_measured_zero_angle_is_not_reported_as_missing():
+    cfg = complete_config()
+    assert not [i for i in validate_config(cfg) if "yaw_deg" in i.where or "roll_deg" in i.where]
+
+
+def test_a_missing_angle_is_must_input():
+    cfg = complete_config()
+    cfg.cameras[0].roll_deg = None
+    issues = [i for i in validate_config(cfg) if i.where.startswith("cameras[cam0].roll_deg")]
+    assert issues and issues[0].severity == "MUST INPUT"
+
+
+def test_disabled_cameras_are_irrelevant_to_preflight():
+    cfg = complete_config()
+    cfg.cameras[1] = CameraConfig(name="cam1", enabled=False)  # nothing measured at all
+    assert validate_config(cfg) == []
+
+
+def test_tag_size_is_only_required_when_a_camera_uses_tags():
+    cfg = complete_config()
+    cfg.localization.apriltag.tag_size_m = None
+    for cam in cfg.cameras:
+        cam.use_for_apriltags = False
+    assert validate_config(cfg) == []
+
+
+def test_calibration_at_a_different_resolution_fails():
+    cfg = complete_config()
+    cfg.cameras[0].calibration_width, cfg.cameras[0].calibration_height = 640, 400
+    assert "FAIL" in severities(cfg)
+
+
+@pytest.mark.parametrize("profile", ["frc_dual_color", "frc_single_color", "rover_mono"])
+def test_every_profile_loads_without_structural_failures(profile):
+    cfg = load_config(profile)
+    assert cfg.profile == profile
+    assert all(issue.severity != "FAIL" for issue in validate_config(cfg))
+
+
+def test_rover_profile_is_one_mono_camera_on_a_differential_drive():
+    cfg = load_config("rover_mono")
+    assert [c.name for c in cfg.enabled_cameras] == ["cam0"]
+    assert cfg.cameras[0].color_mode == "mono"
+    assert cfg.navigation.drive_profile == "differential"
+    assert cfg.controller.enabled is False
+
+
+def test_new_fuel_robot_schema_is_accepted():
+    cfg = complete_config()
+    cfg.detector.model_schema = "fuel_robot"
+    cfg.detector.class_names = ("fuel", "robot")
+    assert validate_config(cfg) == []
+
+
+def test_schema_and_class_names_must_agree():
+    cfg = complete_config()
+    cfg.detector.model_schema = "fuel_robot"
+    assert "FAIL" in severities(cfg)
+
+
+def test_mechanism_actuation_without_sensor_and_bindings_fails():
+    cfg = complete_config()
+    cfg.mechanism.enabled = True
     assert "FAIL" in severities(cfg)

@@ -98,9 +98,13 @@ class CameraConfig:
     mount_x_m: float = 0.0     # MUST INPUT: lens center distance FORWARD of robot center, meters
     mount_y_m: float = 0.0     # MUST INPUT: lens center distance LEFT of robot center, meters
     mount_z_m: float = 0.0     # MUST INPUT: lens center height ABOVE THE FLOOR, meters (dominant range-error term)
-    pitch_deg: float = 0.0     # MUST INPUT: downward tilt of the optical axis, degrees, DOWN is positive
-    yaw_deg: float = 0.0       # MUST INPUT: pan of the optical axis, degrees, CCW/left is positive
-    roll_deg: float = 0.0      # MUST INPUT: rotation about the optical axis, degrees (usually 0)
+    # Angles are Optional ON PURPOSE: ``None`` means "not measured yet" and
+    # is reported as MUST INPUT, while an explicit 0.0 means "measured, and
+    # it is zero" and is accepted.  The math treats None as 0.0 so an
+    # unmeasured camera still runs (and produces obviously wrong ranges).
+    pitch_deg: Optional[float] = None  # MUST INPUT: downward tilt of the optical axis, degrees, DOWN is positive
+    yaw_deg: Optional[float] = None    # MUST INPUT: pan of the optical axis, degrees, CCW/left is positive
+    roll_deg: Optional[float] = None   # MUST INPUT: rotation about the optical axis, degrees (usually 0, but MEASURE it)
 
     # -- Empirical range correction ---------------------------------------
     #: Polynomial in numpy.polyval order (highest power first) mapping the
@@ -118,6 +122,29 @@ class CameraConfig:
     usable_bottom_min_frac: float = 0.05
     usable_bottom_max_frac: float = 0.995
 
+    # -- Pixel format ------------------------------------------------------
+    #: "color": the sensor sees colour; bumper colour predictions are kept as
+    #: alliance EVIDENCE.  "mono": the sensor is black-and-white; every
+    #: bumper class is collapsed to a generic robot with UNKNOWN alliance
+    #: before filtering or association (see world_model.py).  A "color"
+    #: camera whose frames turn out to be gray is treated as mono at runtime.
+    color_mode: str = "color"
+    #: Resolution the intrinsics were MEASURED at.  None == "the configured
+    #: width/height" (legacy behaviour).  Frames of any other size are not
+    #: ranged and not used for AprilTags: intrinsics do not transfer.
+    calibration_width: Optional[int] = None
+    calibration_height: Optional[int] = None
+
+    # -- Timing ------------------------------------------------------------
+    #: MEASURED delay from exposure to ``read()`` returning, seconds (e.g.
+    #: film a millisecond clock with the camera and compare).  None == not
+    #: measured: the receive time is used as the timestamp and the frame is
+    #: flagged with an uncertainty of one frame period plus
+    #: ``max_receive_latency_s``.
+    exposure_latency_s: Optional[float] = None  # MUST INPUT (recommended): measure with the procedure in docs/HARDWARE_BRINGUP.md
+    #: Explicit limit used for the receive-time approximation's uncertainty.
+    max_receive_latency_s: float = 0.05
+
     #: Set False to keep a camera configured but out of the running system.
     enabled: bool = True
     #: Run the AprilTag detector on this camera's frames.
@@ -134,6 +161,28 @@ class CameraConfig:
             return (float(self.fx), float(self.fy), float(cx), float(cy))
         focal = (self.width / 2.0) / math.tan(math.radians(self.horizontal_fov_deg) / 2.0)
         return (focal, focal, self.width / 2.0, self.height / 2.0)
+
+    @property
+    def mount_angles_measured(self) -> bool:
+        """True when every mount angle was entered (an explicit 0.0 counts)."""
+        return None not in (self.pitch_deg, self.yaw_deg, self.roll_deg)
+
+    def mount_rpy_rad(self) -> Tuple[float, float, float]:
+        """(roll, pitch, yaw) radians; an unmeasured angle is treated as 0."""
+        return tuple(  # type: ignore[return-value]
+            math.radians(v or 0.0) for v in (self.roll_deg, self.pitch_deg, self.yaw_deg)
+        )
+
+    @property
+    def calibration_size(self) -> Tuple[int, int]:
+        return (
+            self.calibration_width if self.calibration_width else self.width,
+            self.calibration_height if self.calibration_height else self.height,
+        )
+
+    @property
+    def is_mono(self) -> bool:
+        return self.color_mode == "mono"
 
     @property
     def has_calibrated_intrinsics(self) -> bool:
@@ -159,8 +208,28 @@ class CameraConfig:
 CLASS_FUEL = "fuel"
 CLASS_BUMPER_BLUE = "bumper_blue"
 CLASS_BUMPER_RED = "bumper_red"
+#: Generic robot (bumper of any colour).  Used by the "fuel_robot" weights
+#: and as the canonical name every bumper detection is collapsed to in
+#: mono mode.
+CLASS_ROBOT = "robot"
 
+#: The original three-class weights.  Still the default and still supported.
 EXPECTED_CLASS_NAMES: Tuple[str, ...] = (CLASS_FUEL, CLASS_BUMPER_BLUE, CLASS_BUMPER_RED)
+LEGACY_CLASS_NAMES = EXPECTED_CLASS_NAMES
+#: New two-class weights: game piece + generic robot, colour-blind.
+FUEL_ROBOT_CLASS_NAMES: Tuple[str, ...] = (CLASS_FUEL, CLASS_ROBOT)
+
+#: Supported weight schemas.  ``DetectorConfig.model_schema`` selects one;
+#: training/data*.yaml, validate_yolo.py and the runtime check all use this.
+MODEL_SCHEMAS: Dict[str, Tuple[str, ...]] = {
+    "legacy3": LEGACY_CLASS_NAMES,
+    "fuel_robot": FUEL_ROBOT_CLASS_NAMES,
+}
+
+#: Every class that is a physical robot, whatever its colour claim.
+ROBOT_CLASSES = frozenset({CLASS_BUMPER_BLUE, CLASS_BUMPER_RED, CLASS_ROBOT})
+#: The colour a class CLAIMS.  Evidence for alliance, never a decision.
+CLASS_ALLIANCE_HINT: Dict[str, str] = {CLASS_BUMPER_RED: "red", CLASS_BUMPER_BLUE: "blue"}
 
 #: Coprocessors this project knows how to preflight.
 KNOWN_PLATFORMS: Tuple[str, ...] = ("jetson_orin_nano_super", "generic_linux")
@@ -171,7 +240,12 @@ class DetectorConfig:
     # MUST INPUT: path to YOUR trained weights. Train with training/ and copy
     # best.pt here. The file is intentionally not in git (see .gitignore).
     model_path: str = "models/best.pt"
+    #: "legacy3" (fuel, bumper_blue, bumper_red) or "fuel_robot" (fuel, robot).
+    model_schema: str = "legacy3"
     class_names: Tuple[str, ...] = EXPECTED_CLASS_NAMES
+    #: Channels the weights were trained on. Every Ultralytics model this
+    #: project trains is 3: mono frames are replicated, colour is kept.
+    model_input_channels: int = 3
 
     conf_threshold: float = 0.40
     iou_threshold: float = 0.50
@@ -201,6 +275,7 @@ class DetectorConfig:
             CLASS_FUEL: 0.40,
             CLASS_BUMPER_BLUE: 0.50,
             CLASS_BUMPER_RED: 0.50,
+            CLASS_ROBOT: 0.50,
         }
     )
 
@@ -223,6 +298,7 @@ CLASS_TO_KIND: Dict[str, str] = {
     CLASS_FUEL: "game_piece",
     CLASS_BUMPER_BLUE: "bumper_blue",
     CLASS_BUMPER_RED: "bumper_red",
+    CLASS_ROBOT: "robot",
 }
 
 
@@ -251,6 +327,28 @@ class RangingConfig:
     #: ray intersection. 0.0 == the box bottom touches the floor, which is
     #: the correct model for a game piece resting on the carpet.
     ground_plane_z_m: float = 0.0
+    #: Height above the floor of the LOWER EDGE of each class's box, i.e. the
+    #: plane the bottom-centre ray is intersected with.  Fuel sits on the
+    #: carpet (0.0).  A bumper box's lower edge is the bottom of the bumper,
+    #: which is ABOVE the floor; ranging it at z=0 over-estimates distance
+    #: (see tests/test_mono_camera.py).  None == not measured: the class is
+    #: ranged at ``ground_plane_z_m`` and the result is flagged
+    #: ``contact_height_assumed``.
+    class_contact_height_m: Dict[str, Optional[float]] = field(
+        default_factory=lambda: {
+            CLASS_FUEL: 0.0,
+            # MUST INPUT: measure the bumper-bottom height on real robots (floor to
+            # the lower edge of the bumper fabric) and the box your labels draw.
+            CLASS_BUMPER_BLUE: None,
+            CLASS_BUMPER_RED: None,
+            CLASS_ROBOT: None,
+        }
+    )
+    #: The bottom-centre of a bumper box is the robot's NEAR FACE.  The
+    #: obstacle position is pushed this far further along the bearing to
+    #: approximate the robot centre.  None == not applied (near face used,
+    #: which is the conservative choice for collision checking).
+    robot_face_to_center_m: Optional[float] = None
 
 
 # ===========================================================================
@@ -349,6 +447,29 @@ class LocalizationConfig:
 
     apriltag: AprilTagConfig = field(default_factory=AprilTagConfig)
 
+    # -- Time alignment ----------------------------------------------------
+    #: Length of the timestamped fused-pose history used to project
+    #: detections and tag fixes at THEIR measurement time.
+    pose_history_s: float = 2.0
+    #: A measurement newer than the newest pose sample by more than this is
+    #: not extrapolated; it is dropped.
+    max_pose_extrapolation_s: float = 0.05
+    #: RIO odometry timestamps live in the RIO clock.  They are mapped into
+    #: the Jetson's monotonic clock by a minimum-latency offset estimate.
+    #: Until that converges, a sample is stamped with its RECEIVE time and
+    #: carries this explicit latency bound.
+    odometry_latency_limit_s: float = 0.05
+    #: Samples used for the offset estimate (minimum filter).
+    clock_offset_window: int = 50
+    #: Offset jump beyond this means the RIO clock reset: history cleared.
+    clock_reset_threshold_s: float = 0.25
+    #: Tag observations whose frame is older than this are rejected.
+    tag_max_age_s: float = 0.30
+    #: Two or more tags that disagree by more than this (with no 3-tag
+    #: majority) have no usable consensus: the whole fix is rejected.
+    tag_consensus_m: float = 0.50
+    tag_consensus_rad: float = math.radians(10.0)
+
     # Fallback field size used ONLY for bounds checks when the layout JSON is
     # absent. MUST INPUT if you run without the layout: official 2026 field
     # dimensions. Tag localization is disabled entirely without the layout.
@@ -407,6 +528,18 @@ class WorldModelConfig:
     #: identify" is exactly what we must not drive through. Setting this
     #: False makes the robot ignore unidentifiable robots -- do not.
     treat_unknown_robots_as_obstacles: bool = True
+    #: NOTE (v2): the flag above now only affects the LEGACY
+    #: ``opponents_field_*`` list.  Collision avoidance uses EVERY physical
+    #: robot -- teammates and unknowns included -- regardless of it.
+
+    # -- Alliance evidence (colour cameras only) ----------------------------
+    #: A robot track's colour is CONFIRMED once one colour has accumulated
+    #: this much confidence-weighted evidence...
+    alliance_confirm_weight: float = 1.2
+    #: ...and makes up at least this fraction of all colour evidence.
+    #: Conflicting evidence (flicker, two cameras disagreeing) drops it back
+    #: to unknown; the track's identity is unaffected either way.
+    alliance_confirm_ratio: float = 0.8
 
 
 # ===========================================================================
@@ -464,8 +597,64 @@ class NavigationConfig:
     #: coordinates -- typically field center. Leave None and the robot will
     #: spin-search in place instead of driving anywhere.
     search_point_field: Optional[Tuple[float, float]] = None
-    #: Also spin while driving to the search point, to sweep the cameras.
-    rotate_while_searching: bool = True
+    # Search rotation, made unambiguous.  Historically one flag,
+    # ``rotate_while_searching``, controlled rotation WHILE MOVING to the
+    # search point only; stationary search always rotated.  The two are now
+    # separate settings:
+    #: Spin while TRANSLATING to the search point (sweeps the cameras).
+    search_rotate_while_moving: bool = True
+    #: Spin while STATIONARY: no search point configured, or arrived at it.
+    search_rotate_when_stationary: bool = True
+    #: DEPRECATED alias.  None == unset.  If set, it overrides
+    #: ``search_rotate_while_moving`` ONLY (its historical meaning), and
+    #: validate_config warns.  It never controlled stationary search.
+    rotate_while_searching: Optional[bool] = None
+
+    # -- Planner (mode == "planner") ---------------------------------------
+    #: "planner": grid A* over inflated static + dynamic obstacles, with a
+    #: path follower (default).  "reactive": the legacy straight-line
+    #: approach + repulsion push, kept for comparison only.
+    mode: str = "planner"
+    #: "holonomic" (swerve/mecanum FRC robot) or "differential" (a rover
+    #: that cannot strafe: vy is always 0 in the robot frame).
+    drive_profile: str = "holonomic"  # MUST INPUT: what your drivetrain actually is
+    grid_resolution_m: float = 0.10
+    #: Wall clearance = own_robot_radius_m + this.
+    wall_margin_extra_m: float = 0.10
+    #: Number of future samples a moving robot is inflated along.
+    prediction_steps: int = 3
+    #: An unseen robot's obstacle grows this fast (m/s), bounded below.
+    stale_robot_growth_mps: float = 1.0
+    max_stale_growth_m: float = 0.6
+    #: Hard budgets.  Exceeding either fails the plan with a reason.
+    max_plan_time_s: float = 0.020
+    max_expansions: int = 40000
+    #: A per-cycle planning-time deadline; misses are counted and reported.
+    planning_deadline_s: float = 0.020
+    #: Replan at least this often even if nothing changed...
+    replan_period_s: float = 0.5
+    #: ...and never more often than this, except on an obstruction.
+    min_replan_interval_s: float = 0.10
+    #: Candidate targets planned per cycle (best desirability first).
+    max_candidates_planned: int = 4
+    #: Target-switch hysteresis: a new target must beat the current one by
+    #: this much score, and the current must be held at least this long.
+    target_switch_margin: float = 0.75
+    target_min_dwell_s: float = 0.5
+    #: Keep following a committed fuel target this long after it drops out
+    #: of the confirmed track list (it left the camera's view while the
+    #: route turned away).  Marked "remembered" in the decision record.
+    target_memory_s: float = 2.0
+    # -- Follower ----------------------------------------------------------
+    max_accel_mps2: float = 1.5       # MUST INPUT: drivetrain's safe assisted acceleration
+    max_decel_mps2: float = 2.0       # MUST INPUT: measured braking deceleration (stopping distance)
+    max_alpha_radps2: float = 6.0
+    lookahead_m: float = 0.6
+    arrive_heading_tolerance_rad: float = math.radians(5.0)
+    #: Differential only: turn in place when the heading error exceeds this.
+    diff_turn_in_place_rad: float = math.radians(35.0)
+    #: Keep this much free distance ahead beyond the stopping distance.
+    stopping_buffer_m: float = 0.15
 
 
 # ===========================================================================
@@ -502,7 +691,12 @@ class ControllerConfig:
     #: Hard clamp on every axis after scaling.
     output_limit: float = 0.85
     #: Maximum axis change per second (jerk limiting). None disables.
+    #: Applies to ORDINARY driving only: hard stops and inhibited
+    #: translation bypass it (see virtual_controller.py).
     slew_rate_per_s: Optional[float] = 3.0
+    #: A command computed from evidence older than this is refused and
+    #: published as a hard stop (None disables the check).
+    max_command_age_s: Optional[float] = 0.25
 
     #: NetworkTables table the gamepad is published to.
     table_name: str = "VirtualController"
@@ -544,6 +738,41 @@ class LoggingConfig:
     rate_limit_s: float = 5.0
     #: Period of the one-line periodic status summary.
     status_period_s: float = 5.0
+    # -- Decision log (replayable) ------------------------------------------
+    #: Write one versioned decision snapshot per cycle to a JSONL file, on a
+    #: background thread.  The control loop never blocks on it: when the
+    #: bounded queue is full the snapshot is DROPPED and counted.
+    decision_log_enabled: bool = True
+    decision_log_dir: str = "logs/decisions"
+    decision_queue_size: int = 256
+    #: Bounded log: a new file is started after this many records, and at
+    #: most ``decision_log_max_files`` files are kept.
+    decision_log_max_records: int = 36000
+    decision_log_max_files: int = 10
+    #: Publish the decision snapshot / viz keys every Nth cycle (0 == off).
+    viz_publish_every_n: int = 3
+
+
+@dataclass
+class FieldConfig:
+    """Season / practice-field data.  Reusable code never hard-codes it."""
+
+    #: Static obstacles, named poses and the provenance of both.  Separate
+    #: from the AprilTag layout (localization.apriltag.field_layout_path).
+    field_geometry_path: str = "data/fields/rebuilt_2026_competition.json"
+
+
+@dataclass
+class MechanismConfig:
+    """Real mechanism actuation.  OFF until real sensors and bindings exist."""
+
+    #: Master switch.  validate_config FAILS if this is True while either of
+    #: the two below is missing.
+    enabled: bool = False
+    # MUST INPUT (to actuate): the NT key or sensor that reports possession.
+    possession_sensor: Optional[str] = None
+    # MUST INPUT (to actuate): intent -> gamepad button, e.g. {"intake": "right_bumper"}.
+    button_bindings: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -582,6 +811,10 @@ class AppConfig:
     controller: ControllerConfig = field(default_factory=ControllerConfig)
     networktables: NetworkTablesConfig = field(default_factory=NetworkTablesConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
+    field_data: FieldConfig = field(default_factory=FieldConfig)
+    mechanism: MechanismConfig = field(default_factory=MechanismConfig)
+    #: Which profile built this config (reported in logs and snapshots).
+    profile: str = "custom"
 
     def camera(self, name: str) -> CameraConfig:
         for cam in self.cameras:
@@ -599,52 +832,119 @@ class AppConfig:
 # ---------------------------------------------------------------------------
 
 
-def load_config() -> AppConfig:
+#: Profiles shipped with this repository.  The default is the original
+#: two-colour-camera FRC configuration, unchanged, so existing deployments
+#: keep working.  Select another with ``--profile`` (run.py and the
+#: scripts) or the ``FRC_PROFILE`` environment variable.
+PROFILES: Tuple[str, ...] = ("frc_dual_color", "frc_single_color", "rover_mono")
+DEFAULT_PROFILE = "frc_dual_color"
+
+
+def load_config(profile: Optional[str] = None) -> AppConfig:
     """Assemble the running configuration.
 
-    This is the ONE place the camera list is defined.  Everything else in
-    the package receives config objects as arguments so it can be tested
-    with a purpose-built configuration.
+    This is the ONE place camera lists and per-robot values are defined.
+    Everything else receives config objects as arguments so it can be
+    tested with a purpose-built configuration.
     """
+    import os
+
+    name = profile or os.environ.get("FRC_PROFILE") or DEFAULT_PROFILE
+    if name not in PROFILES:
+        raise ValueError(f"unknown profile {name!r}; choose one of {PROFILES}")
+    builder = {
+        "frc_dual_color": _profile_frc_dual_color,
+        "frc_single_color": _profile_frc_single_color,
+        "rover_mono": _profile_rover_mono,
+    }[name]
+    cfg = builder()
+    cfg.profile = name
+    return cfg
+
+
+def _frc_camera(name: str, device_index: int) -> CameraConfig:
+    return CameraConfig(
+        name=name,
+        # MUST INPUT: the persistent path for this camera. Find it with
+        #   ls -l /dev/v4l/by-id/
+        # and confirm with
+        #   v4l2-ctl -d <path> --list-formats-ext
+        # Leaving this empty falls back to device_index, which is not
+        # safe across reboots.
+        device_path="",
+        device_index=device_index,
+        # MUST INPUT: every mount value below must be measured on the real
+        # robot. Distances are left at zero and angles at None ("not
+        # measured") on purpose: an unmeasured camera produces obviously
+        # wrong numbers during bring-up instead of plausible-but-wrong ones.
+        mount_x_m=0.0,
+        mount_y_m=0.0,
+        mount_z_m=0.0,
+        pitch_deg=None,
+        yaw_deg=None,
+        roll_deg=None,
+    )
+
+
+def _profile_frc_dual_color() -> AppConfig:
+    """The original configuration: two colour OV9782s, holonomic drive."""
     return AppConfig(
         networktables=NetworkTablesConfig(
             team_number=0,  # MUST INPUT: your FRC team number
         ),
         cameras=[
+            _frc_camera("cam0", 0),
+            # each USB camera often claims two /dev/video nodes, hence 2
+            _frc_camera("cam1", 2),
+        ],
+    )
+
+
+def _profile_frc_single_color() -> AppConfig:
+    """One colour camera.  The second camera is declared but DISABLED, so
+    it is ignored by preflight and the runtime, and camera_1_* diagnostics
+    keep their index."""
+    cfg = _profile_frc_dual_color()
+    cfg.cameras[1].enabled = False
+    return cfg
+
+
+def _profile_rover_mono() -> AppConfig:
+    """Practice rover: ONE black-and-white camera, differential drive,
+    synthetic practice map.  Nothing here is a measurement."""
+    cfg = AppConfig(
+        platform="jetson_orin_nano_super",
+        networktables=NetworkTablesConfig(
+            team_number=0,  # MUST INPUT: team number, or server_override for a bench NT server
+        ),
+        cameras=[
             CameraConfig(
                 name="cam0",
-                # MUST INPUT: the persistent path for this camera. Find it with
-                #   ls -l /dev/v4l/by-id/
-                # and confirm with
+                device_path="",  # MUST INPUT: /dev/v4l/by-id/... of the rover camera
+                color_mode="mono",
+                # MUST INPUT: the camera SKU is unconfirmed. Run
                 #   v4l2-ctl -d <path> --list-formats-ext
-                # Leaving this empty falls back to device_index, which is not
-                # safe across reboots.
-                device_path="",
-                device_index=0,
-                # MUST INPUT: every mount value below must be measured on the
-                # real robot. They are left at zero on purpose so that an
-                # unmeasured camera produces obviously wrong numbers during
-                # bring-up instead of plausible-but-wrong ones.
-                mount_x_m=0.0,
-                mount_y_m=0.0,
-                mount_z_m=0.0,
-                pitch_deg=0.0,
-                yaw_deg=0.0,
-                roll_deg=0.0,
-            ),
-            CameraConfig(
-                name="cam1",
-                device_path="",   # MUST INPUT: see cam0
-                device_index=2,   # each USB camera often claims two /dev/video nodes
-                mount_x_m=0.0,    # MUST INPUT: measure on the robot
-                mount_y_m=0.0,    # MUST INPUT: measure on the robot
-                mount_z_m=0.0,    # MUST INPUT: measure on the robot
-                pitch_deg=0.0,    # MUST INPUT: measure on the robot
-                yaw_deg=0.0,      # MUST INPUT: measure on the robot
-                roll_deg=0.0,     # MUST INPUT: measure on the robot
+                # and set width/height/fps/fourcc to a mode it lists; then
+                # python scripts/camera_preview.py --profile rover_mono --camera cam0
+                # prints the NEGOTIATED format and whether frames are mono.
+                width=1280, height=800, fps=60, fourcc="MJPG",
+                mount_x_m=0.0, mount_y_m=0.0, mount_z_m=0.0,
+                pitch_deg=None, yaw_deg=None, roll_deg=None,
             ),
         ],
     )
+    cfg.navigation.drive_profile = "differential"  # MUST INPUT: confirm the rover cannot strafe
+    cfg.navigation.max_speed_mps = 0.8  # MUST INPUT: rover's safe assisted speed
+    cfg.navigation.max_omega_radps = 1.5  # MUST INPUT: rover's safe assisted turn rate
+    cfg.navigation.own_robot_radius_m = 0.35  # MUST INPUT: half the rover's diagonal, measured
+    cfg.controller.field_oriented_drive = False  # a differential rover takes robot-relative sticks
+    cfg.field_data.field_geometry_path = "data/fields/practice_synthetic.json"
+    # One narrow camera on a robot that cannot strafe: following a route
+    # around an obstacle means turning AWAY from the fuel for seconds at a
+    # time.  Stationary fuel is remembered longer.  TUNE on the real rover.
+    cfg.world_model.expire_timeout_game_piece_s = 6.0
+    cfg.navigation.target_memory_s = 6.0
+    return cfg
 
 
 # ---------------------------------------------------------------------------
@@ -693,8 +993,12 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
     if len(set(map(str, sources))) != len(sources):
         fail("cameras", f"two enabled cameras share a device: {sources}")
 
+    any_tags = any(c.use_for_apriltags for c in cfg.enabled_cameras)
+    any_objects = any(c.use_for_objects for c in cfg.enabled_cameras)
     for cam in cfg.enabled_cameras:
         where = f"cameras[{cam.name}]"
+        if cam.color_mode not in ("color", "mono"):
+            fail(where + ".color_mode", f"must be 'color' or 'mono', got {cam.color_mode!r}")
         if not cam.uses_persistent_path:
             must(
                 where + ".device_path",
@@ -705,7 +1009,7 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
         if cam.width <= 0 or cam.height <= 0 or cam.fps <= 0:
             fail(where, "width/height/fps must be positive")
         if not cam.has_calibrated_intrinsics:
-            must(where + ".fx/fy/cx/cy", "run scripts/calibrate_intrinsics.py; uncalibrated cameras cannot solve AprilTag poses")
+            must(where + ".fx/fy/cx/cy", "run scripts/calibrate_intrinsics.py at the capture resolution; uncalibrated cameras cannot solve AprilTag poses")
         else:
             fx, fy, cx, cy = cam.effective_intrinsics()
             if not (0 < cx < cam.width) or not (0 < cy < cam.height):
@@ -716,8 +1020,17 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
                 warn(where, f"fx and fy differ by >15% ({fx:.1f} vs {fy:.1f}); re-check the calibration")
         if cam.mount_z_m <= 0.0:
             must(where + ".mount_z_m", "measure the lens height above the floor; ground ranging is impossible without it")
-        if cam.pitch_deg == 0.0 and cam.yaw_deg == 0.0 and cam.roll_deg == 0.0:
-            must(where + ".pitch_deg", "measure the camera mounting angles; a perfectly level camera never sees the ground plane")
+        missing = [n for n in ("pitch_deg", "yaw_deg", "roll_deg") if getattr(cam, n) is None]
+        if missing:
+            must(where + "." + "/".join(missing), "not measured yet; enter the measured value (an explicit 0.0 is accepted as a measurement)")
+        elif cam.pitch_deg == 0.0 and cam.use_for_objects:
+            warn(where + ".pitch_deg", "measured as exactly 0: a level camera only sees the ground far away; confirm this is intended")
+        if cam.calibration_width is not None and cam.has_calibrated_intrinsics:
+            if cam.calibration_size != (cam.width, cam.height):
+                fail(where, f"calibrated at {cam.calibration_size} but configured to capture "
+                            f"{cam.width}x{cam.height}; recalibrate at the capture resolution")
+        if cam.exposure_latency_s is None:
+            warn(where + ".exposure_latency_s", "not measured; frames are stamped with their receive time and carry one frame period + max_receive_latency_s of timing uncertainty")
         if tuple(cam.distance_poly) == (1.0, 0.0):
             warn(where + ".distance_poly", "no empirical distance correction fitted yet (run scripts/calibrate_distance.py)")
         if not (0.0 <= cam.usable_bottom_min_frac < cam.usable_bottom_max_frac <= 1.0):
@@ -746,28 +1059,38 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
 
     # -- Detector -----------------------------------------------------------
     det = cfg.detector
-    if tuple(det.class_names) != EXPECTED_CLASS_NAMES:
-        fail("detector.class_names", f"must be exactly {EXPECTED_CLASS_NAMES}, got {tuple(det.class_names)}")
+    if det.model_schema not in MODEL_SCHEMAS:
+        fail("detector.model_schema", f"unknown schema {det.model_schema!r}; one of {sorted(MODEL_SCHEMAS)}")
+    elif tuple(det.class_names) != MODEL_SCHEMAS[det.model_schema]:
+        fail("detector.class_names", f"schema {det.model_schema!r} requires exactly {MODEL_SCHEMAS[det.model_schema]}, got {tuple(det.class_names)}")
+    if det.model_input_channels not in (1, 3):
+        fail("detector.model_input_channels", "must be 1 or 3")
     if not (0.0 < det.conf_threshold < 1.0):
         fail("detector.conf_threshold", "must be in (0,1)")
     if not (0.0 < det.iou_threshold < 1.0):
         fail("detector.iou_threshold", "must be in (0,1)")
     if det.imgsz % 32 != 0:
         warn("detector.imgsz", "YOLO prefers a multiple of 32")
+    known_classes = set(LEGACY_CLASS_NAMES) | set(FUEL_ROBOT_CLASS_NAMES)
     for name in det.per_class_conf:
-        if name not in EXPECTED_CLASS_NAMES:
+        if name not in known_classes:
             fail("detector.per_class_conf", f"unknown class {name!r}")
-    if det.fuel_diameter_m is None:
-        must("detector.fuel_diameter_m", "FUEL diameter from the FRC 2026 game manual (width cross-check disabled until set)")
-    elif det.fuel_diameter_m <= 0:
-        fail("detector.fuel_diameter_m", "must be positive")
-    if det.bumper_width_m is None:
-        must("detector.bumper_width_m", "measured bumper face width of a real robot (width cross-check disabled until set)")
+    if any_objects:
+        if det.fuel_diameter_m is None:
+            must("detector.fuel_diameter_m", "FUEL diameter from the FRC 2026 game manual (width cross-check disabled until set)")
+        elif det.fuel_diameter_m <= 0:
+            fail("detector.fuel_diameter_m", "must be positive")
+        if det.bumper_width_m is None:
+            must("detector.bumper_width_m", "measured bumper face width of a real robot (width cross-check disabled until set)")
+        robot_classes = [c for c in det.class_names if c in ROBOT_CLASSES]
+        if any(cfg.ranging.class_contact_height_m.get(c) is None for c in robot_classes):
+            must("ranging.class_contact_height_m", "measure the bumper-bottom height; robot boxes are ranged at the floor until then, which OVER-estimates their distance")
 
     # -- Localization -------------------------------------------------------
     loc = cfg.localization
     if loc.apriltag.tag_size_m is None:
-        must("localization.apriltag.tag_size_m", "AprilTag edge length for FRC 2026, from the official game manual")
+        if any_tags:
+            must("localization.apriltag.tag_size_m", "AprilTag edge length for FRC 2026, from the official game manual")
     elif loc.apriltag.tag_size_m <= 0:
         fail("localization.apriltag.tag_size_m", "must be positive")
     if not (0.0 <= loc.correction_alpha_translation <= 1.0):
@@ -796,6 +1119,20 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
     nav = cfg.navigation
     if nav.max_speed_mps <= 0 or nav.max_omega_radps <= 0:
         fail("navigation", "speed caps must be positive")
+    if nav.mode not in ("planner", "reactive"):
+        fail("navigation.mode", "must be 'planner' or 'reactive'")
+    elif nav.mode == "reactive":
+        warn("navigation.mode", "legacy reactive navigation drives straight at a target even when its path is blocked; use 'planner'")
+    if nav.drive_profile not in ("holonomic", "differential"):
+        fail("navigation.drive_profile", "must be 'holonomic' or 'differential'")
+    if nav.rotate_while_searching is not None:
+        warn("navigation.rotate_while_searching", "deprecated: it only ever controlled rotation WHILE MOVING; set search_rotate_while_moving / search_rotate_when_stationary instead")
+    if nav.max_accel_mps2 <= 0 or nav.max_decel_mps2 <= 0:
+        fail("navigation", "acceleration limits must be positive")
+    if nav.grid_resolution_m <= 0 or nav.grid_resolution_m > 0.5:
+        fail("navigation.grid_resolution_m", "must be in (0, 0.5] m")
+    if nav.drive_profile == "differential" and cfg.controller.field_oriented_drive:
+        warn("controller.field_oriented_drive", "a differential drive cannot execute field-oriented strafe commands; set False")
     if nav.search_point_field is None:
         must("navigation.search_point_field", "a staging point in official FRC 2026 field coordinates (None => spin-search in place, which is safe but passive)")
     if nav.opponent_radius_m <= 0 or nav.own_robot_radius_m <= 0:
@@ -813,6 +1150,11 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
         fail("controller", "full-scale speeds must be positive")
     if ctl.slew_rate_per_s is not None and ctl.slew_rate_per_s <= 0:
         fail("controller.slew_rate_per_s", "must be positive or None")
+
+    # -- Mechanisms ---------------------------------------------------------
+    mech = cfg.mechanism
+    if mech.enabled and (not mech.possession_sensor or not mech.button_bindings):
+        fail("mechanism.enabled", "real actuation needs BOTH a possession sensor and button bindings; leave disabled")
 
     # -- App ----------------------------------------------------------------
     if cfg.loop_hz <= 0:
@@ -834,22 +1176,42 @@ def config_summary(cfg: AppConfig) -> str:
         f"layout={cfg.localization.apriltag.field_layout_path} "
         f"tag_size={cfg.localization.apriltag.tag_size_m}",
         f"virtual_controller_enabled={cfg.controller.enabled}",
+        f"profile={cfg.profile} schema={cfg.detector.model_schema} "
+        f"nav={cfg.navigation.mode}/{cfg.navigation.drive_profile} "
+        f"field_geometry={cfg.field_data.field_geometry_path}",
     ]
     for cam in cfg.cameras:
+        if not cam.enabled:
+            lines.append(f"  camera {cam.name}: DISABLED (ignored)")
+            continue
         fx, fy, cx, cy = cam.effective_intrinsics()
+
+        def angle(v):
+            return "unmeasured" if v is None else f"{v:g}"
+
         lines.append(
             f"  camera {cam.name}: src={cam.source} {cam.width}x{cam.height}@{cam.fps} "
             f"calibrated={cam.has_calibrated_intrinsics} "
             f"fx={fx:.1f} fy={fy:.1f} cx={cx:.1f} cy={cy:.1f} "
             f"mount=({cam.mount_x_m:.3f},{cam.mount_y_m:.3f},{cam.mount_z_m:.3f}) "
-            f"rpy=({cam.roll_deg:g},{cam.pitch_deg:g},{cam.yaw_deg:g})deg "
-            f"enabled={cam.enabled}"
+            f"rpy=({angle(cam.roll_deg)},{angle(cam.pitch_deg)},{angle(cam.yaw_deg)})deg "
+            f"mode={cam.color_mode} enabled={cam.enabled}"
         )
     return "\n".join(lines)
 
 
 __all__ = [
     "AppConfig",
+    "CLASS_ALLIANCE_HINT",
+    "CLASS_ROBOT",
+    "DEFAULT_PROFILE",
+    "FUEL_ROBOT_CLASS_NAMES",
+    "FieldConfig",
+    "LEGACY_CLASS_NAMES",
+    "MODEL_SCHEMAS",
+    "MechanismConfig",
+    "PROFILES",
+    "ROBOT_CLASSES",
     "AprilTagConfig",
     "CameraConfig",
     "CLASS_BUMPER_BLUE",

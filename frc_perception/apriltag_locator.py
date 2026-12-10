@@ -120,6 +120,9 @@ def aggregate_tag_poses(
     timestamp: float,
     outlier_distance_m: float,
     max_tag_distance_m: float,
+    consensus_m: Optional[float] = None,
+    consensus_rad: Optional[float] = None,
+    rejection: Optional[Dict[str, int]] = None,
 ) -> Optional[TagPoseEstimate]:
     """Combine per-tag solutions into one estimate, discarding outliers.
 
@@ -157,6 +160,15 @@ def aggregate_tag_poses(
 
     spread_m = float(max(math.hypot(x - mean_x, y - mean_y) for x, y in zip(xs, ys)))
     spread_rad = float(max(abs(wrap_angle(t - mean_theta)) for t in thetas))
+    if len(observations) >= 2 and (
+        (consensus_m is not None and spread_m > consensus_m)
+        or (consensus_rad is not None and spread_rad > consensus_rad)
+    ):
+        # Two tags that disagree (or three with no majority) have no usable
+        # consensus.  Averaging them would invent a pose neither supports.
+        if rejection is not None:
+            rejection["no_consensus"] = rejection.get("no_consensus", 0) + 1
+        return None
     mean_distance = float(np.mean([o.distance_m for o in observations]))
 
     count = len(observations)
@@ -197,6 +209,12 @@ class AprilTagLocalizer:
         #: for debugging because "no tag pose" is otherwise mysterious.
         self.rejections: Dict[str, int] = {}
         self._robot_from_camera: Dict[str, np.ndarray] = {}
+        #: Cached undistortion maps per camera (built once, at the
+        #: calibration resolution).
+        self._undistort_maps: Dict[str, Any] = {}
+        #: Consensus limits (set by the app from LocalizationConfig).
+        self.consensus_m: Optional[float] = None
+        self.consensus_rad: Optional[float] = None
 
     @property
     def available(self) -> bool:
@@ -269,8 +287,15 @@ class AprilTagLocalizer:
             self._reject("uncalibrated_camera")
             return []
 
+        height, width = gray_image.shape[:2]
+        if (width, height) != cam.calibration_size:
+            # Intrinsics do not transfer across resolutions or sensor modes.
+            self._reject("resolution_mismatch")
+            return []
         fx, fy, cx, cy = cam.effective_intrinsics()
         assert self.cfg.tag_size_m is not None  # guaranteed by load()
+        # The C library reads the buffer directly: it must be contiguous uint8.
+        gray_image = np.ascontiguousarray(self.undistort(gray_image, cam), dtype=np.uint8)
         raw = self._detector.detect(
             gray_image,
             estimate_tag_pose=True,
@@ -354,6 +379,30 @@ class AprilTagLocalizer:
             )
         return observations
 
+    def undistort(self, gray_image: Any, cam: CameraConfig) -> Any:
+        """Remove lens distortion before the pose solve.
+
+        pupil-apriltags assumes an ideal pinhole.  Object ranging already
+        inverts the distortion model per pixel (geometry.undistort_pixel);
+        without this step tag poses would use a DIFFERENT lens model from
+        object positions.  The image is remapped with the same K, so the
+        pinhole intrinsics passed to the detector stay valid.
+        """
+        if not any(abs(float(c)) > 0.0 for c in cam.dist_coeffs):
+            return gray_image
+        import cv2
+
+        maps = self._undistort_maps.get(cam.name)
+        size = (gray_image.shape[1], gray_image.shape[0])
+        if maps is None or maps[0] != size:
+            fx, fy, cx, cy = cam.effective_intrinsics()
+            k = np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]])
+            d = np.array(cam.dist_coeffs, dtype=float)
+            map1, map2 = cv2.initUndistortRectifyMap(k, d, None, k, size, cv2.CV_16SC2)
+            maps = (size, map1, map2)
+            self._undistort_maps[cam.name] = maps
+        return cv2.remap(gray_image, maps[1], maps[2], cv2.INTER_LINEAR)
+
     def estimate(
         self, observations: Sequence[TagObservation], timestamp: float
     ) -> Optional[TagPoseEstimate]:
@@ -363,16 +412,21 @@ class AprilTagLocalizer:
             timestamp,
             self.cfg.multi_tag_outlier_m,
             self.cfg.max_tag_distance_m,
+            consensus_m=self.consensus_m,
+            consensus_rad=self.consensus_rad,
+            rejection=self.rejections,
         )
 
 
 def to_grayscale(image: Any) -> Any:
-    """BGR -> gray for the tag detector.  Requires OpenCV at call time."""
-    import cv2
+    """Any supported camera image -> 8-bit 2-D gray for the tag detector.
 
-    if image.ndim == 2:
-        return image
-    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    Delegates to :func:`frc_perception.image_format.to_gray`, which accepts
+    2-D mono, HxWx1, 16-bit mono, gray-in-3-channels and real BGR.
+    """
+    from .image_format import to_gray
+
+    return to_gray(image)
 
 
 __all__ = [

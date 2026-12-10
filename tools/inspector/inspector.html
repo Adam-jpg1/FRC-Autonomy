@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decision inspector</title>
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#2a3039; --text:#d7dde5; --dim:#8a94a3;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --fuel:#f2cc60; --robot:#e5534b;
+          --plan:#58a6ff; --trail:#a371f7; --truth:#39d0d8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:14px; margin:0 8px 0 0; }
+  .tag { padding:2px 6px; border-radius:4px; background:#262c35; color:var(--dim); font-size:11px; }
+  .tag.sim { background:#1f3b3d; color:var(--truth); }
+  .tag.bad { background:#3d1f1f; color:var(--bad); }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 430px; height: calc(100vh - 92px); }
+  #fieldwrap { position:relative; border-right:1px solid var(--line); }
+  canvas { width:100%; height:100%; display:block; }
+  #banner { position:absolute; top:10px; left:10px; right:10px; padding:6px 10px; border-radius:6px;
+            font-weight:600; background:rgba(23,27,33,.9); border:1px solid var(--line); }
+  #banner.stop { border-color:var(--bad); color:var(--bad); }
+  #banner.inhibit { border-color:var(--warn); color:var(--warn); }
+  #banner.drive { border-color:var(--ok); color:var(--ok); }
+  #legend { position:absolute; bottom:10px; left:10px; background:rgba(23,27,33,.9); border:1px solid var(--line);
+            border-radius:6px; padding:6px 8px; font-size:11px; color:var(--dim); }
+  #legend span { margin-right:10px; white-space:nowrap; }
+  aside { overflow:auto; padding:8px 12px; }
+  section { border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:var(--panel); }
+  section h2 { font-size:12px; margin:0; padding:6px 8px; border-bottom:1px solid var(--line); color:var(--dim);
+               text-transform:uppercase; letter-spacing:.04em; }
+  section .body { padding:6px 8px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  td, th { padding:2px 4px; border-bottom:1px solid #20252d; text-align:left; vertical-align:top; }
+  th { color:var(--dim); font-weight:500; }
+  .num { font-variant-numeric: tabular-nums; text-align:right; }
+  .bad { color:var(--bad); } .warn { color:var(--warn); } .ok { color:var(--ok); } .dim { color:var(--dim); }
+  footer { display:flex; gap:8px; align-items:center; padding:6px 12px; border-top:1px solid var(--line); }
+  footer input[type=range] { flex:1; }
+  button, select { background:#21262d; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; cursor:pointer; }
+  button.on { border-color:var(--plan); color:var(--plan); }
+  label { color:var(--dim); white-space:nowrap; }
+  #drop { color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Decision inspector</h1>
+  <span class="tag" id="src">no data</span>
+  <span class="tag" id="runinfo"></span>
+  <span class="tag" id="mapinfo"></span>
+  <span class="tag" id="profile"></span>
+  <span class="tag sim" id="simflag" hidden>contains SIMULATED ground truth (evaluation only)</span>
+  <span style="flex:1"></span>
+  <label><input type="checkbox" id="lyVis" checked> seen/unseen</label>
+  <label><input type="checkbox" id="lyInfl" checked> inflation</label>
+  <label><input type="checkbox" id="lyCand" checked> candidates</label>
+  <label><input type="checkbox" id="lyTruth"> sim ground truth</label>
+  <input type="file" id="file" accept=".jsonl,.json">
+</header>
+<main>
+  <div id="fieldwrap"><canvas id="field"></canvas><div id="banner">-</div><div id="legend"></div></div>
+  <aside>
+    <section><h2>Why this target?</h2><div class="body" id="why"></div></section>
+    <section><h2>Alternatives rejected</h2><div class="body" id="alts"></div></section>
+    <section><h2>What did it send?</h2><div class="body" id="sent"></div></section>
+    <section><h2>How old is the evidence?</h2><div class="body" id="age"></div></section>
+    <section><h2>Unknowns / missing data</h2><div class="body" id="unknowns"></div></section>
+  </aside>
+</main>
+<footer>
+  <button id="play">Play</button>
+  <button id="back">&#9664; step</button>
+  <button id="fwd">step &#9654;</button>
+  <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option>
+    <option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+  <input type="range" id="scrub" min="0" max="0" value="0">
+  <span id="cyc" class="num">cycle -</span>
+  <button id="live" hidden>Follow live</button>
+</footer>
+<span id="drop"></span>
+<script id="embedded" type="application/json">null</script>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Data: header (frc-decision-header/1) + snapshots (frc-decision/1).
+// Sources: embedded JSON (offline replay), a dropped .jsonl file, or the live
+// bridge (Server-Sent Events from tools/live_bridge.py, read-only).
+// ---------------------------------------------------------------------------
+const S = { header:null, snaps:[], index:0, playing:false, follow:false, live:false, timer:null };
+const $ = id => document.getElementById(id);
+const fmt = (v, d=2) => (v === null || v === undefined || Number.isNaN(v)) ? "<span class='warn'>unknown</span>" : Number(v).toFixed(d);
+const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+function ingest(records, source) {
+  for (const r of records) {
+    if (!r) continue;
+    if (r.schema === "frc-decision-header/1") S.header = r;
+    else if (r.schema === "frc-decision/1") S.snaps.push(r);
+  }
+  $("src").textContent = source + " - " + S.snaps.length + " decisions";
+  describeRun();
+  $("scrub").max = Math.max(0, S.snaps.length - 1);
+}
+function describeRun() {
+  const h = S.header;
+  if (!h) { $("runinfo").textContent = "no header: run/config identity UNKNOWN"; return; }
+  $("runinfo").textContent = "run " + h.run_id + " / config " + h.config_sha256;
+  const g = h.field_geometry;
+  $("mapinfo").textContent = g ? ("map " + g.id + (g.synthetic ? " SYNTHETIC" : "") + (g.verified ? "" : " UNVERIFIED"))
+                               : "no field geometry";
+  $("mapinfo").className = "tag" + (g && g.verified ? "" : " bad");
+  $("profile").textContent = "profile " + h.profile + " / drive " + (h.own_robot ? h.own_robot.drive_profile : "?");
+  if (h.perception) $("src").title = h.perception;
+}
+function parseJsonl(text) {
+  return text.split("\n").filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch (e) { return null; } });
+}
+
+// ---------------------------------------------------------------------------
+// Field drawing (all in field metres, y up)
+// ---------------------------------------------------------------------------
+const cv = $("field"), ctx = cv.getContext("2d");
+let view = { s:1, ox:0, oy:0, L:16.54, W:8.07 };
+function fieldSize() {
+  const g = S.header && S.header.field_geometry;
+  if (g) return [g.length_m, g.width_m];
+  const t = S.header && S.header.tag_layout;
+  return t ? [t.length_m, t.width_m] : [16.541, 8.069];
+}
+function layout() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const [L, W] = fieldSize(), pad = 40;
+  const s = Math.min((r.width - 2 * pad) / L, (r.height - 2 * pad - 40) / W);
+  view = { s, ox: (r.width - s * L) / 2, oy: (r.height + s * W) / 2 + 10, L, W };
+}
+const X = x => view.ox + x * view.s, Y = y => view.oy - y * view.s, M = m => m * view.s;
+function circle(x, y, r, fill, stroke, dash) {
+  ctx.beginPath(); ctx.arc(X(x), Y(y), Math.max(1, M(r)), 0, 2 * Math.PI);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.stroke(); ctx.setLineDash([]); }
+}
+function polyline(pts, color, width, dash) {
+  if (!pts || pts.length < 2) return;
+  ctx.beginPath(); ctx.moveTo(X(pts[0][0]), Y(pts[0][1]));
+  for (const p of pts.slice(1)) ctx.lineTo(X(p[0]), Y(p[1]));
+  ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  ctx.setLineDash([]); ctx.lineWidth = 1;
+}
+function label(x, y, text, color) {
+  ctx.fillStyle = color || "#d7dde5"; ctx.font = "11px system-ui"; ctx.fillText(text, X(x) + 6, Y(y) - 6);
+}
+
+function drawStatic() {
+  const [L, W] = fieldSize();
+  ctx.fillStyle = "#151a20"; ctx.fillRect(X(0), Y(W), M(L), M(W));
+  ctx.strokeStyle = "#3a424d";
+  for (let x = 0; x <= L; x += 1) { ctx.beginPath(); ctx.moveTo(X(x), Y(0)); ctx.lineTo(X(x), Y(W)); ctx.stroke(); }
+  for (let y = 0; y <= W; y += 1) { ctx.beginPath(); ctx.moveTo(X(0), Y(y)); ctx.lineTo(X(L), Y(y)); ctx.stroke(); }
+  ctx.strokeStyle = "#8a94a3"; ctx.lineWidth = 2; ctx.strokeRect(X(0), Y(W), M(L), M(W)); ctx.lineWidth = 1;
+  const g = S.header && S.header.field_geometry;
+  if (!g) return;
+  for (const o of g.obstacles || []) {
+    ctx.fillStyle = "#4b5563";
+    if (o.type === "circle") circle(o.x, o.y, o.radius_m, "#4b5563", "#9aa4b2");
+    else { ctx.beginPath(); o.points.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])));
+           ctx.closePath(); ctx.fill(); ctx.strokeStyle = "#9aa4b2"; ctx.stroke(); }
+    const c = o.type === "circle" ? [o.x, o.y] : o.points[0];
+    label(c[0], c[1], o.name, "#9aa4b2");
+  }
+  for (const [name, p] of Object.entries(g.poses || {})) {
+    ctx.strokeStyle = "#6e7681"; ctx.setLineDash([3, 3]);
+    ctx.strokeRect(X(p.x) - 6, Y(p.y) - 6, 12, 12); ctx.setLineDash([]);
+    if (p.theta_deg !== null && p.theta_deg !== undefined) {
+      const a = p.theta_deg * Math.PI / 180;
+      polyline([[p.x, p.y], [p.x + 0.35 * Math.cos(a), p.y + 0.35 * Math.sin(a)]], "#6e7681", 1);
+    }
+    label(p.x, p.y, name, "#6e7681");
+  }
+}
+
+function drawVisibility(s) {
+  // Unseen space is dimmed; each camera's field of view this cycle is clear.
+  const [L, W] = fieldSize();
+  const off = document.createElement("canvas"); off.width = cv.width; off.height = cv.height;
+  const o = off.getContext("2d"); o.setTransform(ctx.getTransform());
+  o.fillStyle = "rgba(0,0,0,0.45)"; o.fillRect(X(0), Y(W), M(L), M(W));
+  o.globalCompositeOperation = "destination-out";
+  for (const v of s.visibility || []) {
+    if (!v.had_frame && !(S.header && S.header.perception)) continue;
+    o.beginPath(); o.moveTo(X(v.x), Y(v.y));
+    const n = 24;
+    for (let i = 0; i <= n; i++) {
+      const a = v.heading - v.hfov_rad / 2 + v.hfov_rad * i / n;
+      o.lineTo(X(v.x + v.range_m * Math.cos(a)), Y(v.y + v.range_m * Math.sin(a)));
+    }
+    o.closePath(); o.fill();
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(off, 0, 0); ctx.restore();
+}
+
+function trailFor(index) {
+  // The ACTUAL driven trail: the valid estimated poses of earlier decisions.
+  const pts = [];
+  for (let i = Math.max(0, index - 1500); i <= index; i++) {
+    const p = S.snaps[i] && S.snaps[i].pose;
+    if (p && p.valid) pts.push([p.x, p.y]);
+    else if (pts.length) pts.push(null);
+  }
+  // split at pose-invalid gaps
+  const segs = [[]];
+  for (const p of pts) { if (p) segs[segs.length - 1].push(p); else segs.push([]); }
+  return segs.filter(seg => seg.length > 1);
+}
+
+function drawSnapshot(s) {
+  const nav = s.navigation || {}, plan = nav.plan;
+  if ($("lyVis").checked) drawVisibility(s);
+  if ($("lyInfl").checked) {
+    const r = S.header && S.header.own_robot ? S.header.own_robot.radius_m : 0;
+    for (const o of nav.obstacles || []) {
+      circle(o.x, o.y, o.radius_m, null, o.kind === "predicted" ? "#e5534b88" : (o.kind === "stale" ? "#d2992288" : "#e5534b"),
+             o.kind === "observed" ? [] : [4, 3]);
+      circle(o.x, o.y, o.radius_m + r, null, "#e5534b33", [2, 4]);   // inflated by our footprint
+    }
+  }
+  // Tracks: observed (filled) vs estimate vs predicted (hollow), age/freshness.
+  for (const t of s.tracks || []) {
+    const color = t.kind === "robot" ? "#e5534b" : "#f2cc60";
+    const alpha = t.freshness === "recent" ? "" : "88";
+    circle(t.x, t.y, t.kind === "robot" ? 0.12 : 0.09, color + alpha, "#000");
+    circle(t.observed_x, t.observed_y, 0.04, color, null);
+    if (Math.hypot(t.predicted_x - t.x, t.predicted_y - t.y) > 0.02) {
+      polyline([[t.x, t.y], [t.predicted_x, t.predicted_y]], color + "aa", 1, [3, 3]);
+      circle(t.predicted_x, t.predicted_y, 0.08, null, color, [2, 2]);
+    }
+    label(t.x, t.y, "#" + t.id + " " + t.kind + (t.kind === "robot" ? "/" + t.alliance : "") + " " + t.age_s.toFixed(1) + "s" +
+          (t.freshness !== "recent" ? " " + t.freshness.toUpperCase() : ""), color);
+  }
+  if ($("lyCand").checked) {
+    for (const c of nav.candidates || []) {
+      if (c.selected) continue;
+      const col = c.rejected && !c.rejected.startsWith("not_evaluated") ? "#f85149" : "#8a94a3";
+      ctx.strokeStyle = col; ctx.beginPath();
+      ctx.moveTo(X(c.x) - 5, Y(c.y) - 5); ctx.lineTo(X(c.x) + 5, Y(c.y) + 5);
+      ctx.moveTo(X(c.x) + 5, Y(c.y) - 5); ctx.lineTo(X(c.x) - 5, Y(c.y) + 5); ctx.stroke();
+    }
+  }
+  for (const seg of trailFor(S.index)) polyline(seg, "#a371f7", 2);
+  if (plan) {
+    polyline(plan.path, "#58a6ff", 3);
+    for (const p of plan.path) circle(p[0], p[1], 0.04, "#58a6ff");
+    label(plan.path[plan.path.length - 1][0], plan.path[plan.path.length - 1][1], "plan #" + plan.plan_id, "#58a6ff");
+  }
+  const sel = (nav.candidates || []).find(c => c.selected);
+  if (sel) { circle(sel.x, sel.y, 0.18, null, "#3fb950"); circle(sel.x, sel.y, 0.05, "#3fb950"); }
+  const f = nav.follower;
+  if (f && f.lookahead) circle(f.lookahead[0], f.lookahead[1], 0.05, null, "#58a6ff");
+  // Our robot: footprint + heading, grey when the pose is invalid.
+  const p = s.pose, r = S.header && S.header.own_robot ? S.header.own_robot.radius_m : 0.4;
+  const hasXY = q => q && Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.theta);
+  if (p && p.valid && hasXY(p)) {
+    circle(p.x, p.y, r, "#58a6ff22", "#58a6ff");
+    polyline([[p.x, p.y], [p.x + r * Math.cos(p.theta), p.y + r * Math.sin(p.theta)]], "#58a6ff", 3);
+  } else if (p) {
+    // Invalid pose: never draw it at a made-up position.  Show the LAST VALID
+    // pose (dashed, grey) and say how old it is; if there is none, say so.
+    let last = null;
+    for (let i = S.index; i >= 0 && i > S.index - 5000; i--) {
+      const q = S.snaps[i] && S.snaps[i].pose;
+      if (q && q.valid && hasXY(q)) { last = { q, t: S.snaps[i].t }; break; }
+    }
+    if (last) {
+      const q = last.q;
+      circle(q.x, q.y, r, "#8a94a322", "#8a94a3", [4, 4]);
+      polyline([[q.x, q.y], [q.x + r * Math.cos(q.theta), q.y + r * Math.sin(q.theta)]], "#8a94a3", 3);
+      label(q.x, q.y - r - 0.1, `POSE INVALID - last VALID pose, ${fmt((s.t || 0) - (last.t || 0))} s old, NOT trusted`, "#f85149");
+    } else {
+      label(0.3, 0.3, "POSE INVALID - no valid pose yet; robot position unknown", "#f85149");
+    }
+  }
+  if ($("lyTruth").checked && s.sim) {
+    const g = s.sim;
+    if (g.rover) { circle(g.rover[0], g.rover[1], r, null, "#39d0d8", [1, 3]);
+                   label(g.rover[0], g.rover[1] - 0.25, "SIM truth", "#39d0d8"); }
+    for (const [k, v] of Object.entries(g.fuel || {})) circle(v[0], v[1], 0.12, null, "#39d0d8", [1, 2]);
+    for (const [k, v] of Object.entries(g.robots || {})) { circle(v[0], v[1], g.robot_radius_m || 0.4, null, "#39d0d8", [1, 3]);
+                                                          label(v[0], v[1], "SIM " + k, "#39d0d8"); }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Panels
+// ---------------------------------------------------------------------------
+function panels(s) {
+  const nav = s.navigation || {}, m = nav.motion || {}, cmd = s.command || {};
+  const b = $("banner");
+  const stopped = m.hard_stop, inhibit = m.translation_inhibited;
+  b.className = stopped ? "stop" : (inhibit ? "inhibit" : "drive");
+  b.innerHTML = (stopped ? "STOPPED" : inhibit ? "TRANSLATION INHIBITED" : "DRIVING") +
+    (m.stop_reason ? " [" + esc(m.stop_reason) + "]" : "") + " - " + esc(m.reason) +
+    (nav.replan_reason ? " <span class='warn'>(replanned: " + esc(nav.replan_reason) + ")</span>" : "");
+
+  const sel = (nav.candidates || []).find(c => c.selected);
+  if (sel) {
+    let rows = Object.entries(sel.terms || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td class=num>${fmt(v)}</td></tr>`).join("");
+    $("why").innerHTML = `<b>${esc(sel.key)}</b> (${esc(sel.kind)}) at (${fmt(sel.x)}, ${fmt(sel.y)})<br>
+      <table><tr><th>score term</th><th class=num>value</th></tr>${rows}
+      <tr><td>desirability</td><td class=num>${fmt(sel.desirability)}</td></tr>
+      <tr><td>route length / detour (m)</td><td class=num>${fmt(sel.path_length_m)} / ${fmt(sel.detour_m)}</td></tr>
+      <tr><td><b>final score</b></td><td class=num><b>${fmt(sel.score)}</b></td></tr></table>
+      ${nav.plan ? `plan #${nav.plan.plan_id}: ${nav.plan.path.length} points, ${fmt(nav.plan.length_m)} m, min clearance ${fmt(nav.plan.min_clearance_m)} m,
+        planned in ${fmt(nav.plan.plan_time_ms, 1)} ms (${nav.plan.expansions} expansions)${nav.plan.goal_adjusted ? " <span class=warn>goal adjusted</span>" : ""}` : ""}
+      ${nav.follower ? `<br>follower: <b>${esc(nav.follower.phase)}</b>, ${fmt(nav.follower.remaining_m)} m left, heading error ${fmt(nav.follower.heading_error_rad * 57.3, 1)} deg` : ""}`;
+  } else {
+    $("why").innerHTML = nav.mode === "planner" ? "<span class=warn>no target selected</span> - " + esc(m.reason)
+                                                 : "<span class=dim>reactive navigator: no plan</span>";
+  }
+
+  const alts = (nav.candidates || []).filter(c => !c.selected);
+  $("alts").innerHTML = alts.length ? `<table><tr><th>candidate</th><th class=num>desir.</th><th>why not</th></tr>${
+    alts.map(c => `<tr><td>${esc(c.key)}</td><td class=num>${fmt(c.desirability)}</td><td class=${c.rejected.startsWith("no_route") ? "bad" : "dim"}>${esc(c.rejected || "-")}</td></tr>`).join("")}</table>`
+    : "<span class=dim>none</span>";
+
+  const req = cmd.requested || {}, pub = cmd.published || {}, app = cmd.applied;
+  $("sent").innerHTML = `<table>
+    <tr><th></th><th class=num>x / lx</th><th class=num>y / ly</th><th class=num>w / rx</th></tr>
+    <tr><td>requested (nav, ${req.field_relative ? "field" : "robot"} frame)</td><td class=num>${fmt(req.vx)}</td><td class=num>${fmt(req.vy)}</td><td class=num>${fmt(req.omega)}</td></tr>
+    <tr><td>published (gamepad${pub.enabled ? "" : ", DISABLED"})</td><td class=num>${fmt(pub.left_x, 3)}</td><td class=num>${fmt(pub.left_y, 3)}</td><td class=num>${fmt(pub.right_x, 3)}</td></tr>
+    <tr><td>applied (receiver${app ? ", echoes heartbeat " + app.heartbeat : ""})</td>${app ? `<td class=num>${fmt(app.left_x, 3)}</td><td class=num>${fmt(app.left_y, 3)}</td><td class=num>${fmt(app.right_x, 3)}</td>`
+        : `<td colspan=3 class=warn>not known (${esc(cmd.receiver_gate || "no receiver feedback")})</td>`}</tr></table>
+    semantic <b>${esc(cmd.semantic)}</b>${(cmd.cleared_axes || []).length ? ", cleared " + esc(cmd.cleared_axes.join(",")) : ""},
+    heartbeat ${pub.heartbeat}, drive profile <b>${esc(s.drive_profile)}</b>
+    <div class=dim>Applied = what the receiver passed to the drive code for the heartbeat it echoes (usually the previous cycle). Not a measurement of motion.</div>`;
+
+  const p = s.pose || {};
+  const frames = (s.frames || []).map(f => `<tr><td>${esc(f.camera)} #${f.seq} (epoch ${f.epoch})</td><td class=num>${fmt(f.age_s * 1000, 0)} ms</td><td>${esc(f.timestamp_source)}${f.uncertainty_s ? " +/-" + fmt(f.uncertainty_s * 1000, 0) + " ms" : ""}</td></tr>`).join("");
+  const tracks = (s.tracks || []).map(t => `<tr><td>#${t.id} ${esc(t.kind)}</td><td class=num>${fmt(t.age_s, 2)} s</td><td class=${t.freshness === "recent" ? "ok" : "warn"}>${esc(t.freshness)}${t.confirmed ? "" : " unconfirmed"}</td></tr>`).join("");
+  const tm = s.timing || {};
+  $("age").innerHTML = `pose <b class=${p.valid ? "ok" : "bad"}>${p.valid ? "VALID" : "INVALID"}</b> (${esc(p.source)}${p.invalid_reason ? ": " + esc(p.invalid_reason) : ""}),
+      quality ${fmt(p.quality)}, age ${fmt((s.t - p.timestamp) * 1000, 0)} ms
+    <table><tr><th>frame</th><th class=num>age</th><th>timestamp</th></tr>${frames || "<tr><td colspan=3 class=warn>no frames this cycle</td></tr>"}</table>
+    <table><tr><th>track</th><th class=num>unseen for</th><th>state</th></tr>${tracks || "<tr><td colspan=3 class=dim>no tracks</td></tr>"}</table>
+    <span class=dim>dropped (no pose at exposure): ${esc(JSON.stringify(tm.projection_drops || {}))}; late obs ${tm.late_observations ?? "?"};
+    repeated tag frames ${tm.repeated_tag_frames ?? "?"}; clock resets ${tm.clock_resets ?? "?"}</span>`;
+
+  const unknowns = (s.unknowns || []).slice();
+  if (S.header && S.header.perception) unknowns.unshift(S.header.perception);
+  $("unknowns").innerHTML = unknowns.length ? "<ul style='margin:0;padding-left:16px'>" + unknowns.map(u => `<li class=warn>${esc(u)}</li>`).join("") + "</ul>" : "<span class=ok>none reported</span>";
+  $("cyc").textContent = `cycle ${s.cycle}  t=${s.t.toFixed(2)}  [${S.index + 1}/${S.snaps.length}]`;
+}
+
+function render() {
+  layout();
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  drawStatic();
+  const s = S.snaps[S.index];
+  if (s) { drawSnapshot(s); panels(s); $("scrub").value = S.index; }
+  $("simflag").hidden = !(s && s.sim);
+  $("legend").innerHTML = `<span style=color:#58a6ff>&#9679; our robot (footprint, heading)</span><span style=color:#58a6ff>&#8212; plan the follower used</span>
+    <span style=color:#a371f7>&#8212; driven trail</span><span style=color:#f2cc60>&#9679; fuel</span><span style=color:#e5534b>&#9679; robot (solid=observed, dashed=predicted/stale)</span>
+    <span style=color:#3fb950>&#9711; selected target</span><span style=color:#f85149>&#10005; rejected</span><span>dark = not in any camera view this cycle</span>
+    <span style=color:#39d0d8>dotted cyan = SIM ground truth (evaluation only)</span>`;
+}
+
+// ---------------------------------------------------------------------------
+// Playback: pause, scrub, step, follow live
+// ---------------------------------------------------------------------------
+function go(i) { S.index = Math.max(0, Math.min(S.snaps.length - 1, i)); render(); }
+function tick() {
+  if (!S.playing) return;
+  if (S.index >= S.snaps.length - 1) { if (!S.live) setPlaying(false); }
+  else go(S.index + 1);
+  const cur = S.snaps[S.index], nxt = S.snaps[S.index + 1];
+  const dt = cur && nxt ? Math.max(0.005, nxt.t - cur.t) : 0.05;
+  S.timer = setTimeout(tick, 1000 * dt / Number($("speed").value));
+}
+function setPlaying(on) { S.playing = on; $("play").textContent = on ? "Pause" : "Play"; clearTimeout(S.timer); if (on) tick(); }
+$("play").onclick = () => { S.follow = false; $("live").classList.remove("on"); setPlaying(!S.playing); };
+$("back").onclick = () => { setPlaying(false); S.follow = false; go(S.index - 1); };
+$("fwd").onclick = () => { setPlaying(false); S.follow = false; go(S.index + 1); };
+$("scrub").oninput = e => { setPlaying(false); S.follow = false; $("live").classList.remove("on"); go(Number(e.target.value)); };
+$("live").onclick = () => { S.follow = true; $("live").classList.add("on"); setPlaying(false); go(S.snaps.length - 1); };
+for (const id of ["lyVis", "lyInfl", "lyCand", "lyTruth"]) $(id).onchange = render;
+document.addEventListener("keydown", e => {
+  if (e.key === " ") { e.preventDefault(); $("play").click(); }
+  if (e.key === "ArrowLeft") $("back").click();
+  if (e.key === "ArrowRight") $("fwd").click();
+});
+window.addEventListener("resize", render);
+$("file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  S.header = null; S.snaps = []; ingest(parseJsonl(await f.text()), f.name); go(0);
+};
+
+// ---------------------------------------------------------------------------
+// Start-up: embedded replay, or live bridge when served by tools/live_bridge.py
+// ---------------------------------------------------------------------------
+const embedded = JSON.parse($("embedded").textContent);
+if (embedded) {
+  ingest([embedded.header, ...embedded.snapshots], "replay (offline)");
+  const m = /cycle=(\d+|auto)/.exec(location.hash);
+  let start = 0;
+  if (m && m[1] === "auto") {     // jump to the most informative moment: first stop with a reason
+    const i = S.snaps.findIndex(s => s.navigation && s.navigation.motion && s.navigation.motion.stop_reason === "no_route");
+    start = i >= 0 ? i : 0;
+  } else if (m) start = Math.max(0, S.snaps.findIndex(s => s.cycle === Number(m[1])));
+  go(start);
+} else if (location.protocol.startsWith("http")) {
+  fetch("header").then(r => r.ok ? r.json() : null).then(h => { if (h) { S.header = h; describeRun(); } }).catch(() => {});
+  const es = new EventSource("events");
+  S.live = true; S.follow = true; $("live").hidden = false; $("live").classList.add("on");
+  es.onmessage = ev => {
+    const snap = JSON.parse(ev.data);
+    if (snap.schema === "frc-decision-header/1") { S.header = snap; describeRun(); return; }
+    S.snaps.push(snap);
+    if (S.snaps.length > 6000) { S.snaps.shift(); if (!S.follow) S.index = Math.max(0, S.index - 1); }
+    $("scrub").max = S.snaps.length - 1;
+    $("src").textContent = "LIVE (read-only) - " + S.snaps.length + " decisions buffered";
+    if (S.follow) go(S.snaps.length - 1);
+  };
+  es.onerror = () => { $("src").textContent = "LIVE: disconnected (retrying) - " + S.snaps.length + " buffered"; };
+  render();
+} else {
+  render();
+  $("drop").textContent = "Open a decisions-*.jsonl file";
+}
+</script>
+</body>
+</html>

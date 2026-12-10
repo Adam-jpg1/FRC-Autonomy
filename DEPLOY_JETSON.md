@@ -90,7 +90,7 @@ python3 -c "import cv2; print('CUDA devices seen by OpenCV:', cv2.cuda.getCudaEn
 The decision harness imports **only NumPy** from outside the repo. I
 verified this by blocking `pytest`, `cv2`, `torch`, `ultralytics`,
 `ntcore`, `pupil_apriltags` and `yaml` from the import system and running
-all 26 scenarios: 26 passed.
+all 27 scenarios: 27 passed.
 
 So you can go straight to section 3 with **zero installs**.
 
@@ -167,7 +167,7 @@ All **[NOW]**.
 ```bash
 cd ~/frc/FRC
 
-python3 test_decisions.py --list                  # what the 26 scenarios cover
+python3 test_decisions.py --list                  # what the 27 scenarios cover
 python3 test_decisions.py --scenario all --quiet   # one line each + summary
 python3 test_decisions.py --scenario all           # full input/decision trace
 ```
@@ -198,7 +198,7 @@ python3 test_decisions.py --help-expect            # all 35 assertion keys
 
 ```bash
 pytest                                      # 326 passed
-pytest tests/test_decision_scenarios.py     # the 26 scenarios + harness integrity
+pytest tests/test_decision_scenarios.py     # the 27 scenarios + harness integrity
 pytest -k "pose_invalid"                    # the safety rule
 ```
 
@@ -746,6 +746,7 @@ you decide.
 ```bash
 # --- [NOW] no installs, no hardware -------------------------------------
 python3 test_decisions.py --list
+python3 run.py --profile rover_mono --check --no-camera-probe
 python3 test_decisions.py --scenario all --quiet
 python3 test_decisions.py --scenario pose_invalid_never_translates --verbose
 python3 test_decisions.py --json examples/decision_tests.json
@@ -756,7 +757,8 @@ python3 run.py                                      # real NT backend; runs fine
 python3 -c "from frc_perception.nt_io import nt_status; print(nt_status())"
 
 # --- [NEEDS pytest] ------------------------------------------------------
-pytest                                      # 326 passed (325 + 1 skip without cv2)
+pytest                                      # 449 passed (cv2 + pupil-apriltags installed; a few skip without them)
+python3 scripts/offline_demo.py --screenshot   # offline demo + replay.html
 
 # --- [NEEDS TORCH] [NEEDS MODEL] ----------------------------------------
 python3 -c "import torch; print(torch.cuda.is_available())"   # must be True

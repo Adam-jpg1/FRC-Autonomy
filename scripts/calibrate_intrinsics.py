@@ -60,6 +60,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from frc_perception.config import CameraConfig, load_config  # noqa: E402
+from frc_perception.image_format import inspect_frame, to_display_bgr, to_gray  # noqa: E402
 
 CORNER_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
 
@@ -172,11 +173,11 @@ def from_images(paths, columns, rows, square_size, name):
     image_points = []
     image_size = None
     for path in paths:
-        image = cv2.imread(path)
+        image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
         if image is None:
             print(f"  skip (unreadable): {path}")
             continue
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        gray = to_gray(image)  # 2-D mono, 1-channel, gray-in-BGR or colour
         if image_size is None:
             image_size = (gray.shape[1], gray.shape[0])
         elif (gray.shape[1], gray.shape[0]) != image_size:
@@ -204,9 +205,13 @@ def live(camera_cfg: CameraConfig, columns, rows, square_size, save_dir):
     capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*camera_cfg.fourcc))
     capture.set(cv2.CAP_PROP_FRAME_WIDTH, camera_cfg.width)
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, camera_cfg.height)
+    if camera_cfg.is_mono:
+        # Ask OpenCV for the raw single-channel image where the backend allows it.
+        capture.set(cv2.CAP_PROP_CONVERT_RGB, 0)
 
     image_points = []
     image_size = None
+    announced = False
     if save_dir:
         os.makedirs(save_dir, exist_ok=True)
 
@@ -220,11 +225,23 @@ def live(camera_cfg: CameraConfig, columns, rows, square_size, save_dir):
             if not ok:
                 print("read failed")
                 break
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if not announced:
+                announced = True
+                fmt = inspect_frame(frame)
+                from frc_perception.camera import decode_fourcc
+                print(f"negotiated: fourcc={decode_fourcc(capture.get(cv2.CAP_PROP_FOURCC))!r} "
+                      f"frame {fmt.width}x{fmt.height} {fmt.dtype} layout={fmt.layout} "
+                      f"content={'MONO' if fmt.is_mono else 'COLOUR'} "
+                      f"(requested {camera_cfg.fourcc} {camera_cfg.width}x{camera_cfg.height})")
+                if (fmt.width, fmt.height) != (camera_cfg.width, camera_cfg.height):
+                    print("WARNING: the camera did not give the configured capture size. "
+                          "Intrinsics are only valid at the size they are measured at: set "
+                          "width/height in the config to the size you will RUN at, then calibrate.")
+            gray = to_gray(frame)
             image_size = (gray.shape[1], gray.shape[0])
             corners = find_corners(gray, columns, rows)
 
-            display = frame.copy()
+            display = to_display_bgr(frame)
             if corners is not None:
                 cv2.drawChessboardCorners(display, (columns, rows), corners, True)
             status = f"views: {len(image_points)}  corners: {'YES' if corners is not None else 'no'}"
@@ -273,6 +290,8 @@ def main() -> int:
         help="chessboard square edge length in METERS (measure it)",
     )
     parser.add_argument("--save-dir", default="", help="also save captured views here")
+    parser.add_argument("--profile", default=None,
+                        help="config profile (frc_dual_color | frc_single_color | rover_mono); default $FRC_PROFILE or frc_dual_color")
     args = parser.parse_args()
 
     columns, rows = parse_board(args.board)
@@ -286,7 +305,7 @@ def main() -> int:
         from_images(paths, columns, rows, args.square_size, args.camera)
         return 0
 
-    cfg = load_config()
+    cfg = load_config(args.profile)
     try:
         camera_cfg = cfg.camera(args.camera)
     except KeyError:

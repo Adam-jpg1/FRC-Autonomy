@@ -102,11 +102,30 @@ class Frame:
 
     camera_id: str
     seq: int
-    #: ``time.monotonic()`` sampled immediately after the grab returned.
+    #: Best estimate of when the image was EXPOSED, in the Jetson's
+    #: ``time.monotonic()`` domain.  See ``timestamp_source`` for how it was
+    #: obtained; it is never later than ``receive_time``.
     timestamp: float
-    #: HxWx3 BGR ``numpy.ndarray``.  Typed ``Any`` so this module stays
-    #: importable without numpy.
+    #: 2-D (mono) or HxWxC ``numpy.ndarray``.  Typed ``Any`` so this module
+    #: stays importable without numpy.  See ``image_format.py``.
     image: Any
+    #: ``time.monotonic()`` when the capture call returned (``None`` for
+    #: sources that only know one time, e.g. synthetic frames).
+    receive_time: Optional[float] = None
+    #: How ``timestamp`` was produced:
+    #: ``"driver_monotonic"``   V4L2 buffer time, checked to be in our clock
+    #: ``"receive_minus_latency"`` receive time minus a MEASURED fixed latency
+    #: ``"receive_time"``       receive time, uncorrected (upper bound)
+    #: ``"synthetic"``          supplied by a test / replay
+    timestamp_source: str = "receive_time"
+    #: Upper bound on |timestamp - true exposure time|, seconds.
+    timestamp_uncertainty_s: float = 0.0
+    #: Increments every time the device is (re)opened.  ``seq`` keeps
+    #: increasing across reconnects, so (camera_id, seq) stays unique.
+    epoch: int = 0
+    #: Negotiated capture format, filled by the capture thread:
+    #: {"fourcc": "MJPG", "width": .., "height": .., "channels": ..}
+    capture_format: Optional[Dict[str, Any]] = None
 
     def age(self, now: float) -> float:
         return now - self.timestamp
@@ -187,6 +206,11 @@ class InferenceResult:
     inference_start: float
     inference_end: float
     detections: List[Detection] = field(default_factory=list)
+    #: Size of the frame inference ran on (0 == unknown).
+    image_width: int = 0
+    image_height: int = 0
+    frame_epoch: int = 0
+    timestamp_source: str = ""
     #: Frames this camera produced and the scheduler skipped to get here.
     #: Skipping is correct -- an old frame is worthless on a moving robot --
     #: but the count is published so the rate is visible.
@@ -260,6 +284,10 @@ class RangeResult:
     width_disagreement: Optional[float] = None
     #: 0..1 multiplier the world model applies to detection confidence.
     quality: float = 1.0
+    #: Plane the box's lower edge was intersected with, metres above floor.
+    contact_height_m: float = 0.0
+    #: True when that height was NOT measured for this class (assumed).
+    contact_height_assumed: bool = False
 
 
 @dataclass
@@ -267,6 +295,7 @@ class RobotObservation:
     """A detection that has been successfully ranged, in the ROBOT frame."""
 
     camera_id: str
+    #: Measurement (exposure) time of the source frame, Jetson monotonic.
     timestamp: float
     class_name: str
     role: ObjectRole
@@ -276,6 +305,10 @@ class RobotObservation:
     range_m: float
     bearing_rad: float
     quality: float = 1.0
+    frame_sequence: int = -1
+    #: Alliance COLOUR the detector claimed ("red" | "blue" | "unknown").
+    #: Evidence only -- never a decision.  Always "unknown" in mono mode.
+    alliance_hint: str = "unknown"
 
 
 @dataclass
@@ -295,6 +328,11 @@ class FieldObservation:
     #: How many raw detections were merged into this observation by the
     #: cross-camera de-duplication stage (1 == seen by a single camera).
     merged_count: int = 1
+    frame_sequence: int = -1
+    alliance_hint: str = "unknown"
+    #: Robot pose used to project this observation (the pose AT the frame's
+    #: measurement time, not the cycle's pose).
+    projected_with_pose: Optional["Pose2d"] = None
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +453,20 @@ class Track:
     #: Consecutive update cycles with no associated observation.
     misses: int = 0
     velocity_valid: bool = False
+    #: "game_piece" or "robot".  Association is by KIND, so a robot whose
+    #: colour prediction flickers keeps its identity.
+    kind: str = ""
+    #: Accumulated colour evidence for robots: {"red": w, "blue": w}.
+    alliance_votes: Dict[str, float] = field(default_factory=dict)
+    #: Alliance colour this track is CONFIRMED to be, or "unknown".
+    alliance: str = "unknown"
+    #: Last raw (unsmoothed) observed field position.
+    observed_x: float = 0.0
+    observed_y: float = 0.0
+    #: (camera_id, frame_sequence) of the last associated observation.
+    last_frame: Tuple[str, int] = ("", -1)
+    #: Observations dropped because they were older than ``last_seen``.
+    late_observations: int = 0
 
     def staleness(self, now: float) -> float:
         return now - self.last_seen
@@ -448,10 +500,69 @@ class DesiredMotion:
     target: Optional[Tuple[float, float]] = None
     confidence: float = 0.0
     field_relative: bool = True
+    #: EXPLICIT STOP SEMANTICS -- see ``virtual_controller.py``.
+    #: ``hard_stop``: every axis is published as exactly 0.0 on THIS cycle and
+    #: all slew history is cleared.  Planner failure, no route, stale command,
+    #: arrival, routine abort.
+    hard_stop: bool = False
+    #: ``translation_inhibited``: the translation axes are published as
+    #: exactly 0.0 on THIS cycle (their slew history cleared).  Rotation, if
+    #: any, keeps its normal slew limit.  Pose invalid.
+    translation_inhibited: bool = False
+    #: Machine-readable reason for a stop/inhibit (``""`` when driving).
+    stop_reason: str = ""
+    #: ``time.monotonic()`` of the evidence this command was computed from.
+    #: The controller refuses a command older than its limit.
+    stamp: Optional[float] = None
+    #: Identifier of the path the follower consumed (-1: no path).
+    plan_id: int = -1
+    #: "holonomic" | "differential" | "" (legacy reactive navigator).
+    drive_profile: str = ""
 
     @staticmethod
-    def stopped(reason: str) -> "DesiredMotion":
-        return DesiredMotion(0.0, 0.0, 0.0, reason=reason, confidence=0.0)
+    def stopped(reason: str, stop_reason: str = "stopped") -> "DesiredMotion":
+        """A HARD stop: zero on every axis this cycle, history cleared."""
+        return DesiredMotion(
+            0.0, 0.0, 0.0, reason=reason, confidence=0.0,
+            hard_stop=True, stop_reason=stop_reason or "stopped",
+        )
+
+
+@dataclass
+class CommandStatus:
+    """What happened to one command on its way to the robot.
+
+    Three DIFFERENT things, never conflated:
+
+    * ``requested``  -- what navigation asked for (``DesiredMotion``).
+    * ``published``  -- the stick axes the Jetson actually put on
+      NetworkTables this cycle, after clamping, deadband and slew.
+    * ``applied``    -- what the roboRIO receiver says it fed to the drive.
+      Only known when the receiver publishes feedback; otherwise
+      ``applied_known`` is False and nothing may claim the robot moved.
+    """
+
+    cycle: int = 0
+    semantic: str = "disabled"  # drive | translation_inhibited | hard_stop | disabled | no_command
+    reason: str = ""
+    requested_vx: float = 0.0
+    requested_vy: float = 0.0
+    requested_omega: float = 0.0
+    requested_field_relative: bool = True
+    published_left_x: float = 0.0
+    published_left_y: float = 0.0
+    published_right_x: float = 0.0
+    published_enabled: bool = False
+    heartbeat: int = 0
+    #: Axes whose slew history was cleared on this cycle.
+    cleared_axes: Tuple[str, ...] = ()
+    command_age_s: float = 0.0
+    applied_known: bool = False
+    applied_left_x: float = 0.0
+    applied_left_y: float = 0.0
+    applied_right_x: float = 0.0
+    applied_heartbeat: int = -1
+    receiver_gate: str = "unknown"
 
 
 @dataclass

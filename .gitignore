@@ -33,3 +33,6 @@ data/predictions/
 # Training artifacts
 runs/
 dataset/
+
+# Offline demo output
+demo_output/

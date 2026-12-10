@@ -5,6 +5,10 @@
     python run.py                  # run against real cameras and a roboRIO
     python run.py --sim-nt         # run with simulated NetworkTables
     python run.py --replay cam0=data/clips/practice.mp4 --sim-nt
+    python run.py --profile rover_mono --check   # one mono camera, practice rover
+
+Profiles (frc_perception/config.py PROFILES): frc_dual_color (default,
+unchanged), frc_single_color, rover_mono.  FRC_PROFILE=... works too.
 
 ``--check`` is the command to run before every bring-up session: it
 reports PASS / WARNING / FAIL / MUST INPUT for everything that can be
@@ -252,16 +256,37 @@ def check_field_layout(cfg: AppConfig, report: CheckReport) -> None:
             f"{error} -- AprilTag localization stays disabled until this exists",
         )
         return
+    variant = getattr(field_map, "variant", None) or "UNRECOGNIZED (not a pinned WPILib file)"
     report.add(
-        PASS,
+        PASS if getattr(field_map, "variant", None) else WARN,
         "apriltag.layout",
         f"{path}: {len(field_map.tags)} tags, field "
-        f"{field_map.length_m:.3f} x {field_map.width_m:.3f} m",
+        f"{field_map.length_m:.3f} x {field_map.width_m:.3f} m, variant {variant}",
+    )
+
+
+def check_field_geometry(cfg: AppConfig, report: CheckReport) -> None:
+    from frc_perception.field_geometry import try_load_field_geometry
+
+    path = cfg.field_data.field_geometry_path
+    if not path:
+        report.add(WARN, "field.geometry", "no static field geometry configured; "
+                   "planner falls back to the tag layout's bounds (no structures)")
+        return
+    geometry, error = try_load_field_geometry(path)
+    if geometry is None:
+        report.add(MUST, "field.geometry", f"{error}")
+        return
+    status = PASS if geometry.verified else WARN
+    report.add(
+        status, "field.geometry",
+        f"{path}: {geometry.label}, {geometry.length_m:.3f} x {geometry.width_m:.3f} m, "
+        f"{len(geometry.obstacles)} static obstacle(s), poses: {', '.join(geometry.poses) or 'none'}",
     )
 
 
 def check_calibration(cfg: AppConfig, report: CheckReport) -> None:
-    for cam in cfg.cameras:
+    for cam in cfg.enabled_cameras:
         if cam.has_calibrated_intrinsics:
             fx, fy, cx, cy = cam.effective_intrinsics()
             rms = (
@@ -300,9 +325,7 @@ def check_camera_paths(cfg: AppConfig, report: CheckReport) -> None:
             "Jetson it means no USB camera is attached)",
         )
 
-    for cam in cfg.cameras:
-        if not cam.enabled:
-            continue
+    for cam in cfg.enabled_cameras:
         if cam.uses_persistent_path:
             exists = os.path.exists(cam.device_path)
             report.add(
@@ -324,10 +347,7 @@ def check_cameras(cfg: AppConfig, report: CheckReport, have_cv2: bool) -> None:
         return
     import cv2
 
-    for cam in cfg.cameras:
-        if not cam.enabled:
-            report.add(WARN, f"camera.{cam.name}", "disabled in config")
-            continue
+    for cam in cfg.enabled_cameras:
         source = cam.source
         if isinstance(source, str) and not os.path.exists(source):
             report.add(FAIL, f"camera.{cam.name}", f"{source} does not exist")
@@ -349,11 +369,24 @@ def check_cameras(cfg: AppConfig, report: CheckReport, have_cv2: bool) -> None:
             if not ok or frame is None:
                 report.add(FAIL, f"camera.{cam.name}", f"{source} opened but read failed")
                 continue
-            report.add(
-                PASS,
-                f"camera.{cam.name}",
-                f"{source} delivered a {frame.shape[1]}x{frame.shape[0]} frame",
-            )
+            from frc_perception.camera import decode_fourcc
+            from frc_perception.image_format import check_frame_size, inspect_frame
+
+            fmt = inspect_frame(frame)
+            fourcc = decode_fourcc(capture.get(cv2.CAP_PROP_FOURCC))
+            detail = (f"{source} delivered {fmt.width}x{fmt.height} {fmt.dtype} "
+                      f"{fmt.layout} (content {'MONO' if fmt.is_mono else 'COLOUR'}), "
+                      f"negotiated fourcc {fourcc!r} (requested {cam.fourcc!r})")
+            status = PASS
+            if cam.is_mono != fmt.is_mono:
+                status = WARN
+                detail += f"; config says color_mode={cam.color_mode!r}"
+            if cam.has_calibrated_intrinsics:
+                mismatch = check_frame_size(fmt, *cam.calibration_size)
+                if mismatch:
+                    status = FAIL
+                    detail += f"; {mismatch}"
+            report.add(status, f"camera.{cam.name}", detail)
         except Exception as exc:  # noqa: BLE001
             report.add(FAIL, f"camera.{cam.name}", f"probe raised: {exc}")
         finally:
@@ -428,6 +461,10 @@ def run_check(cfg: AppConfig, root: str, probe_cameras: bool = True) -> int:
     print("=" * 78)
     print(config_summary(cfg))
 
+    disabled = [c.name for c in cfg.cameras if not c.enabled]
+    if disabled:
+        print(f"cameras disabled in profile {cfg.profile!r} (not checked): {', '.join(disabled)}")
+
     report = CheckReport()
     check_python(report)
     on_jetson = check_platform(cfg, report)
@@ -437,6 +474,7 @@ def run_check(cfg: AppConfig, root: str, probe_cameras: bool = True) -> int:
     check_tensorrt(cfg, report)
     check_model(cfg, report, available.get("ultralytics", False))
     check_field_layout(cfg, report)
+    check_field_geometry(cfg, report)
     check_calibration(cfg, report)
     check_camera_paths(cfg, report)
     if probe_cameras:
@@ -508,11 +546,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         metavar="NAME=PATH",
         help="serve a camera from a video file or image directory instead of hardware",
     )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="configuration profile (frc_dual_color | frc_single_color | rover_mono); "
+        "default: $FRC_PROFILE or frc_dual_color",
+    )
     parser.add_argument("--verbose", "-v", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
 
     root = os.path.dirname(os.path.abspath(__file__))
-    cfg = load_config()
+    cfg = load_config(args.profile)
 
     if args.check:
         return run_check(cfg, root, probe_cameras=not args.no_camera_probe)

@@ -168,7 +168,16 @@ def test_role_is_updated_when_alliance_information_arrives():
     assert len(model.opponents(1.1)) == 1
 
 
-def test_obstacle_list_includes_unidentifiable_robots_but_not_friendlies():
+# CHANGED REQUIREMENT (v2).  These two tests used to assert that a FRIENDLY
+# robot is not an obstacle and that unknown robots can be configured out of
+# the obstacle list.  That encoded "avoidance of teammates is the driver's
+# job", which is wrong for an autonomous robot: a teammate is as solid as an
+# opponent.  Collision avoidance now uses every physical robot; the v1
+# opponent list survives unchanged as ``non_friendly_robots`` for the
+# ``opponents_field_*`` NetworkTables keys.
+
+
+def test_every_physical_robot_is_an_obstacle_including_teammates():
     model = make_model()
     model.update(
         [
@@ -178,16 +187,20 @@ def test_obstacle_list_includes_unidentifiable_robots_but_not_friendlies():
         ],
         now=1.0,
     )
-    obstacles = model.obstacle_robots(1.0)
-    roles = {t.role for t in obstacles}
-    assert ObjectRole.FRIENDLY not in roles
-    assert roles == {ObjectRole.UNKNOWN, ObjectRole.OPPONENT}
+    assert {t.role for t in model.obstacle_robots(1.0)} == {
+        ObjectRole.UNKNOWN, ObjectRole.FRIENDLY, ObjectRole.OPPONENT,
+    }
+    # the legacy (v1) opponent list is unchanged: no friendlies
+    assert {t.role for t in model.non_friendly_robots(1.0)} == {
+        ObjectRole.UNKNOWN, ObjectRole.OPPONENT,
+    }
 
 
-def test_unknown_robots_can_be_excluded_by_configuration():
+def test_unknown_robots_excluded_from_the_legacy_list_but_never_from_obstacles():
     model = make_model(treat_unknown_robots_as_obstacles=False)
     model.update([robot_observation(4.0, 2.0, timestamp=1.0, role=ObjectRole.UNKNOWN)], 1.0)
-    assert model.obstacle_robots(1.0) == []
+    assert model.non_friendly_robots(1.0) == []
+    assert len(model.obstacle_robots(1.0)) == 1
 
 
 # ---------------------------------------------------------------------------

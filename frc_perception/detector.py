@@ -46,7 +46,8 @@ import os
 import time
 from typing import Any, Dict, List, Sequence, Tuple
 
-from .config import DetectorConfig
+from .config import CLASS_ROBOT, ROBOT_CLASSES, DetectorConfig
+from .image_format import ImageFormatError, to_model_input
 from .types import Detection, DetectorHealth, Frame
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,10 @@ class YoloDetector:
         self.last_latency_ms = 0.0
         self.last_preprocess_ms = 0.0
         self.last_postprocess_ms = 0.0
+        #: Camera ids whose frames are black-and-white (set by the app from
+        #: CameraConfig.color_mode).  Robot classes from them collapse to
+        #: the generic ``robot`` class.
+        self.mono_cameras: set = set()
 
     # -- introspection -----------------------------------------------------
 
@@ -262,8 +267,15 @@ class YoloDetector:
             return []
         started = time.monotonic()
         try:
+            # Mono (2-D, 1-ch, or gray-in-3ch) -> what the weights expect;
+            # colour frames pass through untouched for the colour model.
+            image = to_model_input(frame.image, self.cfg.model_input_channels)
+        except ImageFormatError as exc:
+            self._record_failure(f"unusable frame: {exc}")
+            raise DetectionError(f"unusable frame: {exc}") from exc
+        try:
             results = self._model.predict(
-                frame.image,
+                image,
                 conf=self.cfg.conf_threshold,
                 iou=self.cfg.iou_threshold,
                 imgsz=self.cfg.imgsz,
@@ -328,6 +340,8 @@ class YoloDetector:
         """
         detections: List[Detection] = []
         allowed = set(self.cfg.class_names)
+        if self.mono_cameras:
+            allowed |= {CLASS_ROBOT}
         for result in results or []:
             boxes = getattr(result, "boxes", None)
             if boxes is None:
@@ -347,6 +361,12 @@ class YoloDetector:
                 class_name = names.get(class_index, "")
                 if class_name not in allowed:
                     continue
+                if camera_id in self.mono_cameras and class_name in ROBOT_CLASSES:
+                    # A black-and-white image carries no bumper colour: a
+                    # legacy red/blue prediction from it is a generic robot.
+                    # Collapsed BEFORE the confidence gate, so the gate is
+                    # the generic robot's, not a colour guess's.
+                    class_name = CLASS_ROBOT
                 if confidence < self.cfg.per_class_conf.get(
                     class_name, self.cfg.conf_threshold
                 ):

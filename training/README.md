@@ -1,28 +1,28 @@
 # Training the FRC 2026 detection model
 
-The Jetson runtime routes every detection by **class name**. These three
-names are a hard contract with `frc_perception/config.py`:
+The Jetson runtime routes every detection by **class name**, and two label
+schemas are supported. `DetectorConfig.model_schema` in
+`frc_perception/config.py` must name the schema the weights were trained
+with; `run.py --check` FAILs if the model's class names do not match.
 
-```
-fuel
-bumper_blue
-bumper_red
-```
+| schema | indices | data yaml | use it for |
+|---|---|---|---|
+| `legacy3` (default, unchanged) | `0 fuel`, `1 bumper_blue`, `2 bumper_red` | `data.yaml` | colour cameras; existing weights keep working |
+| `fuel_robot` | `0 fuel`, `1 robot` | `data_fuel_robot.yaml` | mono cameras, or any setup where alliance colour is not trusted |
 
-Rename one and the runtime silently ignores that class forever. Do not
-rename them, do not add classes the runtime does not use, and keep the
-index order in `data.yaml` stable across retrains so old label files stay
-valid.
+Do not rename classes and keep the index order stable across retrains so old
+label files stay valid.
 
-| class | meaning |
-|---|---|
-| `fuel` | the 2026 game piece |
-| `bumper_blue` | the blue bumper region of a robot |
-| `bumper_red` | the red bumper region of a robot |
+**Collision avoidance does not depend on colour.** Every robot, including
+teammates and robots of unknown alliance, is an obstacle at runtime. With
+`legacy3` weights the bumper colour is only a *vote* towards an alliance
+(several consistent frames are needed before a robot counts as a confirmed
+opponent). With `fuel_robot` weights, or with any **mono** camera, the
+`bumper_*` predictions are collapsed to `robot` with **unknown** alliance
+before tracking. A grayscale image carries no reliable red/blue signal, so
+alliance is never inferred from brightness.
 
-Alliance logic happens at runtime, not in the dataset: label the bumper
-color you actually see and let `frc_perception/alliance.py` decide which
-color is an opponent.
+---
 
 ---
 
@@ -179,9 +179,10 @@ the TensorRT section of the top-level README.
 - Per-class recall matters more than overall mAP: a model that finds every
   ball but half the bumpers is dangerous, because bumpers are obstacles.
 - The **confusion matrix** is where `bumper_blue` ↔ `bumper_red` confusion
-  shows up. Any meaningful confusion between those two classes must be
-  fixed before the model goes on a robot — it maps directly onto driving
-  into a teammate or through an opponent.
+  shows up. Since every robot is now an obstacle, this confusion no longer
+  decides what the robot drives into, but it still corrupts the confirmed
+  opponent count used for strategy. **Robot recall** (any colour) is the
+  safety number.
 
 ---
 
@@ -205,3 +206,59 @@ python run.py --check          # confirms the class names match the runtime
 `run.py --check` reports `model.classes` as FAIL if the names do not match
 exactly. Fix that before anything else — every downstream layer depends on
 it.
+
+---
+
+## 5. Converting an existing dataset to `fuel_robot` (nondestructive)
+
+```bash
+python training/convert_labels.py --src ../dataset --dst ../dataset_fuel_robot
+python training/convert_labels.py --src ../dataset --dst ../dataset_mono --grayscale
+```
+
+The source is only read. The destination must be new (or empty) and must not
+be inside the source. `bumper_blue` and `bumper_red` both become `robot`;
+unknown class indices are reported in `conversion_manifest.json`, not
+guessed. `--grayscale` writes gray content replicated to three channels,
+which is exactly what the runtime feeds a 3-channel model from a mono camera
+(`frc_perception/image_format.to_model_input`). Session folders
+(`images/<split>/<session>/`) are preserved.
+
+Train it:
+
+```python
+run_all(dataset_zip='/content/drive/MyDrive/dataset_fuel_robot.zip',
+        epochs=100, schema='fuel_robot',
+        drive_dir='/content/drive/MyDrive/frc2026_models')
+```
+
+```bash
+python training/validate_yolo.py --dataset ../dataset_fuel_robot --schema fuel_robot
+```
+
+Then set `detector.model_schema = "fuel_robot"` (and the class names follow)
+in the profile you run.
+
+## 6. Held-out evaluation on mono recordings
+
+Record **separate sessions** (another day, room or lighting) with the mono
+camera and label them with the `fuel_robot` schema:
+
+```
+recordings/heldout/<session>/images/*.png
+recordings/heldout/<session>/labels/*.txt
+```
+
+```bash
+python training/evaluate_heldout.py --weights models/best.pt \
+    --heldout recordings/heldout --training-dataset ../dataset_fuel_robot \
+    --json heldout_report.json
+```
+
+It reports fuel and robot recall (IoU ≥ 0.5) per session and overall. It
+refuses sessions whose names also appear in the training dataset, prints
+`INSUFFICIENT DATA` below `--min-instances` labelled objects, and prints
+**NOT EVALUATED** (exit 2) when weights, ultralytics or data are missing.
+**Status in this repository: no trained weights and no held-out mono
+recordings are included, so no recall has been measured.** Synthetic
+images and the offline demo's simulated detections are not camera evidence.

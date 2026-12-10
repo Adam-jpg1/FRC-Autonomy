@@ -1,204 +1,181 @@
 #!/usr/bin/env python3
-"""Obtain the official WPILib AprilTag field layout JSON -- or explain how to.
+"""Install the OFFICIAL WPILib 2026 REBUILT AprilTag layout, pinned and verified.
 
-    python scripts/download_field_layout.py                 # try to fetch
-    python scripts/download_field_layout.py --validate-only # check what you placed
-    python scripts/download_field_layout.py --from-file ~/Downloads/layout.json
+    python scripts/download_field_layout.py --variant welded
+    python scripts/download_field_layout.py --variant andymark
+    python scripts/download_field_layout.py --from-file ~/wpilib/2026/.../2026-rebuilt-welded.json
+    python scripts/download_field_layout.py --validate-only
 
-WHY THIS SCRIPT IS CAUTIOUS
----------------------------
-The exact filename and URL of the FRC 2026 layout are published by WPILib
-for the season and cannot be known in advance with certainty.  This script
-therefore TRIES a list of candidate locations, and if none of them work it
-tells you exactly what to download by hand and where to put it, rather
-than writing a fabricated file.  A wrong tag layout is worse than no tag
-layout: the robot localizes confidently to the wrong place.
+WHAT IS PINNED
+--------------
+FRC 2026 (REBUILT) has two official field builds with slightly different
+dimensions, and WPILib ships one layout per build:
 
-Whatever route the file arrives by, it is validated the same way: parsed,
-checked for duplicate IDs, checked that every tag lies inside the declared
-field, and summarized so you can eyeball the numbers against the official
-field drawings.
+=========  ==========================  ====================  ====
+variant    file                        field (m)             tags
+=========  ==========================  ====================  ====
+welded     2026-rebuilt-welded.json    16.541 x 8.069        32
+andymark   2026-rebuilt-andymark.json  16.518 x 8.043        32
+=========  ==========================  ====================  ====
+
+Source: github.com/wpilibsuite/allwpilib, tag ``v2026.2.2`` (commit
+``7ca35e5678cf32caec6a1a866ca51d0136c4c398``), directory
+``apriltag/src/main/native/resources/edu/wpi/first/apriltag/``.  The
+download URL uses the COMMIT, not ``main`` (on ``main`` the files have
+moved for 2027), and the bytes must match the pinned sha256 or nothing is
+written.  The v1 script guessed ``2026-reefscape-welded.json``, a file that
+never existed (Reefscape was 2025).
+
+Ask the event which build the field is; if you do not know, ``welded`` is
+the common one, but the difference is ~2.3 cm in length, so do ask.
+
+``--from-file`` accepts any local copy (WPILib install, robotpy package,
+a teammate's laptop): it is identified by hash and reported as
+``2026-rebuilt-welded``, ``2026-rebuilt-andymark`` or UNRECOGNIZED.  An
+unrecognized file is refused unless ``--allow-unrecognized`` is given.
+
+A provenance file ``<destination>.source.json`` records variant, sha256 and
+source.  A wrong tag layout is worse than none: the robot would localize
+confidently to the wrong place.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
-import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from frc_perception.config import load_config  # noqa: E402
-from frc_perception.field_map import FieldLayoutError, parse_field_layout  # noqa: E402
-
-# Candidate locations, most likely first. These follow the naming pattern
-# WPILib has used in recent seasons; NONE of them is guaranteed for 2026.
-CANDIDATE_URLS = (
-    "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/apriltag/src/main/native/resources/edu/wpi/first/apriltag/2026-reefscape-welded.json",
-    "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/apriltag/src/main/native/resources/edu/wpi/first/apriltag/2026-field.json",
-    "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/apriltag/src/main/native/resources/edu/wpi/first/apriltag/2026-official.json",
+from frc_perception.field_map import (  # noqa: E402
+    KNOWN_LAYOUTS,
+    FieldLayoutError,
+    identify_layout,
+    parse_field_layout,
 )
 
-# Where the file lives if WPILib (robotpy-apriltag / the WPILib install) is
-# already present on this machine.
-LOCAL_HINTS = (
-    "/usr/local/share/wpilib/apriltag",
-    os.path.expanduser("~/wpilib/2026/apriltag"),
-)
-
-MANUAL_INSTRUCTIONS = """
-COULD NOT FETCH THE LAYOUT AUTOMATICALLY.
-
-Do this instead -- it takes a minute and removes all doubt:
-
-  1. Get the official file. Any ONE of these works:
-       a. WPILib source tree:
-            https://github.com/wpilibsuite/allwpilib/tree/main/apriltag/src/main/native/resources/edu/wpi/first/apriltag
-          Pick the 2026 season file (the welded/official field variant that
-          matches the field you are playing on).
-       b. Your local WPILib installation, which ships the same JSON:
-            ~/wpilib/2026/apriltag/   (or the WPILib install directory)
-       c. A robotpy install:
-            python -c "import robotpy_apriltag, os; \\
-                       print(os.path.dirname(robotpy_apriltag.__file__))"
-          and look for the season JSON alongside it.
-
-  2. Put it here:
-       {destination}
-
-  3. Validate it:
-       python scripts/download_field_layout.py --validate-only
-
-DO NOT hand-write this file and do not reuse a previous season's file.
-The tag IDs and poses change, and a stale layout makes the robot localize
-confidently to the wrong place.
-"""
+COMMIT = "7ca35e5678cf32caec6a1a866ca51d0136c4c398"
+TAG = "v2026.2.2"
+RESOURCE_DIR = "apriltag/src/main/native/resources/edu/wpi/first/apriltag"
+VARIANTS = {
+    "welded": "2026-rebuilt-welded",
+    "andymark": "2026-rebuilt-andymark",
+}
 
 
-def validate(path: str) -> int:
-    if not os.path.exists(path):
-        print(f"FAIL: nothing at {path}")
-        return 1
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except json.JSONDecodeError as exc:
-        print(f"FAIL: {path} is not valid JSON: {exc}")
-        return 1
-    try:
-        field_map = parse_field_layout(payload, source_path=path)
-    except FieldLayoutError as exc:
-        print(f"FAIL: {path} is not a usable WPILib layout: {exc}")
-        return 1
+def pinned(variant: str):
+    name = VARIANTS[variant]
+    for digest, info in KNOWN_LAYOUTS.items():
+        if info["variant"] == name:
+            url = f"https://raw.githubusercontent.com/wpilibsuite/allwpilib/{COMMIT}/{RESOURCE_DIR}/{info['file']}"
+            return digest, info, url
+    raise KeyError(variant)
 
-    print(f"OK: {path}")
-    print(f"  tags        : {len(field_map.tags)}  ids {field_map.tag_ids}")
+
+def check_layout(data: bytes, path_label: str, allow_unrecognized: bool):
+    """Validate bytes.  Returns (field_map, digest, variant) or raises."""
+    digest, variant = identify_layout(data)
+    payload = json.loads(data.decode("utf-8"))
+    field_map = parse_field_layout(payload, source_path=path_label)
+    if variant == "unrecognized":
+        if not allow_unrecognized:
+            raise FieldLayoutError(
+                f"sha256 {digest} is not a known official 2026 REBUILT layout "
+                "(use --allow-unrecognized only for a layout you have verified yourself)")
+    else:
+        info = KNOWN_LAYOUTS[digest]
+        if len(field_map.tags) != info["tags"] or abs(field_map.length_m - info["length_m"]) > 1e-6 \
+                or abs(field_map.width_m - info["width_m"]) > 1e-6:
+            raise FieldLayoutError("hash matched but contents differ from the pinned summary")
+    if sorted(field_map.tags) != list(range(1, len(field_map.tags) + 1)):
+        print(f"  NOTE: tag ids are not 1..N: {field_map.tag_ids}")
+    return field_map, digest, variant
+
+
+def summarize(field_map, digest: str, variant: str) -> None:
+    print(f"  variant     : {variant}")
+    print(f"  sha256      : {digest}")
+    print(f"  tags        : {len(field_map.tags)}  ids {field_map.tag_ids[0]}..{field_map.tag_ids[-1]}")
     print(f"  field size  : {field_map.length_m:.4f} m x {field_map.width_m:.4f} m")
-    print(f"  field center: ({field_map.center[0]:.3f}, {field_map.center[1]:.3f})")
-    print("\n  tag positions (field frame, meters):")
-    for tag_id in field_map.tag_ids:
-        translation = field_map.get(tag_id).translation
-        print(
-            f"    {tag_id:>3}: x={translation[0]:7.3f}  y={translation[1]:7.3f}  "
-            f"z={translation[2]:6.3f}"
-        )
-    print(
-        "\n  Check these numbers against the official field drawings before you\n"
-        "  trust AprilTag localization. Also confirm the tag SIZE in\n"
-        "  frc_perception/config.py (localization.apriltag.tag_size_m) -- it is\n"
-        "  NOT in this file."
-    )
-    return 0
+    print("  Tag SIZE is not in this file: confirm localization.apriltag.tag_size_m against the game manual.")
 
 
-def try_local(destination: str) -> bool:
-    """Copy the layout out of a local WPILib/robotpy installation, if present."""
-    candidates = list(LOCAL_HINTS)
+def install(data: bytes, destination: str, source: str, allow_unrecognized: bool) -> int:
     try:
-        import robotpy_apriltag
-
-        candidates.append(os.path.dirname(robotpy_apriltag.__file__))
-    except ImportError:
-        pass
-
-    for directory in candidates:
-        if not os.path.isdir(directory):
-            continue
-        for name in sorted(os.listdir(directory)):
-            if not name.endswith(".json") or "2026" not in name:
-                continue
-            source = os.path.join(directory, name)
-            try:
-                with open(source, "r", encoding="utf-8") as handle:
-                    parse_field_layout(json.load(handle))
-            except (OSError, ValueError, FieldLayoutError):
-                continue
-            shutil.copyfile(source, destination)
-            print(f"copied local layout {source} -> {destination}")
-            return True
-    return False
-
-
-def try_download(destination: str, timeout: float) -> bool:
-    for url in CANDIDATE_URLS:
-        print(f"trying {url}")
-        try:
-            with urllib.request.urlopen(url, timeout=timeout) as response:
-                data = response.read()
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-            print(f"  no: {exc}")
-            continue
-        try:
-            parse_field_layout(json.loads(data.decode("utf-8")))
-        except (ValueError, FieldLayoutError) as exc:
-            print(f"  fetched, but it is not a usable layout: {exc}")
-            continue
-        os.makedirs(os.path.dirname(destination) or ".", exist_ok=True)
-        with open(destination, "wb") as handle:
-            handle.write(data)
-        print(f"  downloaded -> {destination}")
-        return True
-    return False
+        field_map, digest, variant = check_layout(data, destination, allow_unrecognized)
+    except (FieldLayoutError, ValueError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
+    with open(destination, "wb") as handle:
+        handle.write(data)
+    with open(destination + ".source.json", "w", encoding="utf-8") as handle:
+        json.dump({"variant": variant, "sha256": digest, "source": source,
+                   "installed_unix": time.time(),
+                   "pinned": {"repo": "wpilibsuite/allwpilib", "tag": TAG, "commit": COMMIT}}, handle, indent=2)
+    print(f"OK: wrote {destination}")
+    summarize(field_map, digest, variant)
+    return 0
 
 
 def main() -> int:
     cfg = load_config()
-    default_destination = cfg.localization.apriltag.field_layout_path
-
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", default=default_destination, help="where to write it")
-    parser.add_argument("--validate-only", action="store_true", help="just check --out")
-    parser.add_argument("--from-file", default="", help="install a file you downloaded")
-    parser.add_argument("--timeout", type=float, default=10.0)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--variant", choices=sorted(VARIANTS), default=None,
+                        help="which official field build (required to download)")
+    parser.add_argument("--from-file", help="install a local copy (identified by hash)")
+    parser.add_argument("--validate-only", action="store_true", help="check the installed file")
+    parser.add_argument("--destination", default=cfg.localization.apriltag.field_layout_path)
+    parser.add_argument("--allow-unrecognized", action="store_true")
     args = parser.parse_args()
 
     if args.validate_only:
-        return validate(args.out)
+        try:
+            with open(args.destination, "rb") as handle:
+                data = handle.read()
+            field_map, digest, variant = check_layout(data, args.destination, True)
+        except (OSError, FieldLayoutError, ValueError) as exc:
+            print(f"FAIL: {exc}")
+            return 1
+        print(f"OK: {args.destination}")
+        summarize(field_map, digest, variant)
+        if variant == "unrecognized":
+            print("  WARNING: not a pinned official layout.")
+            return 2
+        return 0
 
     if args.from_file:
-        if not os.path.exists(args.from_file):
-            print(f"FAIL: no such file {args.from_file}")
+        with open(args.from_file, "rb") as handle:
+            data = handle.read()
+        _digest, variant = identify_layout(data)
+        if args.variant and variant != VARIANTS[args.variant]:
+            print(f"FAIL: --variant {args.variant} requested but {args.from_file} is {variant}")
             return 1
-        os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-        shutil.copyfile(args.from_file, args.out)
-        print(f"installed {args.from_file} -> {args.out}")
-        return validate(args.out)
+        return install(data, args.destination, f"file:{os.path.abspath(args.from_file)}", args.allow_unrecognized)
 
-    if os.path.exists(args.out):
-        print(f"{args.out} already exists; validating it instead of overwriting.")
-        print("Delete it first if you want to re-fetch.\n")
-        return validate(args.out)
-
-    if try_local(args.out) or try_download(args.out, args.timeout):
-        return validate(args.out)
-
-    print(MANUAL_INSTRUCTIONS.format(destination=os.path.abspath(args.out)))
-    return 1
+    if not args.variant:
+        print("Choose the field build: --variant welded  or  --variant andymark  (ask the event).")
+        return 1
+    digest, info, url = pinned(args.variant)
+    print(f"downloading {info['file']} pinned at {TAG} ({COMMIT[:12]})\n  {url}")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as response:
+            data = response.read()
+    except (urllib.error.URLError, OSError) as exc:
+        print(f"FAIL: download failed: {exc}\n"
+              f"Offline? Copy {info['file']} from your WPILib 2026 install and use --from-file.")
+        return 1
+    if hashlib.sha256(data).hexdigest() != digest:
+        print("FAIL: downloaded bytes do not match the pinned sha256; nothing written.")
+        return 1
+    return install(data, args.destination, url, False)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

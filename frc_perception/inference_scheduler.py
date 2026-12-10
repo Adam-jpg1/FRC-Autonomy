@@ -248,6 +248,10 @@ class InferenceScheduler:
                 detections=detections,
                 skipped_frames=skipped,
                 error=error,
+                image_width=_shape(frame.image, 1),
+                image_height=_shape(frame.image, 0),
+                frame_epoch=frame.epoch,
+                timestamp_source=frame.timestamp_source,
             )
 
             if error:
@@ -276,6 +280,14 @@ class InferenceScheduler:
             results.append(result)
 
         return results
+
+
+def _shape(image, axis: int) -> int:
+    shape = getattr(image, "shape", None)
+    try:
+        return int(shape[axis]) if shape is not None else 0
+    except (IndexError, TypeError):
+        return 0
 
 
 __all__ = ["CameraInferenceStats", "InferenceScheduler"]

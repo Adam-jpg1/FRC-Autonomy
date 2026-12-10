@@ -73,9 +73,11 @@ def main() -> int:
     parser.add_argument("--sim-nt", action="store_true", help="simulated NetworkTables")
     parser.add_argument("--window", action="store_true", help="show the tag detections")
     parser.add_argument("--rate", type=float, default=5.0, help="print rate, Hz")
+    parser.add_argument("--profile", default=None,
+                        help="config profile (frc_dual_color | frc_single_color | rover_mono); default $FRC_PROFILE or frc_dual_color")
     args = parser.parse_args()
 
-    cfg = load_config()
+    cfg = load_config(args.profile)
     setup_logging(cfg.logging)
 
     field_map, error = try_load_field_map(cfg.localization.apriltag.field_layout_path)

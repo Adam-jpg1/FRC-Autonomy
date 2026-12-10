@@ -40,6 +40,7 @@ import time
 from typing import Dict, List, Optional
 
 from .config import CameraConfig
+from .image_format import ImageFormatError, check_frame_size, inspect_frame
 from .types import CameraHealth, Frame
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,40 @@ class FrameSource:
         if frame.age(moment) > max_age_s:
             return None
         return frame
+
+
+def decode_fourcc(value: float) -> str:
+    """CAP_PROP_FOURCC (a float holding 4 packed chars) -> "MJPG"."""
+    code = int(value)
+    chars = "".join(chr((code >> (8 * i)) & 0xFF) for i in range(4))
+    return chars if chars.strip("\x00").isprintable() else f"0x{code:08x}"
+
+
+def frame_timestamp(
+    cfg: CameraConfig,
+    receive_time: float,
+    driver_time_s: Optional[float] = None,
+):
+    """Best estimate of exposure time, plus its source and uncertainty.
+
+    Order of preference:
+
+    1. The V4L2 buffer timestamp, but ONLY if it is demonstrably in our
+       clock domain: not after the receive time and no more than
+       ``max_receive_latency_s + one frame period`` before it.  uvcvideo
+       stamps buffers with CLOCK_MONOTONIC, which is what
+       ``time.monotonic()`` reads on Linux -- but that is checked per frame,
+       never assumed.
+    2. Receive time minus a MEASURED fixed latency (``exposure_latency_s``).
+    3. Receive time, with an explicit uncertainty bound.
+    """
+    period = 1.0 / max(cfg.fps, 1)
+    bound = cfg.max_receive_latency_s + period
+    if driver_time_s is not None and 0.0 <= receive_time - driver_time_s <= bound:
+        return driver_time_s, "driver_monotonic", period
+    if cfg.exposure_latency_s is not None:
+        return receive_time - cfg.exposure_latency_s, "receive_minus_latency", period
+    return receive_time, "receive_time", bound
 
 
 class _FpsCounter:
@@ -136,6 +171,13 @@ class ThreadedCamera(FrameSource):
 
         self._fps = _FpsCounter()
         self._health = CameraHealth(name=cfg.name)
+        #: Incremented on every successful (re)open.
+        self._epoch = 0
+        #: Negotiated format: what the DRIVER agreed to, not what we asked.
+        self.negotiated: Dict[str, object] = {}
+        #: Last inspected content format (shape/dtype/mono), see image_format.
+        self.content_format: Dict[str, object] = {}
+        self._frames_since_inspect = 0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -213,6 +255,17 @@ class ThreadedCamera(FrameSource):
 
             actual_w = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
             actual_h = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            self._epoch += 1
+            self.negotiated = {
+                "fourcc": decode_fourcc(capture.get(cv2.CAP_PROP_FOURCC)),
+                "width": actual_w,
+                "height": actual_h,
+                "fps": float(capture.get(cv2.CAP_PROP_FPS) or 0.0),
+                "requested": f"{self.cfg.fourcc} {self.cfg.width}x{self.cfg.height}@{self.cfg.fps}",
+                "epoch": self._epoch,
+            }
+            self._frames_since_inspect = 0
+            logger.info("camera %s: negotiated %s", self.name, self.negotiated)
             if (actual_w, actual_h) != (self.cfg.width, self.cfg.height):
                 logger.warning(
                     "camera %s: requested %dx%d but driver gave %dx%d; intrinsics "
@@ -269,13 +322,28 @@ class ThreadedCamera(FrameSource):
                     logger.info("camera %s: RECOVERED after %d attempts", self.name, attempt)
                 attempt = 0
 
+            driver_time = None
             try:
-                ok, image = self._capture.read()
+                # grab() returns as soon as the buffer is dequeued; sampling
+                # the clock HERE (before the MJPG decode in retrieve()) keeps
+                # decode time out of the timestamp.
+                ok = self._capture.grab()
+                now = time.monotonic()
+                image = None
+                if ok:
+                    ok, image = self._capture.retrieve()
+                    try:
+                        import cv2
+
+                        msec = float(self._capture.get(cv2.CAP_PROP_POS_MSEC))
+                        driver_time = msec / 1000.0 if msec > 0 else None
+                    except Exception:  # noqa: BLE001 - optional information
+                        driver_time = None
             except Exception as exc:  # noqa: BLE001 - backend can raise on unplug
                 ok, image = False, None
+                now = time.monotonic()
                 self._note_error(f"read raised: {exc}")
 
-            now = time.monotonic()
             if not ok or image is None:
                 with self._lock:
                     self._health.consecutive_failures += 1
@@ -289,9 +357,21 @@ class ThreadedCamera(FrameSource):
                     self._stop_event.wait(0.1)
                 continue
 
+            capture_format = self._inspect(image)
+            if capture_format is None:
+                continue
+            stamp, source, uncertainty = frame_timestamp(self.cfg, now, driver_time)
             self._seq += 1
             frame = Frame(
-                camera_id=self.name, seq=self._seq, timestamp=now, image=image
+                camera_id=self.name,
+                seq=self._seq,
+                timestamp=stamp,
+                image=image,
+                receive_time=now,
+                timestamp_source=source,
+                timestamp_uncertainty_s=uncertainty,
+                epoch=self._epoch,
+                capture_format=capture_format,
             )
             with self._lock:
                 self._frame = frame
@@ -302,6 +382,35 @@ class ThreadedCamera(FrameSource):
                 logger.info("camera %s: streaming", self.name)
                 was_healthy = True
         self._release()
+
+    def _inspect(self, image) -> Optional[Dict[str, object]]:
+        """Check content format on the first frame after (re)open and every
+        30 frames after.  Returns None for an unusable frame (dropped)."""
+        if self.content_format and self._frames_since_inspect < 30:
+            self._frames_since_inspect += 1
+            return self.content_format
+        try:
+            fmt = inspect_frame(image)
+        except ImageFormatError as exc:
+            self._note_error(f"unusable frame: {exc}")
+            return None
+        self._frames_since_inspect = 0
+        info: Dict[str, object] = dict(fmt.as_dict())
+        info.update({k: v for k, v in self.negotiated.items() if k == "fourcc"})
+        mismatch = check_frame_size(fmt, *self.cfg.calibration_size) if self.cfg.has_calibrated_intrinsics else None
+        info["size_mismatch"] = mismatch or ""
+        if info != self.content_format:
+            logger.info("camera %s: content %s", self.name, info)
+            if self.cfg.color_mode == "color" and fmt.is_mono:
+                logger.warning(
+                    "camera %s is configured 'color' but delivers GRAY frames; bumper "
+                    "colour predictions from it are treated as unknown alliance",
+                    self.name,
+                )
+            if mismatch:
+                logger.error("camera %s: %s -- no ranging/AprilTags from it", self.name, mismatch)
+        self.content_format = info
+        return info
 
 
 class ReplaySource(FrameSource):
@@ -421,7 +530,9 @@ class ReplaySource(FrameSource):
         while not self._stop_event.is_set():
             started = time.monotonic()
             if images:
-                image = cv2.imread(images[index % len(images)])
+                # UNCHANGED keeps a mono PNG mono (2-D) instead of
+                # silently expanding it to BGR.
+                image = cv2.imread(images[index % len(images)], cv2.IMREAD_UNCHANGED)
                 index += 1
                 if not self.loop and index >= len(images):
                     self._exhausted = True
@@ -442,7 +553,16 @@ class ReplaySource(FrameSource):
             now = time.monotonic()
             self._seq += 1
             with self._lock:
-                self._frame = Frame(self.name, self._seq, now, image)
+                try:
+                    fmt = inspect_frame(image).as_dict()
+                except ImageFormatError as exc:
+                    self._health.last_error = f"unusable replay frame: {exc}"
+                    fmt = None
+                if fmt is not None:
+                    self._frame = Frame(
+                        self.name, self._seq, now, image, receive_time=now,
+                        timestamp_source="replay_receive", capture_format=fmt,
+                    )
                 self._health.frames_captured += 1
                 self._fps.tick(now)
             if self._exhausted:
@@ -532,6 +652,8 @@ def build_camera_manager(
 
 
 __all__ = [
+    "decode_fourcc",
+    "frame_timestamp",
     "CameraManager",
     "FrameSource",
     "ReplaySource",

@@ -1,0 +1,636 @@
+"""Navigation with a planner: target DESIRABILITY separated from route FEASIBILITY.
+
+Per cycle:
+
+1. **Pose gate** -- an invalid pose never translates (same rule, same
+   explicit ``translation_inhibited`` semantics, as the legacy navigator).
+2. **Obstacles** -- EVERY robot track (opponent, teammate, unknown) becomes
+   one or more circles: its observed/predicted position grown by its
+   radius; stale tracks grow with time (bounded); moving tracks add a
+   bounded number of predicted positions.
+3. **Candidates and desirability** -- fuel pockets scored on density,
+   freshness, distance and heading ONLY.  Obstacles do not enter the
+   score: whether a target can be reached is a separate question.
+4. **Feasibility** -- the best few candidates are planned with grid A*
+   (:mod:`planner`); unreachable ones are rejected with the planner's
+   reason; the final score adds the detour penalty.  Target-switch
+   hysteresis keeps the current target unless another beats it by a margin
+   after a minimum dwell.
+5. **Search / staging** -- with no feasible target: drive to the search
+   point through the SAME planner, or rotate/hold in place per the two
+   explicit settings.
+6. **Follow** -- the holonomic or differential follower consumes EXACTLY
+   the stored path (``plan_id`` is carried into the command and the
+   decision record), then acceleration and stopping-distance limits.
+7. **Stop explicitly** -- every non-driving outcome is a
+   ``DesiredMotion`` with ``hard_stop``/``translation_inhibited`` and a
+   machine-readable ``stop_reason``.
+
+``last_decision`` holds everything the decision display shows.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .config import NavigationConfig
+from .field_geometry import FieldGeometry, NamedPose
+from .follower import FollowCommand, make_follower, stopping_speed
+from .geometry import wrap_angle
+from .navigation import FuelPocket, cluster_fuel, search_rotation
+from .planner import CircleObstacle, GridPlanner, PlanResult, path_length, remaining_path
+from .types import DesiredMotion, PoseEstimate, Track
+
+Point = Tuple[float, float]
+
+
+@dataclass
+class Candidate:
+    key: str
+    kind: str  # "fuel_pocket" | "goal" | "search_point"
+    x: float
+    y: float
+    count: int = 0
+    track_ids: List[int] = field(default_factory=list)
+    mean_confidence: float = 0.0
+    distance_m: float = 0.0
+    heading_error_rad: float = 0.0
+    terms: Dict[str, float] = field(default_factory=dict)
+    desirability: float = 0.0
+    planned: bool = False
+    feasible: Optional[bool] = None  # None == not evaluated this cycle
+    path_length_m: Optional[float] = None
+    detour_m: Optional[float] = None
+    score: Optional[float] = None
+    rejected: str = ""
+    selected: bool = False
+    final_heading: Optional[float] = None
+    tolerance_m: float = 0.3
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "key": self.key, "kind": self.kind, "x": self.x, "y": self.y,
+            "count": self.count, "track_ids": list(self.track_ids),
+            "distance_m": self.distance_m, "heading_error_rad": self.heading_error_rad,
+            "terms": dict(self.terms), "desirability": self.desirability,
+            "planned": self.planned, "feasible": self.feasible,
+            "path_length_m": self.path_length_m, "detour_m": self.detour_m,
+            "score": self.score, "rejected": self.rejected, "selected": self.selected,
+        }
+
+
+@dataclass
+class ActivePlan:
+    plan_id: int
+    target: Candidate
+    path: List[Point]
+    created: float
+    result: PlanResult
+
+
+class PlanningNavigator:
+    """Drop-in replacement for :class:`navigation.Navigator` (same ``plan``)."""
+
+    def __init__(
+        self,
+        cfg: NavigationConfig,
+        geometry: FieldGeometry,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self.cfg = cfg
+        self.geometry = geometry
+        self.clock = clock
+        self.planner = GridPlanner(
+            geometry, cfg.grid_resolution_m, cfg.own_robot_radius_m, cfg.safety_margin_m,
+            cfg.wall_margin_extra_m, clock=clock,
+        )
+        self.follower = make_follower(cfg)
+        self.drive_profile = cfg.drive_profile
+        #: Explicit drive-to-pose goal (routine / taped-goal trial).  When set,
+        #: fuel is ignored and this is the only candidate.
+        self.goal: Optional[NamedPose] = None
+        #: When set, the navigator holds still (hard stop) with this reason --
+        #: e.g. a routine that is scoring or finished.  Pose rule still first.
+        self.hold: Optional[str] = None
+        self.active: Optional[ActivePlan] = None
+        self._next_plan_id = 1
+        self._last_plan_time = -math.inf
+        self._target_since = -math.inf
+        self._target_seen = -math.inf
+        self._last_cmd: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._last_time: Optional[float] = None
+        #: Kept for the legacy debugging tools / harness.
+        self.last_pockets: List[FuelPocket] = []
+        self.last_decision: Dict[str, Any] = {}
+        # Statistics (planning time is wall clock, ``clock``).
+        self.plan_times_s: List[float] = []
+        self.cycle_plan_times_s: List[float] = []
+        self.deadline_misses = 0
+        self.plans_total = 0
+        self.replans: Dict[str, int] = {}
+
+    # -- goal control --------------------------------------------------------
+
+    @property
+    def pursuing_fuel(self) -> bool:
+        return self.active is not None and self.active.target.kind == "fuel_pocket"
+
+    def set_goal(self, pose: Optional[NamedPose]) -> None:
+        if pose is not None and (self.goal is None or self.goal != pose):
+            self.active = None
+        if pose is None and self.goal is not None:
+            self.active = None
+        self.goal = pose
+
+    # -- main entry ----------------------------------------------------------
+
+    def plan(
+        self,
+        pose_estimate: PoseEstimate,
+        fuel_tracks: Sequence[Track],
+        robot_tracks: Sequence[Track],
+        now: float,
+    ) -> DesiredMotion:
+        dt = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
+        self._last_time = now
+        decision: Dict[str, Any] = {
+            "mode": "planner", "drive_profile": self.drive_profile,
+            "goal": None if self.goal is None else self.goal.as_dict(),
+            "candidates": [], "selected": None, "obstacles": [],
+            "plan": None, "replan_reason": "", "follower": None,
+            "planning_ms": 0.0, "deadline_missed": False,
+        }
+        self.last_decision = decision
+        self.last_pockets = []
+
+        # ---- RULE 1: no valid pose => no translation. Stays first. ----
+        if not pose_estimate.valid:
+            self.active = None
+            omega = (
+                self.cfg.search_rotation_radps
+                if self.cfg.allow_search_rotation_when_pose_invalid else 0.0
+            )
+            return self._emit(decision, DesiredMotion(
+                0.0, 0.0, omega,
+                reason=f"pose invalid ({pose_estimate.invalid_reason or 'unknown'}): translation suppressed",
+                confidence=0.0, field_relative=False, translation_inhibited=True,
+                stop_reason="pose_invalid", stamp=now,
+            ), now)
+
+        if self.hold:
+            self.active = None
+            return self._emit(decision, DesiredMotion.stopped(f"holding: {self.hold}", "hold"), now)
+
+        pose = pose_estimate.pose
+        obstacles = self.obstacles(robot_tracks, now)
+        decision["obstacles"] = [o.__dict__ for o in obstacles]
+
+        candidates = self._candidates(pose, fuel_tracks)
+        self._remember_target(candidates, now)
+        cycle_started = self.clock()
+        plans_before = self.plans_total
+        selected, replan_reason = self._select(pose, candidates, obstacles, now)
+        cycle_plan_s = self.clock() - cycle_started
+        decision["planning_ms"] = cycle_plan_s * 1000.0
+        decision["replan_reason"] = replan_reason
+        decision["plans_this_cycle"] = self.plans_total - plans_before
+        if self.plans_total > plans_before:
+            self.cycle_plan_times_s.append(cycle_plan_s)
+            if cycle_plan_s > self.cfg.planning_deadline_s:
+                self.deadline_misses += 1
+                decision["deadline_missed"] = True
+        decision["candidates"] = [c.as_dict() for c in candidates]
+
+        if selected is None:
+            return self._emit(decision, self._no_target(pose, candidates, obstacles, now), now)
+
+        decision["selected"] = selected.key
+        active = self.active
+        assert active is not None
+        decision["plan"] = self._plan_dict(active)
+        face = (selected.x, selected.y) if selected.kind == "fuel_pocket" else None
+        follow = self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
+        decision["follower"] = _follow_dict(follow)
+
+        if follow.phase == "arrived":
+            arrived = DesiredMotion.stopped(f"arrived at {selected.kind} {selected.key}", "arrived")
+            arrived.target = (selected.x, selected.y)
+            arrived.plan_id = active.plan_id
+            arrived.stamp = now
+            arrived.confidence = pose_estimate.quality
+            return self._emit(decision, arrived, now)
+
+        vx, vy, omega = self._limit(follow, pose, obstacles, dt)
+        if vx is None:
+            stop = DesiredMotion.stopped(
+                "obstacle inside stopping distance; stopping and replanning", "imminent_collision")
+            stop.target, stop.plan_id, stop.stamp = (selected.x, selected.y), active.plan_id, now
+            self.active = None
+            return self._emit(decision, stop, now)
+
+        words = {"fuel_pocket": f"approach fuel pocket ({selected.count} piece(s)",
+                 "goal": f"drive to goal pose {selected.key} (", "search_point": "move to search point ("}[selected.kind]
+        sep = ", " if selected.kind == "fuel_pocket" else ""
+        reason = (f"{words}{sep}{follow.remaining_m:.1f} m) [{follow.phase}, plan #{active.plan_id}, "
+                  f"{self.drive_profile}]")
+        if replan_reason:
+            reason += f" (replanned: {replan_reason})"
+        motion = DesiredMotion(
+            vx, vy, omega, reason=reason, target=(selected.x, selected.y),
+            confidence=pose_estimate.quality, field_relative=follow.field_relative,
+            stamp=now, plan_id=active.plan_id, drive_profile=self.drive_profile,
+        )
+        if selected.kind == "search_point":
+            moving_omega, _ = search_rotation(self.cfg)
+            if moving_omega and self.drive_profile == "holonomic":
+                motion.omega_radps = moving_omega
+        return self._emit(decision, motion, now)
+
+    # -- obstacles -----------------------------------------------------------
+
+    def obstacles(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
+        """Every robot, grown for staleness and swept along its prediction."""
+        cfg = self.cfg
+        circles: List[CircleObstacle] = []
+        for track in robot_tracks:
+            staleness = max(0.0, now - track.last_seen)
+            growth = min(staleness * cfg.stale_robot_growth_mps, cfg.max_stale_growth_m)
+            radius = cfg.opponent_radius_m + growth
+            x, y = track.x, track.y
+            kind = "stale" if growth > 0.05 else "observed"
+            if track.velocity_valid:
+                # Bring the track to the present (bounded), then sweep forward.
+                lead = min(staleness, cfg.prediction_horizon_s)
+                x, y = track.x + track.vx * lead, track.y + track.vy * lead
+            circles.append(CircleObstacle(x, y, radius, track.track_id, kind))
+            if track.velocity_valid and cfg.prediction_steps > 0:
+                for k in range(1, cfg.prediction_steps + 1):
+                    t = cfg.prediction_horizon_s * k / cfg.prediction_steps
+                    circles.append(CircleObstacle(
+                        x + track.vx * t, y + track.vy * t, radius, track.track_id, "predicted"))
+        return circles
+
+    # -- candidates ----------------------------------------------------------
+
+    def _candidates(self, pose, fuel_tracks: Sequence[Track]) -> List[Candidate]:
+        cfg = self.cfg
+        if self.goal is not None:
+            g = self.goal
+            c = Candidate(f"goal:{g.name}", "goal", g.x, g.y, final_heading=g.theta,
+                          tolerance_m=g.tolerance_m)
+            c.distance_m = math.hypot(g.x - pose.x, g.y - pose.y)
+            c.desirability = 0.0
+            return [c]
+
+        candidates: List[Candidate] = []
+        for cluster in cluster_fuel(fuel_tracks, cfg.cluster_radius_m):
+            weights = [max(t.confidence, 1e-6) for t in cluster]
+            total = sum(weights)
+            x = sum(t.x * w for t, w in zip(cluster, weights)) / total
+            y = sum(t.y * w for t, w in zip(cluster, weights)) / total
+            ids = sorted(t.track_id for t in cluster)
+            c = Candidate("fuel:" + ",".join(map(str, ids)), "fuel_pocket", x, y,
+                          count=len(cluster), track_ids=ids,
+                          tolerance_m=cfg.arrive_tolerance_m)
+            c.mean_confidence = sum(t.confidence for t in cluster) / len(cluster)
+            c.distance_m = math.hypot(x - pose.x, y - pose.y)
+            c.heading_error_rad = abs(wrap_angle(math.atan2(y - pose.y, x - pose.x) - pose.theta))
+            # Desirability: NO obstacle terms.  Feasibility is separate.
+            c.terms = {
+                "density": cfg.weight_density * (len(cluster) - 1),
+                "freshness": cfg.weight_freshness * c.mean_confidence,
+                "distance": -cfg.weight_distance * c.distance_m,
+                "heading": -cfg.weight_heading * c.heading_error_rad,
+            }
+            c.desirability = sum(c.terms.values())
+            if not self.geometry.contains(x, y, cfg.wall_margin_m):
+                c.rejected = "too_close_to_wall"
+            elif float(self.geometry.static_distance(x, y)) < 0.0:
+                c.rejected = "inside_static_structure"
+            elif c.distance_m > cfg.max_target_distance_m:
+                c.rejected = "too_far"
+            candidates.append(c)
+            self.last_pockets.append(FuelPocket(
+                x=x, y=y, count=c.count, mean_confidence=c.mean_confidence,
+                distance_m=c.distance_m, heading_error_rad=c.heading_error_rad,
+                path_clearance_m=math.inf, blocked=False, score=c.desirability, track_ids=ids,
+            ))
+        candidates.sort(key=lambda c: c.desirability, reverse=True)
+        self.last_pockets.sort(key=lambda p: p.score, reverse=True)
+        return candidates
+
+    def _remember_target(self, candidates: List[Candidate], now: float) -> None:
+        """Bounded object permanence for the COMMITTED fuel target."""
+        active = self.active
+        if self.goal is not None or active is None or active.target.kind != "fuel_pocket":
+            return
+        if self._match_current(candidates) is not None:
+            self._target_seen = now
+            return
+        unseen = now - self._target_seen
+        if unseen > self.cfg.target_memory_s:
+            return
+        old = active.target
+        remembered = Candidate(old.key, old.kind, old.x, old.y, count=old.count,
+                               track_ids=list(old.track_ids), tolerance_m=old.tolerance_m)
+        remembered.desirability = old.desirability
+        remembered.terms = dict(old.terms, remembered_unseen_s=unseen)
+        remembered.distance_m = old.distance_m
+        candidates.append(remembered)
+
+    def _match_current(self, candidates: Sequence[Candidate]) -> Optional[Candidate]:
+        if self.active is None:
+            return None
+        current = self.active.target
+        for c in candidates:
+            if c.kind != current.kind or c.rejected:
+                continue
+            if c.key == current.key:
+                return c
+            if c.kind == "fuel_pocket" and (
+                set(c.track_ids) & set(current.track_ids)
+                or math.hypot(c.x - current.x, c.y - current.y) <= self.cfg.cluster_radius_m
+            ):
+                return c
+        return None
+
+    # -- feasibility, hysteresis, replanning -------------------------------
+
+    def _plan_to(self, pose, c: Candidate, obstacles, budget_left: float) -> PlanResult:
+        result = self.planner.plan(
+            (pose.x, pose.y), (c.x, c.y), obstacles,
+            goal_tolerance_m=c.tolerance_m,
+            max_expansions=self.cfg.max_expansions,
+            deadline_s=max(budget_left, 0.0),
+        )
+        self.plans_total += 1
+        self.plan_times_s.append(result.plan_time_s)
+        c.planned = True
+        c.feasible = result.ok
+        if result.ok:
+            c.path_length_m = result.length_m
+            c.detour_m = max(0.0, result.length_m - c.distance_m)
+            c.score = c.desirability - self.cfg.weight_distance * c.detour_m
+        else:
+            c.rejected = f"no_route:{result.reason}"
+        return result
+
+    def _path_still_valid(self, pose, obstacles) -> Tuple[bool, str]:
+        active = self.active
+        if active is None:
+            return False, "no_plan"
+        rest, _ = remaining_path(active.path, pose.x, pose.y)
+        path = [(pose.x, pose.y)] + rest
+        clearance = self.planner.path_clearance(path, obstacles)
+        # Tolerate shrinking into half the margin (predictions jitter) but
+        # never toward contact.
+        floor = self.cfg.own_robot_radius_m + 0.5 * self.cfg.safety_margin_m
+        if clearance < floor:
+            return False, f"path_obstructed(clearance {clearance:.2f} m)"
+        return True, ""
+
+    def _select(self, pose, candidates: List[Candidate], obstacles, now: float):
+        cfg = self.cfg
+        current = self._match_current(candidates)
+        valid, invalid_why = self._path_still_valid(pose, obstacles) if current else (False, "")
+        if current is not None and current.kind == "fuel_pocket":
+            # The pocket's centroid moves as tracks update; follow it.
+            moved = math.hypot(current.x - self.active.target.x, current.y - self.active.target.y)
+            if moved > max(0.25, current.tolerance_m):
+                valid, invalid_why = False, f"target_moved({moved:.2f} m)"
+
+        since_plan = now - self._last_plan_time
+        if current is not None and valid:
+            if since_plan < cfg.replan_period_s:
+                # Hold: nothing invalidated the plan.
+                current.selected = True
+                current.feasible = True
+                for c in candidates:
+                    if c is not current and not c.rejected:
+                        c.rejected = "not_evaluated:holding_current_target"
+                self.active.target = current
+                return current, ""
+            replan_reason = "periodic"
+        elif current is None:
+            replan_reason = "target_lost" if self.active is not None else "no_plan"
+        else:
+            replan_reason = invalid_why
+            if since_plan < cfg.min_replan_interval_s and invalid_why.startswith("target_moved"):
+                current.selected = True
+                self.active.target = current
+                return current, ""
+
+        self.replans[replan_reason.split("(")[0]] = self.replans.get(replan_reason.split("(")[0], 0) + 1
+        started = self.clock()
+        best: Optional[Candidate] = None
+        best_result: Optional[PlanResult] = None
+        planned = 0
+        ordered = sorted(candidates, key=lambda c: (c is not current, -c.desirability))
+        for c in ordered:
+            if c.rejected:
+                continue
+            if planned >= cfg.max_candidates_planned:
+                c.rejected = "not_planned:candidate_limit"
+                continue
+            budget_left = cfg.max_plan_time_s - (self.clock() - started)
+            if budget_left <= 0:
+                c.rejected = "not_planned:planning_time_budget"
+                continue
+            result = self._plan_to(pose, c, obstacles, budget_left)
+            planned += 1
+            if not result.ok:
+                continue
+            if best is None or (c.score or 0.0) > (best.score or 0.0):
+                best, best_result = c, result
+
+        # Hysteresis: keep the current target unless the best one is clearly
+        # better AND we have held the current one long enough.
+        if current is not None and current.feasible and best is not None and best is not current:
+            held = now - self._target_since
+            if held < cfg.target_min_dwell_s or (best.score or 0) < (current.score or 0) + cfg.target_switch_margin:
+                best.rejected = (
+                    f"hysteresis:kept_current(margin {((best.score or 0) - (current.score or 0)):.2f}"
+                    f" < {cfg.target_switch_margin}, held {held:.2f}s)"
+                )
+                best = current
+                best_result = None  # re-plan stored below
+        if best is not None and best_result is None:
+            best_result = self._plan_to(pose, best, obstacles, cfg.max_plan_time_s)
+            if not best_result.ok:
+                best = None
+
+        self._last_plan_time = now
+        if best is None:
+            self.active = None
+            return None, replan_reason
+        for c in candidates:
+            if c is not best and c.feasible and not c.rejected:
+                c.rejected = "lower_score"
+        best.selected = True
+        if self.active is None or self.active.target.key != best.key:
+            self._target_since = now
+            self._target_seen = now
+        self.active = ActivePlan(self._next_plan_id, best, list(best_result.path), now, best_result)
+        self._next_plan_id += 1
+        return best, replan_reason
+
+    # -- no target -----------------------------------------------------------
+
+    def _no_target(self, pose, candidates, obstacles, now) -> DesiredMotion:
+        cfg = self.cfg
+        moving_omega, stationary_omega = search_rotation(cfg)
+        decision = self.last_decision
+        reasons = sorted({c.rejected for c in candidates if c.rejected})
+        if self.goal is not None:
+            why = reasons[0] if reasons else "unknown"
+            return DesiredMotion.stopped(f"no route to goal {self.goal.name}: {why}", "no_route")
+
+        point = cfg.search_point_field
+        if point is not None and math.hypot(point[0] - pose.x, point[1] - pose.y) > cfg.arrive_tolerance_m:
+            c = Candidate("search_point", "search_point", point[0], point[1], tolerance_m=cfg.arrive_tolerance_m)
+            started = self.clock()
+            result = self._plan_to(pose, c, obstacles, cfg.max_plan_time_s)
+            decision["planning_ms"] += (self.clock() - started) * 1000.0
+            decision["candidates"].append(c.as_dict())
+            if result.ok:
+                c.selected = True
+                self.active = ActivePlan(self._next_plan_id, c, list(result.path), now, result)
+                self._next_plan_id += 1
+                self._last_plan_time = now
+                decision["selected"] = c.key
+                decision["plan"] = self._plan_dict(self.active)
+                follow = self.follower.command(pose, self.active.path, c.tolerance_m)
+                decision["follower"] = _follow_dict(follow)
+                vx, vy, omega = self._limit(follow, pose, obstacles, 0.0)
+                if vx is None:
+                    return DesiredMotion.stopped("search move blocked inside stopping distance", "imminent_collision")
+                if moving_omega and self.drive_profile == "holonomic":
+                    omega = moving_omega
+                return DesiredMotion(vx, vy, omega,
+                                     reason="no reachable fuel; moving to search point" +
+                                     (f" ({', '.join(reasons)})" if reasons else ""),
+                                     target=point, confidence=0.0, field_relative=follow.field_relative,
+                                     stamp=now, plan_id=self.active.plan_id, drive_profile=self.drive_profile)
+            reasons.append(f"search_point:{result.reason}")
+
+        detail = f" ({', '.join(reasons)})" if reasons else ""
+        if any(r.startswith("no_route") or r.startswith("search_point") for r in reasons):
+            # There WAS something to go for and no way to reach it.
+            if stationary_omega:
+                return DesiredMotion(0.0, 0.0, stationary_omega,
+                                     reason=f"no feasible route; rotating in place to search{detail}",
+                                     field_relative=False, translation_inhibited=True,
+                                     stop_reason="no_route", stamp=now, drive_profile=self.drive_profile)
+            return DesiredMotion.stopped(f"no feasible route; stopped{detail}", "no_route")
+        if stationary_omega:
+            return DesiredMotion(0.0, 0.0, stationary_omega,
+                                 reason=f"no fuel known; rotating in place to search{detail}",
+                                 field_relative=False, translation_inhibited=True,
+                                 stop_reason="searching_in_place", stamp=now, drive_profile=self.drive_profile)
+        return DesiredMotion.stopped(f"no fuel known; holding (stationary search rotation disabled){detail}",
+                                     "idle_no_target")
+
+    # -- limits ----------------------------------------------------------------
+
+    def _limit(self, follow: FollowCommand, pose, obstacles, dt: float):
+        """Acceleration + stopping-distance limits.  (None, ...) == stop now."""
+        cfg = self.cfg
+        vx, vy, omega = follow.vx, follow.vy, follow.omega
+        step = dt if dt > 0 else 0.02
+        pvx, pvy, pomega = self._last_cmd
+        # Compare in the same frame: convert a robot-relative command to field.
+        if follow.field_relative:
+            fvx, fvy = vx, vy
+        else:
+            fvx = vx * math.cos(pose.theta) - vy * math.sin(pose.theta)
+            fvy = vx * math.sin(pose.theta) + vy * math.cos(pose.theta)
+        dvx, dvy = fvx - pvx, fvy - pvy
+        change = math.hypot(dvx, dvy)
+        speeding_up = math.hypot(fvx, fvy) > math.hypot(pvx, pvy)
+        limit = (cfg.max_accel_mps2 if speeding_up else cfg.max_decel_mps2) * step
+        if change > limit > 0:
+            scale = limit / change
+            fvx, fvy = pvx + dvx * scale, pvy + dvy * scale
+        domega = omega - pomega
+        if abs(domega) > cfg.max_alpha_radps2 * step:
+            omega = pomega + math.copysign(cfg.max_alpha_radps2 * step, domega)
+
+        speed = math.hypot(fvx, fvy)
+        if speed > 1e-6:
+            # Stopping distance along the direction of travel must be free of
+            # contact (footprint radius, no margin) right now.
+            reach = speed * speed / (2.0 * cfg.max_decel_mps2) + cfg.stopping_buffer_m
+            end = (pose.x + fvx / speed * reach, pose.y + fvy / speed * reach)
+            clearance = self.planner.segment_clearance((pose.x, pose.y), end, obstacles)
+            start_clear = float(self.planner.clearance_at(pose.x, pose.y, obstacles))
+            if clearance < cfg.own_robot_radius_m and clearance < start_clear - 1e-6:
+                self._last_cmd = (0.0, 0.0, 0.0)
+                return None, None, None
+        self._last_cmd = (fvx, fvy, omega)
+        if follow.field_relative:
+            return fvx, fvy, omega
+        # Back to robot frame; a differential command stays strafe-free.
+        rvx = fvx * math.cos(pose.theta) + fvy * math.sin(pose.theta)
+        return rvx, 0.0, omega
+
+    def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
+        if motion.hard_stop or motion.translation_inhibited:
+            self._last_cmd = (0.0, 0.0, motion.omega_radps if not motion.hard_stop else 0.0)
+        if not motion.drive_profile:
+            motion.drive_profile = self.drive_profile
+        if motion.stamp is None:
+            motion.stamp = now
+        decision["motion"] = {
+            "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,
+            "field_relative": motion.field_relative, "hard_stop": motion.hard_stop,
+            "translation_inhibited": motion.translation_inhibited,
+            "stop_reason": motion.stop_reason, "reason": motion.reason, "plan_id": motion.plan_id,
+        }
+        return motion
+
+    @staticmethod
+    def _plan_dict(active: ActivePlan) -> Dict[str, Any]:
+        r = active.result
+        return {
+            "plan_id": active.plan_id, "path": [list(p) for p in active.path],
+            "target": active.target.key, "created": active.created,
+            "length_m": path_length(active.path), "min_clearance_m": r.min_clearance_m,
+            "plan_time_ms": r.plan_time_s * 1000.0, "expansions": r.expansions,
+            "escaped_start": r.escaped_start, "goal_adjusted": r.goal_adjusted,
+        }
+
+    def stats(self) -> Dict[str, Any]:
+        times = sorted(self.cycle_plan_times_s)
+        def pct(p):
+            return times[min(len(times) - 1, int(p * len(times)))] * 1000.0 if times else None
+        return {
+            "planning_cycles": len(times), "plans_total": self.plans_total,
+            "cycle_plan_ms_p50": pct(0.5), "cycle_plan_ms_p95": pct(0.95),
+            "cycle_plan_ms_max": times[-1] * 1000.0 if times else None,
+            "deadline_s": self.cfg.planning_deadline_s, "deadline_misses": self.deadline_misses,
+            "replans": dict(self.replans),
+        }
+
+
+def _follow_dict(follow: FollowCommand) -> Dict[str, Any]:
+    return {
+        "phase": follow.phase, "remaining_m": follow.remaining_m,
+        "heading_error_rad": follow.heading_error_rad,
+        "lookahead": None if follow.lookahead is None else list(follow.lookahead),
+        "field_relative": follow.field_relative,
+    }
+
+
+def build_navigator(cfg: NavigationConfig, geometry: Optional[FieldGeometry], bounds=None):
+    """The configured navigator: planner (default) or the legacy reactive one."""
+    from .navigation import Navigator
+
+    if cfg.mode == "reactive" or geometry is None:
+        return Navigator(cfg, bounds)
+    return PlanningNavigator(cfg, geometry)
+
+
+__all__ = ["ActivePlan", "Candidate", "PlanningNavigator", "build_navigator"]

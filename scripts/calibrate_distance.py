@@ -220,12 +220,14 @@ def main() -> int:
     parser.add_argument("--collect", action="store_true", help="collect samples live")
     parser.add_argument("--data", default="", help="CSV of raw_m,true_m")
     parser.add_argument("--order", type=int, default=2, help="polynomial order (1-3)")
+    parser.add_argument("--profile", default=None,
+                        help="config profile (frc_dual_color | frc_single_color | rover_mono); default $FRC_PROFILE or frc_dual_color")
     args = parser.parse_args()
 
     if not 1 <= args.order <= 3:
         raise SystemExit("--order must be 1, 2 or 3; higher orders extrapolate wildly")
 
-    cfg = load_config()
+    cfg = load_config(args.profile)
     try:
         camera_cfg = cfg.camera(args.camera)
     except KeyError:

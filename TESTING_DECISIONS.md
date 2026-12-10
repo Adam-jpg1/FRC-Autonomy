@@ -156,13 +156,42 @@ target choice:
 | `odometry_goes_stale_invalidates_pose` | frozen RIO timestamp → invalid → stop |
 | `tag_fix_makes_pose_valid` | real `add_tag_estimate()` enables navigation |
 | `red_alliance_blue_bumper_is_opponent` | friend/foe routing |
-| `red_alliance_red_bumper_is_friendly` | teammate never an obstacle |
+| `red_alliance_red_bumper_is_teammate_obstacle` | **CHANGED REQUIREMENT** (was `..._is_friendly`): a confirmed teammate is counted as a teammate, never as an opponent, but it **is** tracked and avoided |
 | `unknown_alliance_treats_robots_as_obstacles` | conservative with no FMS data |
 | `dense_cluster_beats_isolated_piece` | density outweighs distance |
 | `adjacent_objects_merge_within_radius` | **documents a finding — see §7** |
-| `opponent_blocking_path_is_penalized` | blocked pocket flagged and penalized |
-| `opponent_near_robot_pushes_command_sideways` | repulsion fires inside the safe radius |
+| `opponent_blocking_path_is_penalized` | blocked pocket flagged and penalized (runs the legacy `reactive` navigator) |
+| `opponent_near_robot_pushes_command_sideways` | repulsion fires inside the safe radius (legacy `reactive` navigator) |
+| `planner_routes_around_robot_on_straight_path` | robot (3,4), fuel (8,4), robot at (6.4,4): a plan exists, clears the inflated robot, and the trace cycle id matches the display snapshot |
 | `contract_and_heartbeat_hold` | full NT contract, advancing heartbeat |
+
+---
+
+### Why scenarios changed
+
+The original spec said teammates were never obstacles. The new requirement
+separates **collision avoidance** (every physical robot, whatever its
+alliance) from **strategy** (confirmed opponents). The teammate scenario
+now asserts both halves: the teammate is not counted as an opponent, and it
+is avoided. The two avoidance scenarios that test the old local-push
+navigator now select `navigation.mode: reactive` explicitly, so they still
+test that code. The planner, which is the new default, has its own scenario
+and the closed-loop tests in `tests/test_planner.py`.
+
+New scenario keys: `teammate_tracks`, `confirmed_opponent_tracks`,
+`legacy_opponent_count`, `robot_obstacle_count`, `plan_exists`,
+`plan_min_clearance_at_least`, `plan_waypoints_at_least`,
+`nav_stop_reason`, `trace_cycle_matches`.
+
+### Beyond the harness
+
+| file | covers |
+|---|---|
+| `tests/test_command_semantics.py` | an ENABLED controller across valid → invalid → recovery, planner failure, disable and stale command; checks the **published** axes (the -0.85 → -0.79 bug); applied only with receiver feedback |
+| `tests/test_timing.py` | stationary object seen during a turn, delayed and repeated frames, ±π heading wrap, clock reset |
+| `tests/test_planner.py` | routes, corners, wall clearance, replanning, hysteresis, differential and holonomic closed loop, search rotation |
+| `tests/test_robot_tracking.py`, `tests/test_mono_camera.py` | colour flicker, camera disagreement, mono collapse, frame formats, distortion, elevated bumpers |
+| `tests/test_offline_demo.py` | the full offline demo and its assertions; the goal-trial rehearsal |
 
 ---
 
@@ -385,7 +414,8 @@ out-of-order and skipped frames with no queue; cross-camera
 de-duplication; track aging after detector death; pocket scoring and
 density preference; blocked-path penalties; avoidance repulsion;
 **zero translation whenever the pose is invalid**; controller neutrality;
-the full NetworkTables payload contract; the heartbeat.
+the full NetworkTables payload contract; the heartbeat; route feasibility
+and clearance; stop semantics in the published axes; time alignment.
 
 ### Still requires real hardware
 
@@ -399,6 +429,7 @@ the full NetworkTables payload contract; the heartbeat.
 | **AprilTag detection and its frame conventions** | tag poses are injected directly; `scripts/verify_localization.py` on a real field is the only proof of the sign conventions |
 | **roboRIO link** | NT timing, odometry publication rate, FMS alliance data |
 | **Joystick polarity** | stage 16, robot on blocks |
+| **That the rover moved** | a published or even "applied" command is not motion; only a tape-measured position is (`scripts/goal_trial.py`) |
 
 The harness proves the **logic** is right given correct inputs. It cannot
 prove the inputs are right. Work the bring-up order in README §14.

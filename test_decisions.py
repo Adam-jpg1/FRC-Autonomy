@@ -656,6 +656,14 @@ class CycleTrace:
     fuel_tracks: List[Dict[str, Any]] = field(default_factory=list)
     opponent_tracks: List[Dict[str, Any]] = field(default_factory=list)
     all_track_count: int = 0
+    teammate_track_count: int = 0
+    confirmed_opponent_count: int = 0
+
+    # planner / decision record (v2)
+    nav_stop_reason: str = ""
+    nav_hard_stop: bool = False
+    plan: Optional[Dict[str, Any]] = None
+    snapshot_cycle: int = -1
 
     # navigation
     nav_vx: float = 0.0
@@ -743,6 +751,7 @@ class DecisionHarness:
         cfg.world_model.min_hits_to_confirm = 1
         cfg.detector.require_cuda = False  # scripted detector, no GPU involved
         cfg.controller.enabled = False     # SAFETY: never enabled here
+        cfg.logging.decision_log_enabled = False  # snapshots built, not written
         cfg.localization.require_tag_initialization = spec.pose_mode != "odometry_only"
 
         for dotted, value in spec.config.items():
@@ -847,6 +856,11 @@ class DecisionHarness:
         trace.fuel_tracks = [_track_dict(t) for t in app.world.game_pieces(now)]
         trace.opponent_tracks = [_track_dict(t) for t in app.world.obstacle_robots(now)]
         trace.all_track_count = len(app.world.all_tracks)
+        trace.teammate_track_count = len(app.world.teammates(now))
+        trace.confirmed_opponent_count = len(app.world.opponents(now))
+        decision = getattr(app.navigator, "last_decision", {}) or {}
+        trace.plan = decision.get("plan")
+        trace.snapshot_cycle = int(app.last_snapshot.get("cycle", -1)) if app.last_snapshot else -1
 
         trace.pockets = [
             {
@@ -867,6 +881,8 @@ class DecisionHarness:
         trace.nav_vy = float(published.get("nav_vy_mps", 0.0))
         trace.nav_omega = float(published.get("nav_omega_radps", 0.0))
         trace.nav_reason = str(published.get("nav_reason", ""))
+        trace.nav_stop_reason = str(published.get("nav_stop_reason", ""))
+        trace.nav_hard_stop = bool(published.get("nav_hard_stop", False))
         if published.get("nav_has_target"):
             trace.nav_target = (
                 float(published["nav_target_x"]), float(published["nav_target_y"])
@@ -966,7 +982,16 @@ EXPECTATION_KEYS: Dict[str, str] = {
     "fuel_tracks": "int -- exact reported fuel track count",
     "min_fuel_tracks": "int",
     "max_fuel_tracks": "int",
-    "opponent_tracks": "int -- exact reported obstacle-robot count",
+    "opponent_tracks": "int -- exact reported obstacle-robot count (v2: EVERY robot, teammates included)",
+    "teammate_tracks": "int -- robots whose colour is CONFIRMED as our alliance",
+    "confirmed_opponent_tracks": "int -- robots whose colour is CONFIRMED as the other alliance",
+    "legacy_opponent_count": "int -- published opponent_count (v1 meaning: non-friendly robots)",
+    "robot_obstacle_count": "int -- published robot_obstacle_count (every robot)",
+    "plan_exists": "bool -- the planner produced a path this cycle",
+    "plan_min_clearance_at_least": "float -- planned path keeps this much clearance (m)",
+    "plan_waypoints_at_least": "int -- the path bends (>= this many points)",
+    "nav_stop_reason": "str -- exact machine-readable stop reason ('' while driving)",
+    "trace_cycle_matches": "bool -- decision record cycle == published decision_cycle",
     "all_tracks": "int -- exact live track count, confirmed or not",
     "fuel_track_near": "[x, y, tol] -- some fuel track within tol metres",
     "observations": "int -- exact ranged robot-frame observation count",
@@ -1137,6 +1162,32 @@ def check_expectations(spec: ScenarioSpec, traces: List[CycleTrace]) -> List[Che
             record(key, advanced is bool(want),
                    f"heartbeat {traces[0].controller_heartbeat} -> "
                    f"{final.controller_heartbeat}")
+        elif key == "teammate_tracks":
+            record(key, final.teammate_track_count == int(want),
+                   f"want {want}, got {final.teammate_track_count}")
+        elif key == "confirmed_opponent_tracks":
+            record(key, final.confirmed_opponent_count == int(want),
+                   f"want {want}, got {final.confirmed_opponent_count}")
+        elif key in ("legacy_opponent_count", "robot_obstacle_count"):
+            field_name = "opponent_count" if key == "legacy_opponent_count" else key
+            got = final.published.get(field_name)
+            record(key, got == int(want), f"want {want}, got {got}")
+        elif key == "plan_exists":
+            record(key, (final.plan is not None) is bool(want), f"plan = {final.plan and final.plan.get('plan_id')}")
+        elif key == "plan_min_clearance_at_least":
+            got = None if final.plan is None else final.plan.get("min_clearance_m")
+            record(key, got is not None and got >= float(want) - 1e-9, f"want >= {want}, got {got}")
+        elif key == "plan_waypoints_at_least":
+            got = 0 if final.plan is None else len(final.plan.get("path", []))
+            record(key, got >= int(want), f"want >= {want}, got {got}")
+        elif key == "nav_stop_reason":
+            record(key, final.nav_stop_reason == str(want),
+                   f"want {want!r}, got {final.nav_stop_reason!r}")
+        elif key == "trace_cycle_matches":
+            published_cycle = final.published.get("decision_cycle")
+            ok = final.snapshot_cycle == published_cycle and final.snapshot_cycle >= 0
+            record(key, ok is bool(want),
+                   f"snapshot cycle {final.snapshot_cycle}, published {published_cycle}")
         elif key == "target_pocket_blocked":
             if not final.pockets:
                 record(key, False, "no pocket was scored")
@@ -1773,18 +1824,28 @@ def builtin_scenarios() -> List[ScenarioSpec]:
             expect={"opponent_tracks": 1, "fuel_tracks": 0},
         ),
         ScenarioSpec(
-            name="red_alliance_red_bumper_is_friendly",
+            name="red_alliance_red_bumper_is_teammate_obstacle",
             description="""
-                We are RED. A red bumper is a TEAMMATE and must never enter
-                the obstacle list -- it is dropped at the alliance-routing
-                stage, before ranging.
+                CHANGED REQUIREMENT (v2). v1 named this scenario
+                red_alliance_red_bumper_is_friendly and expected the teammate
+                to be DROPPED before ranging (0 observations, 0 tracks) -- so
+                navigation would happily drive into our own alliance partner.
+                Collision avoidance is now separate from alliance strategy:
+                we are RED, a red bumper seen over three frames is tracked,
+                CONFIRMED as a teammate, counted as an obstacle, and NOT
+                counted as an opponent (legacy opponent_count stays 0).
             """,
             is_red_alliance=True,
             cameras=["cam0"],
             config={"navigation.search_point_field": None},
-            cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
-                DetectionSpec("bumper_red", 0.95, x_robot_m=3.0, y_robot_m=0.0)])])],
-            expect={"opponent_tracks": 0, "observations": 0, "all_tracks": 0},
+            cycles=[CycleSpec(frames=[FrameSpec("cam0", seq, detections=[
+                DetectionSpec("bumper_red", 0.95, x_robot_m=3.0, y_robot_m=0.0)])])
+                for seq in (1, 2, 3)],
+            expect={
+                "opponent_tracks": 1, "observations": 1, "all_tracks": 1,
+                "teammate_tracks": 1, "confirmed_opponent_tracks": 0,
+                "legacy_opponent_count": 0, "robot_obstacle_count": 1,
+            },
         ),
         ScenarioSpec(
             name="unknown_alliance_treats_robots_as_obstacles",
@@ -1865,6 +1926,10 @@ def builtin_scenarios() -> List[ScenarioSpec]:
             """,
             is_red_alliance=True,
             cameras=["cam0"],
+            # LEGACY navigator (navigation.mode=reactive), kept for comparison.
+            # The default planner does not penalize-and-drive-anyway; see
+            # planner_routes_around_robot_on_straight_path.
+            config={"navigation.mode": "reactive"},
             cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
                 DetectionSpec("fuel", 0.9, x_robot_m=4.0, y_robot_m=0.0),
                 DetectionSpec("bumper_blue", 0.9, x_robot_m=1.6, y_robot_m=0.35),
@@ -1874,6 +1939,34 @@ def builtin_scenarios() -> List[ScenarioSpec]:
                 "opponent_tracks": 1,
                 "target_pocket_blocked": True,
                 "max_target_pocket_score": 0.0,
+            },
+        ),
+        ScenarioSpec(
+            name="planner_routes_around_robot_on_straight_path",
+            description="""
+                Same geometry with the default PLANNER. The fuel is still the
+                most desirable target (desirability ignores obstacles), but
+                the straight line is infeasible: the route must bend around
+                the robot's inflated footprint, keep at least footprint +
+                margin clearance, and the first command must not head straight
+                at the robot (it gains a -Y component, away from it).
+            """,
+            is_red_alliance=True,
+            cameras=["cam0"],
+            cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
+                DetectionSpec("fuel", 0.9, x_robot_m=4.0, y_robot_m=0.0),
+                DetectionSpec("bumper_blue", 0.9, x_robot_m=1.6, y_robot_m=0.35),
+            ])])],
+            expect={
+                "fuel_tracks": 1,
+                "opponent_tracks": 1,
+                "has_target": True,
+                "plan_exists": True,
+                "plan_waypoints_at_least": 3,
+                "plan_min_clearance_at_least": 0.55,
+                "nav_vy_sign": -1,
+                "nav_stop_reason": "",
+                "trace_cycle_matches": True,
             },
         ),
         ScenarioSpec(
@@ -1888,6 +1981,8 @@ def builtin_scenarios() -> List[ScenarioSpec]:
             """,
             is_red_alliance=True,
             cameras=["cam0"],
+            # LEGACY navigator, kept for comparison (see above).
+            config={"navigation.mode": "reactive"},
             cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
                 DetectionSpec("fuel", 0.9, x_robot_m=4.0, y_robot_m=0.0),
                 DetectionSpec("bumper_blue", 0.9, x_robot_m=1.2, y_robot_m=0.4),

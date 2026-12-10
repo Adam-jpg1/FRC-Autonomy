@@ -134,6 +134,26 @@ class NTBackend:
     def publish_controller(self, state: ControllerState) -> None:
         raise NotImplementedError
 
+    # -- additive tables (new in v2; existing tables/keys are unchanged) ---
+
+    def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
+        """Publish to an auxiliary table (``VirtualControllerStatus``,
+        ``Perception/viz``...).  Default: no-op, so third-party backends
+        written against v1 keep working."""
+        return None
+
+    def read_receiver_feedback(self) -> Optional[Dict[str, Any]]:
+        """The roboRIO receiver's ``VirtualControllerFeedback`` table, or
+        ``None`` when no receiver publishes it.  Only this may be shown as
+        an APPLIED command."""
+        return None
+
+
+#: Auxiliary tables published by v2 (all additive).
+STATUS_TABLE = "VirtualControllerStatus"
+FEEDBACK_TABLE = "VirtualControllerFeedback"
+VIZ_TABLE = "Perception/viz"
+
 
 def build_perception_payload(
     *,
@@ -283,6 +303,7 @@ class NetworkTablesIO(NTBackend):
         self._last_connected: Optional[bool] = None
         self._alliance_value: Optional[bool] = None
         self._alliance_changed_at: float = 0.0
+        self._aux_tables: Dict[str, Any] = {}
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -346,6 +367,16 @@ class NetworkTablesIO(NTBackend):
             odometry = instance.getTable("Odometry")
             for key in ("robot_x", "robot_y", "robot_theta", "timestamp"):
                 self._subscribers[key] = odometry.getDoubleTopic(key).subscribe(math.nan)
+            feedback = instance.getTable(FEEDBACK_TABLE)
+            self._feedback_subs = {
+                "gate": feedback.getStringTopic("gate").subscribe(""),
+                "source": feedback.getStringTopic("source").subscribe(""),
+                "applied_left_x": feedback.getDoubleTopic("applied_left_x").subscribe(math.nan),
+                "applied_left_y": feedback.getDoubleTopic("applied_left_y").subscribe(math.nan),
+                "applied_right_x": feedback.getDoubleTopic("applied_right_x").subscribe(math.nan),
+                "applied_heartbeat": feedback.getIntegerTopic("applied_heartbeat").subscribe(-1),
+                "rio_time": feedback.getDoubleTopic("rio_time").subscribe(math.nan),
+            }
         except Exception as exc:  # noqa: BLE001 - NT startup must not kill the app
             self.load_error = f"NetworkTables startup failed: {exc}"
             logger.exception("networktables: %s", self.load_error)
@@ -476,6 +507,31 @@ class NetworkTablesIO(NTBackend):
             except Exception:  # noqa: BLE001
                 pass
 
+    def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
+        if not self._live:
+            return
+        try:
+            nt_table = self._aux_tables.get(table)
+            if nt_table is None:
+                nt_table = self._instance.getTable(table)
+                self._aux_tables[table] = nt_table
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("networktables: table %s unavailable: %s", table, exc)
+            return
+        self._publish_dict(nt_table, payload)
+
+    def read_receiver_feedback(self) -> Optional[Dict[str, Any]]:
+        subs = getattr(self, "_feedback_subs", None)
+        if not self._live or not subs:
+            return None
+        try:
+            if not subs["gate"].getTopic().exists():
+                return None
+            return {key: sub.get() for key, sub in subs.items()}
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("networktables: feedback read failed: %s", exc)
+            return None
+
 
 class SimulatedNT(NTBackend):
     """In-memory NetworkTables for hardware-free development.
@@ -499,6 +555,9 @@ class SimulatedNT(NTBackend):
         self._last_wall = time.monotonic()
         self.published_perception: Dict[str, Any] = {}
         self.published_controller: Dict[str, Any] = {}
+        self.published_tables: Dict[str, Dict[str, Any]] = {}
+        #: Set by a simulated receiver (``receiver_sim.py``); None == no receiver.
+        self.receiver_feedback: Optional[Dict[str, Any]] = None
         self.publish_count = 0
 
     @property
@@ -535,6 +594,12 @@ class SimulatedNT(NTBackend):
     def publish_controller(self, state: ControllerState) -> None:
         self.published_controller = state.as_dict()
 
+    def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
+        self.published_tables[table] = dict(payload)
+
+    def read_receiver_feedback(self) -> Optional[Dict[str, Any]]:
+        return None if self.receiver_feedback is None else dict(self.receiver_feedback)
+
     def flush(self) -> None:
         return
 
@@ -551,6 +616,9 @@ __all__ = [
     "NetworkTablesIO",
     "REQUIRED_PERCEPTION_KEYS",
     "SimulatedNT",
+    "STATUS_TABLE",
+    "FEEDBACK_TABLE",
+    "VIZ_TABLE",
     "build_perception_payload",
     "missing_required_keys",
     "nt_status",

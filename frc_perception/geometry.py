@@ -137,12 +137,8 @@ CV_TO_FORWARD = np.array(
 
 def camera_to_robot_rotation(cam: CameraConfig) -> np.ndarray:
     """3x3 rotation mapping camera-frame vectors into the robot frame."""
-    return (
-        rot_z(math.radians(cam.yaw_deg))
-        @ rot_y(math.radians(cam.pitch_deg))
-        @ rot_x(math.radians(cam.roll_deg))
-        @ CV_TO_FORWARD
-    )
+    roll, pitch, yaw = cam.mount_rpy_rad()  # an unmeasured angle counts as 0
+    return rot_z(yaw) @ rot_y(pitch) @ rot_x(roll) @ CV_TO_FORWARD
 
 
 def camera_to_robot_transform(cam: CameraConfig) -> np.ndarray:
@@ -281,6 +277,7 @@ def estimate_ground_object(
     cam: CameraConfig,
     ranging: RangingConfig,
     known_width_m: Optional[float] = None,
+    contact_height_m: Optional[float] = None,
 ) -> RangeResult:
     """Range one detection assumed to be sitting on the floor.
 
@@ -293,15 +290,22 @@ def estimate_ground_object(
     disagreement degrades or rejects the measurement -- it never silently
     overrides the geometric answer.
 
+    ``contact_height_m`` is the height of the box's LOWER EDGE above the
+    floor: 0 for a ball on the carpet, the bumper-bottom height for a robot
+    box.  ``None`` falls back to ``ranging.ground_plane_z_m`` and marks the
+    result ``contact_height_assumed``.
+
     Returns a :class:`RangeResult` whose ``valid`` flag must be checked.
     Invalid results carry a rejection reason instead of a guessed number.
     """
+    plane_z = ranging.ground_plane_z_m if contact_height_m is None else contact_height_m
+    assumed = contact_height_m is None
     x1, y1, x2, y2 = (float(v) for v in bbox_xyxy)
     if x2 <= x1 or y2 <= y1:
         return RangeResult(False, RangeRejection.OUTSIDE_USABLE_IMAGE)
 
     fx, fy, _cx, _cy = cam.effective_intrinsics()
-    if fx <= 0.0 or fy <= 0.0 or cam.mount_z_m <= ranging.ground_plane_z_m:
+    if fx <= 0.0 or fy <= 0.0 or cam.mount_z_m <= plane_z:
         return RangeResult(False, RangeRejection.BAD_INTRINSICS)
 
     # The ground contact point must be inside the usable band of the image.
@@ -312,9 +316,7 @@ def estimate_ground_object(
         return RangeResult(False, RangeRejection.OUTSIDE_USABLE_IMAGE)
 
     bottom_x = (x1 + x2) * 0.5
-    hit = ground_intersection(
-        bottom_x, y2, cam, ranging.ground_plane_z_m, ranging.min_ray_descent
-    )
+    hit = ground_intersection(bottom_x, y2, cam, plane_z, ranging.min_ray_descent)
     if hit is None:
         return RangeResult(False, RangeRejection.ABOVE_HORIZON)
 
@@ -346,13 +348,15 @@ def estimate_ground_object(
         range_m=range_m,
         bearing_rad=bearing,
         raw_ground_distance_m=raw_distance,
+        contact_height_m=plane_z,
+        contact_height_assumed=assumed,
     )
 
     # -- Independent width cross-check -------------------------------------
     if known_width_m:
         slant = pinhole_width_distance(x2 - x1, cam, known_width_m)
         if slant is not None:
-            height = cam.mount_z_m - ranging.ground_plane_z_m
+            height = cam.mount_z_m - plane_z
             ground_from_width = math.sqrt(max(slant * slant - height * height, 0.0))
             result.width_distance_m = ground_from_width
             disagreement = abs(ground_from_width - corrected_distance) / max(

@@ -1,0 +1,19 @@
+{
+  "schema": "frc-field-geometry/1",
+  "id": "rebuilt-2026-perimeter-only",
+  "name": "FRC 2026 REBUILT - field perimeter only (static structures NOT yet entered)",
+  "synthetic": false,
+  "verified": false,
+  "source": {
+    "field_size": "Taken from the official WPILib AprilTag layout 2026-rebuilt-welded.json (allwpilib tag v2026.2.2, commit 7ca35e5678cf32caec6a1a866ca51d0136c4c398): length 16.541 m, width 8.069 m.",
+    "static_structures": "NONE ENTERED. The WPILib FieldConstants example for 2026 contains only TODO placeholders, and no official drawing was available offline. Structures must be entered from the official field drawings (FIRST 'Field Drawings & Models' / game manual) and this file marked verified."
+  },
+  "field": {"length_m": 16.541, "width_m": 8.069},
+  "obstacles": [],
+  "poses": {},
+  "todo": [
+    "Enter hub, depot, tower, trench and bump outlines from the official 2026 field drawings, with drawing sheet numbers in 'source'.",
+    "Enter named start/scoring poses for your strategy.",
+    "AndyMark fields: use length 16.518 m, width 8.043 m (2026-rebuilt-andymark.json) - copy this file and change field size and id."
+  ]
+}

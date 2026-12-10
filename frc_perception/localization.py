@@ -42,12 +42,13 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from .config import LocalizationConfig
 from .field_map import FieldMap
 from .geometry import wrap_angle
 from .logging_setup import StateLogger
+from .timing import AlignedTime, ClockAligner, PoseHistory
 from .types import (
     LocalizationSource,
     OdometryReading,
@@ -217,6 +218,19 @@ class PoseEstimator:
         self._last_accepted_tag_time: Optional[float] = None
         self._disagreement_since: Optional[float] = None
 
+        #: RIO clock -> Jetson monotonic.  Never subtract the two directly.
+        self.clock = ClockAligner(
+            window=cfg.clock_offset_window,
+            reset_threshold_s=cfg.clock_reset_threshold_s,
+            latency_limit_s=cfg.odometry_latency_limit_s,
+        )
+        #: Raw odometry poses, stamped in the LOCAL clock.
+        self.odom_history = PoseHistory(cfg.pose_history_s, cfg.max_pose_extrapolation_s)
+        self.last_odom_time: Optional[AlignedTime] = None
+        #: Why time-aligned tag fixes were refused (published for debugging).
+        self.tag_rejections: Dict[str, int] = {}
+        self.clock_resets = 0
+
         self.translation_disagreement_m: float = 0.0
         self.heading_disagreement_rad: float = 0.0
         self.accepted_fixes: int = 0
@@ -246,10 +260,77 @@ class PoseEstimator:
     # -- inputs ------------------------------------------------------------
 
     def update_odometry(self, pose: Pose2d, rio_timestamp: float, now: float) -> None:
+        previous = self.odometry.reading
         self.odometry.update(pose, rio_timestamp, now)
+        reading = self.odometry.reading
+        if reading is None or reading is previous:
+            return
+        if previous is not None and rio_timestamp == previous.rio_timestamp:
+            return  # a repeated NT read is not a new sample
+        aligned = self.clock.observe(rio_timestamp, now)
+        if aligned.reset:
+            self._on_clock_reset(rio_timestamp)
+        self.last_odom_time = aligned
+        self.odom_history.add(aligned.local_time, pose)
 
-    def add_tag_estimate(self, estimate: Optional[TagPoseEstimate], now: float) -> bool:
+    def _on_clock_reset(self, rio_timestamp: float) -> None:
+        """The RIO clock went backwards (robot code restarted).
+
+        Its odometry origin is probably reset too, so the accumulated
+        correction and the history are meaningless.  Both are dropped and,
+        when tag initialization is required, the pose stays INVALID until a
+        new tag fix re-anchors it.  Recovery is automatic.
+        """
+        self.clock_resets += 1
+        self.odom_history.clear()
+        self._correction = SE2.identity()
+        self._initialized = False
+        self._last_accepted_tag_estimate = None
+        self._last_accepted_tag_time = None
+        self._disagreement_since = None
+        logger.warning(
+            "localization: RIO CLOCK RESET detected (rio t=%.3f); correction and pose "
+            "history cleared -- awaiting a fresh AprilTag fix", rio_timestamp,
+        )
+
+    def pose_at(self, t: float) -> Tuple[Optional[Pose2d], str]:
+        """Best fused pose at local time ``t``, or ``(None, reason)``.
+
+        Uses the CURRENT correction on the odometry pose interpolated at
+        ``t`` -- the correction is our best knowledge of the odometry
+        frame's offset, so it applies to the past as well.
+        """
+        if not self._last_estimate.valid:
+            return None, "pose_invalid"
+        if self._last_estimate.source is LocalizationSource.TAG_ONLY:
+            tag_time = self._last_accepted_tag_time
+            if tag_time is not None and abs(t - tag_time) <= self.cfg.max_pose_extrapolation_s:
+                return self._last_estimate.pose, ""
+            return None, "tag_only_no_history"
+        odom_pose, reason = self.odom_history.sample(t)
+        if odom_pose is None:
+            return None, reason
+        return self.fused_from(odom_pose), ""
+
+    def _reject_tag(self, reason: str) -> bool:
+        self.rejected_fixes += 1
+        self.tag_rejections[reason] = self.tag_rejections.get(reason, 0) + 1
+        self._states.log_value("tag_reject", reason, "tag pose rejected", logging.WARNING)
+        return False
+
+    def add_tag_estimate(
+        self,
+        estimate: Optional[TagPoseEstimate],
+        now: float,
+        measurement_time: Optional[float] = None,
+    ) -> bool:
         """Offer an AprilTag pose to the estimator.
+
+        ``measurement_time`` (local clock) is when the tag's FRAME was
+        exposed.  When given -- the application always gives it -- the fix
+        is compared with the odometry AT THAT TIME, and a fix older than
+        ``tag_max_age_s`` or outside the pose history is rejected.  When
+        omitted (v1 callers) it is compared with the latest odometry.
 
         Returns True if it was accepted into the correction.  Rejection is
         never silent: the reason is logged as a state transition and the
@@ -272,6 +353,16 @@ class PoseEstimator:
             return False
 
         odom = self.odometry.reading
+        odom_pose_at_fix = odom.pose if odom is not None else None
+        if measurement_time is not None:
+            if now - measurement_time > self.cfg.tag_max_age_s:
+                return self._reject_tag("too_old")
+            if measurement_time > now + 1e-6:
+                return self._reject_tag("from_the_future")
+            if odom is not None and self.odometry.is_fresh(now):
+                odom_pose_at_fix, why = self.odom_history.sample(measurement_time)
+                if odom_pose_at_fix is None:
+                    return self._reject_tag("outside_pose_window:" + why)
         if odom is None or not self.odometry.is_fresh(now):
             # No usable odometry: adopt the tag pose outright. There is
             # nothing to disagree with, and a tag fix is far better than
@@ -288,11 +379,11 @@ class PoseEstimator:
             # anchors it, so a large offset here is EXPECTED and must not be
             # treated as a disagreement -- and blending toward it from an
             # identity correction would leave the robot lost for seconds.
-            self._correction = se2_correction_between(estimate.pose, odom.pose)
+            self._correction = se2_correction_between(estimate.pose, odom_pose_at_fix)
             self._accept(estimate, now, "initial fix adopted")
             return True
 
-        current_fused = self.fused_from(odom.pose)
+        current_fused = self.fused_from(odom_pose_at_fix)
         translation_error, heading_error = pose_difference(estimate.pose, current_fused)
         self.translation_disagreement_m = translation_error
         self.heading_disagreement_rad = heading_error
@@ -345,9 +436,9 @@ class PoseEstimator:
             alpha_translation *= quality
             alpha_heading *= quality
 
-        measured = se2_correction_between(estimate.pose, odom.pose)
+        measured = se2_correction_between(estimate.pose, odom_pose_at_fix)
         candidate = se2_blend(self._correction, measured, alpha_translation, alpha_heading)
-        candidate = self._clamp_step(candidate, odom.pose)
+        candidate = self._clamp_step(candidate, odom_pose_at_fix)
         self._correction = candidate
         self._accept(estimate, now, "")
         return True

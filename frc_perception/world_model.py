@@ -36,10 +36,10 @@ import math
 from collections import deque
 from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .alliance import is_obstacle
-from .config import WorldModelConfig
+from .alliance import is_obstacle, kind_for_class, role_for_hint
+from .config import CLASS_ALLIANCE_HINT, WorldModelConfig
 from .field_map import FieldMap
-from .types import FieldObservation, ObjectRole, Track, TrackFreshness
+from .types import Alliance, FieldObservation, ObjectRole, Track, TrackFreshness
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +56,9 @@ def merge_observations(
 ) -> List[FieldObservation]:
     """Collapse observations of the same physical object into one.
 
-    Two observations merge when they share a class name and lie within the
-    class's merge radius.  Merging is single-link (transitive) so three
+    Two observations merge when they are the same physical KIND (game piece
+    or robot -- colour ignored, so two cameras disagreeing about a bumper's
+    colour still see ONE robot) and lie within the kind's merge radius.  Merging is single-link (transitive) so three
     overlapping sightings become one object rather than two.
 
     The merged position is a confidence-weighted mean, which lets a
@@ -81,7 +82,7 @@ def merge_observations(
         while changed:
             changed = False
             for candidate in list(remaining):
-                if candidate.class_name != seed.class_name:
+                if _kind(candidate) != _kind(seed):
                     continue
                 if any(
                     math.hypot(candidate.x_field_m - member.x_field_m,
@@ -95,9 +96,20 @@ def merge_observations(
     return merged
 
 
+def _kind(observation: FieldObservation) -> str:
+    return kind_for_class(observation.class_name) or observation.class_name
+
+
+def _hint(observation: FieldObservation) -> str:
+    if observation.alliance_hint in ("red", "blue"):
+        return observation.alliance_hint
+    return CLASS_ALLIANCE_HINT.get(observation.class_name, "unknown")
+
+
 def _combine(group: List[FieldObservation]) -> FieldObservation:
     if len(group) == 1:
         return group[0]
+    hints = {_hint(o) for o in group} - {"unknown"}
     weights = [max(o.confidence * o.quality, 1e-6) for o in group]
     total = sum(weights)
     x = sum(o.x_field_m * w for o, w in zip(group, weights)) / total
@@ -114,6 +126,10 @@ def _combine(group: List[FieldObservation]) -> FieldObservation:
         range_m=min(o.range_m for o in group),
         quality=max(o.quality for o in group),
         merged_count=sum(o.merged_count for o in group),
+        frame_sequence=best.frame_sequence,
+        # Cameras that disagree about colour contribute NO colour evidence.
+        alliance_hint=hints.pop() if len(hints) == 1 else "unknown",
+        projected_with_pose=best.projected_with_pose,
     )
 
 
@@ -183,6 +199,17 @@ class WorldModel:
         self.field_map = field_map
         self._states: Dict[int, _TrackState] = {}
         self._next_id = itertools.count(1)
+        #: Our alliance.  None == never told (legacy callers): a robot's role
+        #: then follows its latest observation, as in v1.
+        self.alliance: Optional[Alliance] = None
+        #: Observations refused because they were older than their track.
+        self.late_observations = 0
+
+    def set_alliance(self, alliance: Alliance) -> None:
+        """Roles are derived from CONFIRMED colour evidence and this."""
+        self.alliance = alliance
+        for state in self._states.values():
+            self._resolve_role(state.track)
 
     # -- queries -----------------------------------------------------------
 
@@ -214,25 +241,32 @@ class WorldModel:
         return self.tracks(ObjectRole.GAME_PIECE, now)
 
     def opponents(self, now: Optional[float] = None) -> List[Track]:
-        """Robots positively identified as opposing."""
+        """Robots CONFIRMED as opposing (strategy, never collision)."""
         return self.tracks(ObjectRole.OPPONENT, now)
 
-    def obstacle_robots(self, now: Optional[float] = None) -> List[Track]:
-        """Every robot that must be avoided.
+    def teammates(self, now: Optional[float] = None) -> List[Track]:
+        return self.tracks(ObjectRole.FRIENDLY, now)
 
-        This is what navigation and the ``opponents_field_*`` NT keys use.
-        With a known alliance it equals :meth:`opponents`; with the alliance
-        unknown it also includes unclassifiable robots, because refusing to
-        drive through a robot we cannot identify is always safe and the
-        opposite is not.  Friendly robots are never included.
+    def robots(self, now: Optional[float] = None) -> List[Track]:
+        """EVERY physical robot: opponents, teammates and unknowns."""
+        return [t for t in self.tracks(None, now) if t.role is not ObjectRole.GAME_PIECE]
+
+    def obstacle_robots(self, now: Optional[float] = None) -> List[Track]:
+        """Every robot that must be avoided -- ALL of them (v2).
+
+        Collision avoidance is not alliance strategy: a teammate is exactly
+        as solid as an opponent.  v1 excluded friendlies here; that was a
+        collision hazard and is gone.  The legacy NetworkTables list keeps
+        its v1 meaning through :meth:`non_friendly_robots`.
         """
+        return self.robots(now)
+
+    def non_friendly_robots(self, now: Optional[float] = None) -> List[Track]:
+        """v1 meaning of ``opponents_field_*``: opponents, plus unknown robots
+        when ``treat_unknown_robots_as_obstacles`` is set.  Kept so existing
+        roboRIO/dashboard clients see the same list they always did."""
         treat_unknown = self.cfg.treat_unknown_robots_as_obstacles
-        return [
-            track
-            for track in self.tracks(None, now)
-            if track.role is not ObjectRole.GAME_PIECE
-            and is_obstacle(track.role, treat_unknown)
-        ]
+        return [t for t in self.robots(now) if is_obstacle(t.role, treat_unknown)]
 
     def freshness(self, track: Track, now: float) -> TrackFreshness:
         """Classify how much this track can still be trusted."""
@@ -253,7 +287,7 @@ class WorldModel:
         age and expire when the cameras stop seeing things.
         """
         merged = merge_observations(
-            self._filter_to_field(observations),
+            self._filter_to_field(self._drop_late(observations)),
             self.cfg.merge_distance_game_piece_m,
             self.cfg.merge_distance_robot_m,
         )
@@ -272,6 +306,30 @@ class WorldModel:
             state.track.confidence = self._decayed_confidence(state.track, now)
 
         self._expire(now)
+
+    def _drop_late(self, observations: Iterable[FieldObservation]) -> List[FieldObservation]:
+        """Refuse an observation older than the newest data on the track it
+        would update.  A delayed frame must never rewind a track."""
+        kept = []
+        for observation in observations:
+            kind = _kind(observation)
+            gate = self._gate(observation.role if kind != "robot" else ObjectRole.OPPONENT)
+            late = False
+            for state in self._states.values():
+                track = state.track
+                if (track.kind or kind_for_class(track.class_name)) != kind:
+                    continue
+                if observation.timestamp < track.last_seen and math.hypot(
+                    observation.x_field_m - track.x, observation.y_field_m - track.y
+                ) <= gate:
+                    late = True
+                    track.late_observations += 1
+                    break
+            if late:
+                self.late_observations += 1
+                continue
+            kept.append(observation)
+        return kept
 
     def _filter_to_field(
         self, observations: Iterable[FieldObservation]
@@ -325,10 +383,11 @@ class WorldModel:
         for observation_index, observation in enumerate(observations):
             for track_id, state in self._states.items():
                 track = state.track
-                if track.class_name != observation.class_name:
+                if (track.kind or kind_for_class(track.class_name)) != _kind(observation):
                     continue
+                # Predict to the OBSERVATION's time, not the cycle's.
                 predicted_x, predicted_y = track.predict(
-                    now, self.cfg.max_prediction_horizon_s
+                    observation.timestamp, self.cfg.max_prediction_horizon_s
                 )
                 distance = math.hypot(
                     observation.x_field_m - predicted_x, observation.y_field_m - predicted_y
@@ -363,8 +422,14 @@ class WorldModel:
             last_seen=observation.timestamp,
             age=0.0,
             hit_count=1,
+            kind=_kind(observation),
+            observed_x=observation.x_field_m,
+            observed_y=observation.y_field_m,
+            last_frame=(observation.camera_id, observation.frame_sequence),
         )
         state = _TrackState(track, created=now)
+        self._add_vote(track, observation)
+        self._resolve_role(track, observation)
         state.samples.append((observation.timestamp, observation.x_field_m, observation.y_field_m))
         self._states[track.track_id] = state
         return track
@@ -378,9 +443,13 @@ class WorldModel:
         track.hit_count += 1
         track.misses = 0
         track.confidence = max(track.confidence, observation.confidence * observation.quality)
-        # A robot that turns out to be an opponent (alliance data arrived)
-        # must update its role rather than keep an UNKNOWN classification.
-        track.role = observation.role
+        track.observed_x, track.observed_y = observation.x_field_m, observation.y_field_m
+        track.last_frame = (observation.camera_id, observation.frame_sequence)
+        self._add_vote(track, observation)
+        # A robot whose alliance becomes known must update its role rather
+        # than keep an UNKNOWN classification -- and one whose colour
+        # flickers keeps its ID and falls back to UNKNOWN, never to a guess.
+        self._resolve_role(track, observation)
 
         state.samples.append((observation.timestamp, observation.x_field_m, observation.y_field_m))
         cutoff = observation.timestamp - self.cfg.velocity_window_s
@@ -394,6 +463,36 @@ class WorldModel:
             self._max_speed(track.role),
         )
         track.vx, track.vy, track.velocity_valid = vx, vy, valid
+
+    def _add_vote(self, track: Track, observation: FieldObservation) -> None:
+        if track.kind != "robot":
+            return
+        hint = _hint(observation)
+        if hint in ("red", "blue"):
+            weight = max(0.0, observation.confidence * observation.quality)
+            track.alliance_votes[hint] = track.alliance_votes.get(hint, 0.0) + weight
+        total = sum(track.alliance_votes.values())
+        best = max(track.alliance_votes, key=track.alliance_votes.get) if total else None
+        if (
+            best is not None
+            and track.alliance_votes[best] >= self.cfg.alliance_confirm_weight
+            and track.alliance_votes[best] >= self.cfg.alliance_confirm_ratio * total
+        ):
+            track.alliance = best
+        else:
+            track.alliance = "unknown"
+
+    def _resolve_role(self, track: Track, observation: Optional[FieldObservation] = None) -> None:
+        if track.kind != "robot":
+            if observation is not None:
+                track.role = observation.role
+            return
+        if self.alliance is None:
+            # Legacy (never told our alliance): follow the observation.
+            if observation is not None:
+                track.role = observation.role
+            return
+        track.role = role_for_hint(track.alliance, self.alliance)
 
     def _decayed_confidence(self, track: Track, now: float) -> float:
         _fresh_limit, expire_limit = self._timeouts(track.role)

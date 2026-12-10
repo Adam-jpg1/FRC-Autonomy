@@ -24,7 +24,11 @@ import os
 from collections import Counter
 from typing import Dict, List, Tuple
 
-EXPECTED_CLASSES = ("fuel", "bumper_blue", "bumper_red")
+SCHEMAS = {
+    "legacy3": ("fuel", "bumper_blue", "bumper_red"),
+    "fuel_robot": ("fuel", "robot"),
+}
+EXPECTED_CLASSES = SCHEMAS["legacy3"]
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 SPLITS = ("train", "val", "test")
 
@@ -60,9 +64,11 @@ class Findings:
 def list_images(directory: str) -> List[str]:
     if not os.path.isdir(directory):
         return []
+    # Recursive, like Ultralytics: images/<split>/<session>/... is allowed.
     return sorted(
-        os.path.join(directory, name)
-        for name in os.listdir(directory)
+        os.path.join(root, name)
+        for root, _dirs, files in os.walk(directory)
+        for name in files
         if name.lower().endswith(IMAGE_EXTENSIONS)
     )
 
@@ -191,11 +197,15 @@ def check_dataset(root: str) -> int:
         # Orphan labels
         label_directory = os.path.join(root, "labels", split)
         if os.path.isdir(label_directory):
-            image_stems = {os.path.splitext(os.path.basename(p))[0] for p in images}
+            image_dir = os.path.join(root, "images", split)
+            image_stems = {os.path.splitext(os.path.relpath(p, image_dir))[0] for p in images}
             orphans = [
-                name for name in os.listdir(label_directory)
+                os.path.relpath(os.path.join(base, name), label_directory)
+                for base, _dirs, files in os.walk(label_directory)
+                for name in files
                 if name.endswith(".txt")
-                and os.path.splitext(name)[0] not in image_stems
+                and os.path.splitext(os.path.relpath(os.path.join(base, name), label_directory))[0]
+                not in image_stems
             ]
             if orphans:
                 findings.warn(
@@ -289,7 +299,12 @@ def main() -> int:
     parser.add_argument("--model", default="", help="weights to validate")
     parser.add_argument("--data", default="training/data.yaml", help="data.yaml for --model")
     parser.add_argument("--no-val", action="store_true", help="skip running metrics")
+    parser.add_argument("--schema", choices=sorted(SCHEMAS), default="legacy3",
+                        help="label schema (must match detector.model_schema)")
     args = parser.parse_args()
+    global EXPECTED_CLASSES
+    EXPECTED_CLASSES = SCHEMAS[args.schema]
+    print(f"schema {args.schema}: {EXPECTED_CLASSES}")
 
     if not args.dataset and not args.model:
         parser.error("give --dataset, --model, or both")

@@ -62,9 +62,11 @@ def main() -> int:
         "--range", dest="range_camera", default="",
         help="also report robot-relative range/bearing using this camera's config",
     )
+    parser.add_argument("--profile", default=None,
+                        help="config profile (frc_dual_color | frc_single_color | rover_mono); default $FRC_PROFILE or frc_dual_color")
     args = parser.parse_args()
 
-    cfg = load_config()
+    cfg = load_config(args.profile)
     model_path = args.model or cfg.detector.model_path
     if not os.path.exists(model_path):
         print(f"FAIL: no weights at {model_path}")
@@ -109,10 +111,15 @@ def main() -> int:
     confidence = args.conf if args.conf is not None else cfg.detector.conf_threshold
     total_boxes = 0
     for path in paths:
-        image = cv2.imread(path)
-        if image is None:
+        raw = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+        if raw is None:
             print(f"\n{path}: unreadable")
             continue
+        from frc_perception.image_format import inspect_frame, to_model_input
+
+        # Same conversion as the runtime detector (mono -> what the weights need).
+        image = to_model_input(raw, cfg.detector.model_input_channels)
+        print(f"  input layout: {inspect_frame(raw).layout}")
         results = model.predict(
             image,
             conf=confidence,

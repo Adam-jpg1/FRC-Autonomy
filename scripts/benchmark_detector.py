@@ -99,8 +99,8 @@ def report(
 
 
 def main() -> int:
-    cfg = load_config()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--profile", default=None, help="config profile (default $FRC_PROFILE or frc_dual_color)")
     parser.add_argument("--images", default="", help="image file, glob, or directory")
     parser.add_argument("--video", default="", help="video file")
     parser.add_argument("--model", default="", help="override the model path (.pt or .engine)")
@@ -111,6 +111,7 @@ def main() -> int:
                         help="initial frames excluded from the statistics")
     parser.add_argument("--imgsz", type=int, default=0, help="override inference size")
     args = parser.parse_args()
+    cfg = load_config(args.profile)
 
     if not args.images and not args.video:
         parser.error("give --images or --video")
@@ -140,7 +141,7 @@ def main() -> int:
         if not paths:
             print(f"FAIL: no images matched {args.images!r}")
             return 1
-        frames_source = [cv2.imread(p) for p in paths]
+        frames_source = [cv2.imread(p, cv2.IMREAD_UNCHANGED) for p in paths]
         frames_source = [f for f in frames_source if f is not None]
         if not frames_source:
             print("FAIL: no readable images")
