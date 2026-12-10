@@ -119,7 +119,8 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
   // ---------------------------------------------------------------- "Why are we still stopped?"
   const focus = results_json.focus || [];
   const trap = focus.find(f => f.case === "trap:top_opens");
-  const trapB = (results_json.gallery.find(c => c.case === "trap:top_opens") || { runs: {} }).runs["current@5d1924c"];
+  // C's replay of the same 3.9 s restart (B's 5d1924c records do not carry the stopping envelope)
+  const trapB = (results_json.gallery.find(c => c.case === "trap:top_opens") || { runs: {} }).runs["current"];
   if (trapB && trapB.replay) {
     const why = (trapB.events || []).filter(e => e.kind === "why_stopped" && e.why && e.why.open_t !== null);
     const w = why[why.length - 1] || (trapB.events || []).find(e => e.kind === "why_stopped");
@@ -142,7 +143,7 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
     const miss = need.filter(k => !txt.includes(k));
     check("why-stopped: panel shows last sighting + age, envelope, rejected alternative, restart timings (hindsight labelled)", miss.length === 0, miss.length ? miss : txt.slice(0, 160));
     if (shots) await page.screenshot({ path: path.join(shots, "why_stopped.png") });
-  } else check("why-stopped: trap:top_opens B replay exists", false);
+  } else check("why-stopped: trap:top_opens replay exists", false);
   // before / after pages: synchronized, overlay on via #why=1
   const ba = focus.filter(f => f.before_after);
   check("before/after: slow leader, trap restart and reversal have synchronized before/after pages",
@@ -162,6 +163,9 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
     for (const f of page.frames().filter(f => f !== page.mainFrame()))
       wp.push(await f.evaluate(() => !!(window.__inspector && document.getElementById("whypanel").classList.contains("on"))));
     check("before/after: #why=1 turns the overlay on in both panes", wp.length === 2 && wp.every(Boolean), wp);
+    // at t = 5 s C is driving at 0.8 m/s: the panel must not claim it is stopped
+    const moving = await page.frames().filter(f => f !== page.mainFrame())[1].evaluate(() => document.getElementById("whypanel").textContent);
+    check("why-stopped: a moving rover's panel says it is not stopped", /Not stopped at this instant/.test(moving), moving.slice(0, 90));
     if (shots) await page.screenshot({ path: path.join(shots, "before_after_slow_leader.png") });
   }
   if (sl && sl.a_vs_b) {

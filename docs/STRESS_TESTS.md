@@ -7,7 +7,7 @@ the side-by-side comparisons, then opens the gallery:
 python -m tools.stress.suite
 ```
 
-Add `--full` for the behaviour/geometry sweeps (about 1,500 runs, ~20 min
+Add `--full` for the behaviour/geometry sweeps (about 2,000 runs, ~25 min
 on 4 CPUs). Output goes to `stress_output/` (not committed).
 
 **What this is.** The production tracker (`world_model`), target selector,
@@ -32,6 +32,7 @@ published, or even acknowledged, command is not evidence that a rover moved.
 | the same case on the a5251f2 baseline | add `--impl 'timed@a5251f2'` (or `'swept@a5251f2'`) |
 | record the baseline (once, before changing behaviour) | `python -m tools.stress.suite --record-baseline` |
 | re-score recorded baseline runs with the current evaluator | `python -m tools.stress.suite --reevaluate-baseline` |
+| the final, untouched seeds (once, after tuning) | `python -m tools.stress.suite --final --out stress_output_final` |
 | browser checks against the generated files | `node tools/stress/browser_check.js stress_output` |
 
 The baseline implementations run from a read-only git worktree of `a5251f2`
@@ -43,7 +44,9 @@ next to the checkout (`../frc-baseline-a5251f2`, created automatically).
 |---|---|---|
 | `swept@a5251f2` | commit a5251f2 | `crossing_mode = "swept"` (pre-a5251f2 behaviour) |
 | `timed@a5251f2` | commit a5251f2 | timed (the reviewed baseline) |
-| `current` | this checkout | timed + the fixes in `CHANGES.md` ("Stress-suite fixes") |
+| `current@5d1924c` (B) | commit 5d1924c | timed + stop-and-look for lost robots |
+| `current` (C) | this checkout | timed + risk-conditional response to lost robots |
+| `stop_look@current` | this checkout with `unseen_guard_policy = "stop_look"` | isolation check only |
 
 All three get identical actor scripts and identical counter-based noise
 (`random.Random(f"{seed}:{stream}:{k}")` per frame and detection). Every
@@ -55,7 +58,11 @@ point of a closed-loop comparison.
 
 * Regression seeds `1, 2, 3`: used while developing.
 * Held-out seeds `101, 102, 103`: never looked at while tuning. Reported
-  separately.
+  separately. (The 5d1924c held-out results were visible before this round of
+  tuning; they are kept and reported, but the final seeds below are the
+  untouched check.)
+* Final seeds `201, 202, 203`: reserved; run once, after tuning, with
+  `--final`. Never used while developing.
 * Sweeps: `crowded_fuel:geom` (fuel and actor positions jittered by seed),
   the occlusion grid (separation 0.6/0.65/0.7/0.8/0.9/1.1 m around the
   0.65 m same-camera merge threshold × crossing angle × relative speed ×
@@ -76,6 +83,24 @@ point of a closed-loop comparison.
 | degraded | frame jitter (30 ± 20 ms), 15 % dropped detections plus 0.3 s bursts, a 1 s odometry dropout, receiver feedback 3 cycles late | goal pose |
 
 ## Definitions
+
+* **Scorecard (three independent results per run)**:
+  * *physical outcome*: CONTACT / near miss (< 0.10 m) / clear, the minimum
+    signed edge-to-edge clearance and when it happened, and every footprint
+    contact, including a robot driving into our stopped rover. **Any contact
+    fails the run**, whether or not the camera could see the robot.
+  * *observability before contact*: never seen / seen then lost / in view.
+  * *planner response*: drove into it / struck while moving / struck while
+    stopped (rover < 0.05 m/s for the 0.5 s before contact).
+* **Unnecessary look** (hindsight): a stop-to-look whose "continue along the
+  current path" rollout, checked against the robots' TRUE motion, keeps
+  ≥ 0.10 m.
+* **Stopped after the route opened** (hindsight): from the first instant a
+  route existed around the robots' TRUE positions until the simulated rover
+  moved, split into visibility (the camera had not re-observed the blocker),
+  track memory (the blocker was only dropped when its track expired),
+  planner (evidence allowed a route, motion not yet requested), actuation
+  (requested, receiver not yet applying a nonzero stick) and motion.
 
 * **Clearance**: edge to edge, i.e. centre distance minus both radii
   (rover and robot), or rover edge to a mapped structure or wall.
@@ -145,110 +170,125 @@ crossing code. Changing those cannot change how they are judged.
 
 ## Results
 
-All numbers: SIMULATION on synthetic maps with synthetic detections,
-x86_64 container (4 CPUs, Python 3.13), 4 runs in parallel. 492 runs per
-implementation: 18 gallery cases + 64 sweep cases, each on 3 regression seeds
-(1, 2, 3) and 3 held-out seeds (101, 102, 103). `current` is `a5251f2` plus the
-fixes in `docs/CHANGES.md` ("Stress-suite fixes").
+All numbers: SIMULATION on synthetic maps with synthetic detections, x86_64
+container (4 CPUs, Python 3.13). Decisions run on frozen clocks (see
+"Determinism" below), so these results do not depend on machine load.
+Previous results (5d1924c and earlier) are in the git history of this file.
 
-### Totals
+Implementations: **A** = `timed@a5251f2`, **B** = `current@5d1924c`,
+**C** = current (risk-conditional response to a lost robot). Identical actor
+scripts and seeded noise; each rover sees only what its own camera can see.
+504 runs per implementation: 20 gallery cases + 64 sweep cases, each on
+regression seeds 1–3 and held-out seeds 101–103.
 
-| split (runs per impl) | metric | current | timed@a5251f2 | swept@a5251f2 |
-|---|---|---|---|---|
-| regression (54) | runs with contact | 13 | 12 | 12 |
-| | worst / median clearance (m) | -0.67 / 0.72 | -0.67 / 0.72 | -0.67 / 0.58 |
-| | runs failing any check / timeouts | 15 / 0 | 15 / 0 | 15 / 3 |
-| | stopped s (avoidable / necessary) | 75.2 (20.5 / 53.1) | 75.8 (24.0 / 50.5) | 145.7 (65.9 / 78.7) |
-| | route / target switches | 139 / 24 | 109 / 24 | 127 / 21 |
-| | ID swaps / false velocity | 1 / 8 | 2 / 11 | 2 / 10 |
-| | median time to first pickup / score (s) | 9.0 / 19.6 | 9.0 / 15.8 | 10.5 / 17.5 |
-| held-out (54) | runs with contact | 11 | 11 | 15 |
-| | worst / median clearance (m) | -0.67 / 0.74 | -0.67 / 0.73 | -0.67 / 0.35 |
-| | runs failing any check / timeouts | 18 / 0 | 18 / 0 | 21 / 3 |
-| | stopped s (avoidable / necessary) | 85.9 (26.3 / 58.3) | 68.9 (10.6 / 57.3) | 103.9 (52.0 / 51.1) |
-| | route / target switches | 144 / 24 | 118 / 25 | 111 / 22 |
-| | ID swaps / false velocity | 5 / 11 | 8 / 14 | 1 / 10 |
-| | median time to first pickup / score (s) | 13.4 / 20.4 | 8.9 / 15.9 | 10.8 / 17.8 |
-| sweeps (384) | runs with contact (never seen) | 38 (36) | 38 (36) | 40 (36) |
-| | runs failing any check / timeouts | 22 / 0 | 19 / 0 | 23 / 9 |
-| | stopped s (avoidable / necessary) | 35.3 (25.6 / 5.5) | 32.3 (24.1 / 4.4) | 124.2 (112.0 / 7.3) |
-| | ID swaps / merges / false velocity | 46 / 3 / 17 | 45 / 3 / 18 | 41 / 3 / 14 |
+### Isolation: B → C is the lost-robot response alone
 
-Unclassified stop time was 0.0 s in every split. Pickups and scores were
-equal for all three implementations (6 / 6 / 12 per split).
+C with `navigation.unseen_guard_policy = "stop_look"` reproduces B cycle for
+cycle (pose and published axes) on all 15 focus runs (5 cases × seeds 1–3).
+Tracker, noise, terrain, planner and crossing are identical between B and C.
 
-Prediction error (median of per-run medians, m) at 0.5 / 1 / 2 s: current
-0.07 / 0.12 / 0.22, timed@a5251f2 0.07 / 0.12 / 0.23 (regression seeds);
-the held-out and sweep splits differ by ≤ 0.02 m.
+### Paired by case and seed
 
-Planning time on THIS container (not the Jetson), 20 ms deadline:
+| split (pairs) | impl | runs with contact | timeouts | median time to score (n) | looks / unnecessary | stopped after route open (s) | worst clearance (m) | route switches |
+|---|---|---|---|---|---|---|---|---|
+| regression (60) | A | 9 | 0 | 13.53 (60) | 0 / 0 | 38.4 | -0.67 | 111 |
+| | B | 10 | 0 | 15.06 (60) | 44 / 39 | 23.8 | -0.67 | 136 |
+| | C | **8** | 0 | **13.56** (60) | 15 / 10 | 26.1 | -0.67 | 158 |
+| held-out (60) | A | 9 | 0 | 13.58 (60) | 0 / 0 | 42.7 | -0.67 | 115 |
+| | B | 9 | 0 | 14.85 (60) | 41 / 33 | 44.6 | -0.67 | 139 |
+| | C | **8** | 0 | 14.75 (60) | 10 / 6 | 40.8 | -0.69 | 131 |
+| sweeps (384) | A | 2 | 0 | 7.70 (384) | 0 / 0 | 279.2 | -0.39 | 89 |
+| | B | 2 | 1 | 7.70 (383) | 59 / 54 | 144.8 | -0.63 | 106 |
+| | C | 2 | 0 | 7.70 (384) | 20 / 12 | 126.9 | -0.46 | 101 |
 
-| impl | planning cycles | deadline misses | worst per-run p95 | max |
-|---|---|---|---|---|
-| current | 20,101 | 143 (0.7 %) | 28.6 ms | 57.2 ms |
-| timed@a5251f2 | 18,934 | 208 (1.1 %) | 64.4 ms | 74.0 ms |
-| swept@a5251f2 | 32,614 | 112 (0.3 %) | 32.2 ms | 51.1 ms |
+C vs B, pair by pair: better in 23 / 22 / 49 pairs and worse in 5 / 6 / 11
+(regression / held-out / sweeps). Paired median time-to-score difference is
+0.0 s in every split (most cases do not involve a lost robot).
+Final seeds 201–203: run pending (see next commit).
 
-In the sweeps alone, current missed 21 deadlines against 1 for
-timed@a5251f2: the terrain-weighted A* and escape planning cost more on
-open maps. Four runs shared 4 CPUs, so these timings include contention.
+**Every case that gets worse** is listed in `stress_output/paired.json` and
+in the gallery's "Every pair where C is worse" table. The ones that matter:
 
-### What changed, case by case (seed 1)
+* **crowded_fuel:geom seeds 3 and 101: two new contacts vs B.**
+  - Seed 101 (`compare/crowded_fuel_geom@s101_before_after.html`): the
+    crossing robot was last seen PARKED, then started moving while out of
+    view. Neither B nor C guards a robot whose last estimate was stationary
+    (the guard only considers robots seen moving). B happened to be stopped
+    elsewhere looking for another robot; C, no longer stopping, drove into
+    its path at 0.8 m/s. **Remaining failure, not fixed.** Guarding every
+    parked robot that leaves view would add hesitation everywhere; it needs
+    a decision about what parked robots at the venue do.
+  - Seed 3: a robot in view drove into our rover while it was turning in
+    place ("struck while stopped").
+* **crowded_fuel:base seed 2**: 15.9 → 28.1 s to score, with 4 stop-to-look
+  turns that were unnecessary in hindsight. C still stops to look when no
+  slower speed or detour keeps its envelope clear.
+* **blind_side:reacquired**: clearance 0.37–0.40 → 0.29 m (still clear).
+* **sporadic:base**: clearance 1.02 → 0.28 m (seed 1); seed 103 is a contact
+  in all three implementations (-0.54 / -0.69 m).
+* vs A only: three_futures:reverses is 2–9 s slower (A drives into the
+  reversing robot on seed 1); C keeps one necessary look in three_futures:brakes.
 
-| case | current | timed@a5251f2 |
+### Minimum clearance sensitivity (marginal contacts)
+
+Runs within 0.02 m of contact were re-run with 10 physics sub-steps per
+20 ms cycle (2 ms). The original result is the reported one; the fine result
+is shown next to it in the gallery.
+
+| run | 20 ms | 2 ms | contact changes? |
+|---|---|---|---|
+| C three_futures:reverses s2 | -0.007 | -0.008 | no |
+| C three_futures:reverses s103 | 0.020 | 0.001 | no |
+| B three_futures:reverses s1 | 0.001 | -0.000 | **yes** (touch) |
+| B three_futures:reverses s103 | -0.017 | -0.033 | no |
+| B crowded_fuel:geom s2 | 0.008 | 0.016 | no |
+| B sporadic:far_close s3 | -0.002 | -0.004 | no |
+| swept@a5251f2 sporadic:far_close s103 | 0.001 | -0.355 | **yes** |
+
+### Wait:slow_leader seed 1, explained
+
+* 0–1.4 s: A, B and C behave identically; all yield and head for the top route.
+* **1.46 s (first divergent decision, `compare/wait_slow_leader@s1_A_vs_B.html`)**:
+  the slow leader has been out of view 0.5 s. It is in the bottom lane,
+  moving +x at 0.3 m/s, while the rover heads away to the top route. B's
+  stop-and-look guard stops and turns back toward it. A has no guard and
+  continues. C keeps moving at a reduced speed: its plausible area does not
+  reach our stopping envelope at those speeds.
+* B sees the leader again; the planner now prefers following it through the
+  bottom gap. It yields behind it at 0.2 m/s for about 6 s, looks again at
+  3.3 s, and at 11.8 s replans to the top route from a worse position.
+* **21.4 s: B drives into the leader**, which turned north out of view at
+  11.8 s: 9.6 s unseen, outside the 3 s guard window, so neither guard covers
+  it. B: contact -0.05 m, 27.6 s. A: 1.04 m, 18.2 s. C: 1.22 m, 18.4 s with
+  no stop-to-look turns.
+
+### Restart delay: trap:top_opens (still 3.9 s in B and C)
+
+| interval | seconds | meaning |
 |---|---|---|
-| three_futures:reverses | no contact (0.00 m), done 20.1 s | **contact -0.25 m**, 13.5 s |
-| terrain:limit=0.2 | flat detour, 16.1 s | slow bump, 19.0 s |
-| trap:bottom_opens | 22.2 s, 5.7 s stopped (2.5 avoidable) | 29.4 s, 14.7 s stopped (11.4 avoidable) |
-| sporadic:base | 1.02 m clearance, 18.9 s | 0.28 m, 13.2 s |
-| three_futures:clears | 13.9 s | 12.0 s |
-| wait:slow_leader | **contact -0.05 m (seen then lost)**, 27.6 s | 1.04 m, 18.2 s |
-| crowded_fuel:base | contact -0.23 m (never seen), 41.5 s | contact -0.18 m (never seen), 36.4 s |
+| visibility | 0.00 | — |
+| track memory | 3.86 | gap physically open at 9.42 s; the blocking track expired at 13.28 s |
+| planner | 0.00 | selected the route the same cycle the evidence allowed it |
+| actuation | 0.04 | simulated receiver applied a nonzero stick |
+| motion | 0.02 | simulated rover moved |
 
-Contacts in current that timed@a5251f2 did not have (all seeds):
-crowded_fuel:base s2 (rover stopped when the crosser drove into it),
-sporadic:far_close s3 (-0.002 m), wait:slow_leader s1. Fixed relative to
-it: three_futures:reverses s1, crowded_fuel:geom s101. Net: one more
-contact on the regression seeds, equal on held-out seeds. **The current
-code is not uniformly better.** It is slower to score: median first score
-19.6 s vs 15.8 s on regression seeds. Most of that is the out-of-view guard
-stopping and turning to look at robots that leave the 70° view.
+The top robot was last seen at 7.27 s, 5.99 m away. That is beyond the 5 m
+in-view clearing range (`view_clear_range_m`) and the no-route look range,
+so looking at it cannot clear it; the track lives out its 6 s memory. The
+fixes would be shortening memory or clearance, which were ruled out, so
+this is **not fixed**. It is now attributed instead of guessed.
+A (a5251f2) restarts after 2.9 s here because it planned a different route.
 
-### The 2.8 s stops (from `docs/CROSSING.md`)
+### Determinism (benchmark harness defect found and fixed)
 
-They come from noise seed 4 only, in both crossing scenarios. At t = 2.52 s
-the noisy velocity estimate makes "continue" marginal and the rover yields.
-The two scenarios are identical until the robot brakes at t = 5.5 s, so the
-same choice was made on the same evidence:
-- In *brakes*, the full wait was correct (0.00 s unnecessary).
-- In *clears*, 2.40 s was unnecessary in hindsight.
-
-After the guard was added, every *clears* seed also stops for about 1.1 s
-while the rover turns to look for the robot that left its view.
-
-### Remaining failures
-
-* **blind_side:reenter** (all three implementations, worst clearance
-  -0.67 m). The robot is seen at t = 0, leaves the view, and comes back
-  toward us just outside the 70° edge. It is never visible again before
-  contact (last visible 1.10 s, contact 7.44 s). The rover still holds the
-  track, but frozen at the old position. Its age (6 s) is beyond the
-  out-of-view guard's 3 s window, so the guard no longer protects against it.
-  The evaluator now labels this "approached OUT OF VIEW"; it used to call it
-  a late software response by measuring from the first sighting. The case
-  does not actually re-enter the view before contact, so it does not yet test
-  re-entry.
-* **wait:slow_leader**: new contact (see above). The "waited instead of the
-  long way" check fails in every implementation.
-* **trap:top_opens / bottom_opens**: left/right flapping (3–4 side
-  changes) and, on top_opens, a 4.7 s restart after the gap truly cleared.
-* **crowded_fuel**: contacts with a crosser that is never in view
-  (rear-right).
-* **occlusion sweeps**: 36 never-seen contacts at t < 1 s, where sweep
-  geometry puts a crossing robot through the rover's start. These are a
-  coverage/scenario artifact; every occlusion case now fails if the robot
-  was ever seen.
-
+The A* search and the navigator's per-cycle planning budget stopped on
+WALL-CLOCK time, so running 24 simulations on 4 CPUs changed routes: B's
+wait:slow_leader flipped between a contact and 0.48 m clearance. The engine
+now runs decisions on frozen clocks (bounded by the expansion budget) and
+times `navigator.plan()` itself. The three a5251f2 failing replays still
+reproduce bit-for-bit. Deadline misses counted with 4 runs in parallel on
+this container (not the Jetson): A 112 / B 418 / C 160 on regression seeds;
+these include CPU contention.
 
 ### Three replays to open first
 
@@ -256,23 +296,23 @@ while the rover turns to look for the robot that left its view.
 python -m tools.stress.suite --full
 ```
 
-This takes about 12 minutes on 4 CPUs. Without `--full` only the gallery
-cases run. The command then opens `stress_output/index.html`.
+That generates everything (about 25 minutes on 4 CPUs), then opens
+`stress_output/index.html`. The three links below are files it writes.
 
-1. **Most revealing success: `stress_output/compare/three_futures_reverses@s1.html`.**
-   On the left, timed@a5251f2 drives into the robot reversing into its lane
-   (-0.25 m). On the right, current stops, turns to look, and reroutes. Use
-   "Jump to event → first obs diff" to see where the three futures diverge.
-   Pause at that moment, then press "Pin predictions at t" and "+0.5 s".
-2. **Worst remaining failure: `stress_output/runs/current/blind_side_reenter@s1/replay.html`.**
-   The robot leaves the view at 1.1 s and hits the rover at 7.4 s from just
-   outside the camera's edge.
-3. **Waiting was correct: `three_futures:brakes`, held-out seed 102.**
-   The rover holds 1.7 s while the robot brakes in its lane; the evaluator
-   classifies the hold as necessary. Generate it with:
-
-   ```bash
-   python -m tools.stress.suite --case three_futures:brakes --seed 102 --open
-   ```
+1. **Most revealing success:
+   `stress_output/compare/wait_slow_leader@s1_before_after.html`.** Before (B)
+   and after (C) on one shared clock. Jump to "★ first different decision".
+   B stops to look back at a robot driving away, gets pulled behind it, and
+   hits it 20 s later. C keeps moving and finishes with 1.2 m clearance. The
+   "Why are we still stopped?" box is on.
+2. **Worst remaining failure:
+   `stress_output/compare/crowded_fuel_geom@s101_before_after.html`.** A new
+   contact in C: a robot last seen parked starts moving out of view, and the
+   rover, no longer stopping, drives into it (above).
+3. **Waiting was correct:
+   `stress_output/runs/current/three_futures_reverses@s1/replay.html#t=8.3`.**
+   The robot reverses into the lane out of view. Here C does stop and look:
+   continuing would have closed to -0.17 m with the true motion. Pause, press
+   "Pin prediction", then "+0.5 s".
 
 Screenshots: `docs/img/stress/`.

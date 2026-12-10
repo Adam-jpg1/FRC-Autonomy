@@ -982,8 +982,10 @@ function crossingDetails(s) {
 // the lost-robot guard, the stopping envelope, candidates).  Restart timings
 // in the panel come from the stress evaluator and are marked HINDSIGHT when
 // they use simulated ground truth the rover never had.
+// Stopped = the decision requested no translation on this cycle (record fields
+// navigation.motion.vx / vy; an explicit stop_reason or hard stop also counts).
 const isStopped = s => { const m = motionOf(s); return !!(m.stop_reason || m.hard_stop) ||
-  (Math.abs(m.vx_mps || 0) + Math.abs(m.vy_mps || 0) < 1e-6); };
+  (Math.abs(m.vx ?? m.vx_mps ?? 0) + Math.abs(m.vy ?? m.vy_mps ?? 0) < 1e-6); };
 function whyEventAt(s) {
   const t = relT(s), evs = (S.headerEvents || []).filter(e => e.kind === "why_stopped" && e.why);
   return evs.find(e => t >= e.why.start - 0.05 && t <= e.why.end + 0.05) || null;
@@ -1056,10 +1058,11 @@ function updateWhy() {
     o.push(`<div class="row"><span class="k">stop reason</span> <b>${esc((m.stop_reason || "hard stop").replace(/_/g, " "))}</b><br>${esc(short(m.reason))}</div>`);
     const robots = (s.tracks || []).filter(t => t.kind === "robot");
     if (robots.length) o.push(`<div class="row"><span class="k">robots remembered</span> ` + robots.map(t =>
-      `#${t.id} at (${num(t.observed_x ?? t.x, 2)}, ${num(t.observed_y ?? t.y, 2)}) m, seen ${num(t.age_s, 1)} s ago (${esc(t.freshness)})`).join("<br>") + "</div>");
+      `#${t.id} last seen at (${num(t.observed_x ?? t.x, 2)}, ${num(t.observed_y ?? t.y, 2)}) m, ${num(t.age_s, 1)} s ago (${esc(t.freshness)})`).join("<br>") + "</div>");
     if (g) o.push(`<div class="row"><span class="k">lost robot #${g.track_id}</span> ${esc(g.action || "")}: ${esc(g.why || "")}`
       + (g.assumed_accel_mps2 ? `<br><span class="muted">assumed: its accel ${g.assumed_accel_mps2} m/s², top speed ${g.assumed_speed_mps} m/s, our latency ${g.latency_s} s (not measured)</span>` : "") + "</div>");
     if (n.stopping) o.push(`<div class="row"><span class="k">stopping envelope</span> ${num(n.stopping.distance_m, 2)} m from ${num(n.stopping.speed_mps, 2)} m/s at ${n.stopping.decel_mps2} m/s² + ${n.stopping.latency_s} s latency <span class="muted">(assumed)</span></div>`);
+    else o.push(`<div class="row"><span class="k">stopping envelope</span> <span class="warn">not recorded by the version that made this record</span></div>`);
     const br = bestRejected(s);
     o.push(`<div class="row"><span class="k">best rejected alternative</span> ` + (br ? `<b>${esc(br.what)}</b> — ${esc(br.why)}` : "<span class='muted'>none recorded</span>") + "</div>");
   }
