@@ -386,6 +386,9 @@ class TagObservation:
     implied_height_m: float = 0.0
     #: Robot tilt implied by the solve, degrees.  Large means wrong.
     implied_tilt_deg: float = 0.0
+    #: Identity of the camera frame this came from: (camera, epoch, seq).
+    #: None for callers that do not know it (falls back to camera+timestamp).
+    frame_key: Optional[Tuple[Any, ...]] = None
 
 
 @dataclass
@@ -401,6 +404,11 @@ class TagPoseEstimate:
     mean_distance_m: float = 0.0
     #: 0..1, higher is better.  Combines tag count, distance and spread.
     quality: float = 0.0
+    #: Camera frames this estimate was built from; the estimator counts a
+    #: frame only once.  Empty == unknown (legacy callers).
+    frame_keys: Tuple[Tuple[Any, ...], ...] = ()
+    #: Worst per-tag ``pose_err`` (ambiguity proxy); None when unavailable.
+    max_pose_error: Optional[float] = None
 
     @property
     def tag_count(self) -> int:
@@ -426,6 +434,12 @@ class PoseEstimate:
     tag_count: int = 0
     quality: float = 0.0
     invalid_reason: str = ""
+    #: Shove recovery: "tracking" | "suspect" | "recovering".
+    recovery_state: str = "tracking"
+    recovery_reason: str = ""
+    #: Increments every time the odometry-to-field correction is RESET by
+    #: recovery (not by ordinary blending).  Consumers compare epochs.
+    pose_epoch: int = 0
 
 
 # ---------------------------------------------------------------------------

@@ -128,7 +128,7 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
     from frc_perception.receiver_sim import ReceiverSim
     from frc_perception.routine import ACQUIRE, CONFIRM_POSSESSION, DONE, SEARCH, Routine, RoutineConfig
     from frc_perception.sim import RobotPlant, ScriptedNT
-    from frc_perception.types import ObjectRole, RobotObservation
+    from frc_perception.types import ObjectRole, Pose2d, RobotObservation, TagObservation
 
     from tools.stress.scenarios import build
     sc = build(case, seed)
@@ -277,6 +277,124 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
     app.synthetic_observations = "tools/stress: ground truth projected into the camera FOV (occlusion, seeded noise)"
     app._range_results = lambda results, now: observe(now)
 
+    # ---- localization simulation (shove family) -------------------------------
+    # Three INDEPENDENT sensor streams, never ground truth handed over:
+    #  * wheel odometry, integrated from what the encoders saw (a shove is
+    #    mostly invisible to them) in the RIO's own arbitrary frame;
+    #  * the gyro, which sees every rotation (it is in the odometry heading);
+    #  * tag frames: one solve per visible tag from the TRUE pose at exposure,
+    #    shifted by the map's survey error for that tag, plus seeded noise.
+    loc = dict(sc.loc or {})
+    lsim: Dict[str, Any] = {"odom": [0.0, 0.0, 0.0], "frame": 0, "held": None, "last": None,
+                            "shove_t0": None, "shove_done": None, "first_usable": None,
+                            "frames": 0, "usable_frames": 0, "applied": 0.0}
+    if loc:
+        ltags = {int(k): tuple(v) for k, v in loc["tags"].items()}
+        believed = {int(k): tuple(v) for k, v in (loc.get("believed") or {}).items()}
+        only = set(loc.get("only_tags") or ltags)
+        faults = loc.get("faults") or {}
+        rec_dist = 4.0   # "usable" for the evaluation; fixed so every implementation is judged alike
+
+        def blacked_out(tt: float) -> bool:
+            b = loc.get("blackout") or {}
+            if "window_s" in b and b["window_s"][0] <= rel(tt) < b["window_s"][1]:
+                return True
+            if "after_shove_s" in b and lsim["shove_t0"] is not None:
+                return lsim["shove_t0"] + b["after_shove_s"][0] <= rel(tt) < lsim["shove_t0"] + b["after_shove_s"][1]
+            if "after_shove_s" in b and lsim["shove_t0"] is None:
+                sh = loc.get("shove") or {}
+                # Blackout starts slightly BEFORE the push: when the rover
+                # is about to reach the push point.
+                return bool(sh) and plant.x >= sh["when_x"] - 0.3
+            return False
+
+        def make_tag_obs(frame_key=None, **kw):
+            # Older implementations (the baseline) have no frame_key field.
+            try:
+                return TagObservation(frame_key=frame_key, **kw)
+            except TypeError:
+                o = TagObservation(**kw)
+                o.frame_key = frame_key
+                return o
+
+        def tag_frame(now: float) -> List[Any]:
+            lsim["frame"] += 1
+            frame = lsim["frame"]
+            exposure = now - 0.030
+            pose = None
+            for ts, p in history:
+                if ts <= exposure:
+                    pose = p
+            if pose is None or blacked_out(exposure):
+                return []
+            px, py, pth = pose
+            g = noise(seed, "tag", frame)
+            out = []
+            wild = faults.get("wild_frame_at_s")
+            if wild is not None and lsim.get("wild_frame") is None and rel(exposure) >= wild:
+                lsim["wild_frame"] = frame          # exactly ONE frame
+            is_wild = lsim.get("wild_frame") == frame
+            conflict = any(0 <= rel(exposure) - c < 0.02 * loc["frame_every"]
+                           for c in faults.get("conflict_frames_at_s") or ())
+            for tid, (tx, ty, facing) in sorted(ltags.items()):
+                if tid not in only:
+                    continue
+                d = math.hypot(tx - px, ty - py)
+                bearing = wrap(math.atan2(ty - py, tx - px) - pth)
+                view = abs(wrap(math.atan2(py - ty, px - tx) - facing))
+                if d > loc["tag_range_m"] or abs(bearing) > hfov / 2 or view > math.radians(loc["tag_max_view_deg"]):
+                    continue
+                sigma = loc["tag_noise_m"] + loc["tag_noise_per_m"] * d
+                bx, by = believed.get(tid, (0.0, 0.0))
+                if is_wild:
+                    bx, by = bx + faults["wild_offset"][0], by + faults["wild_offset"][1]
+                solved = Pose2d(px + bx + g.gauss(0, sigma), py + by + g.gauss(0, sigma),
+                                wrap(pth + g.gauss(0, loc["tag_noise_rad"] * (1 + d / 3))))
+                out.append(make_tag_obs(
+                    camera_id=cam.name, timestamp=exposure, tag_id=tid, robot_pose=solved, distance_m=d,
+                    decision_margin=60.0, hamming=0, pose_error=None, frame_key=(cam.name, 0, frame)))
+            if conflict and out:
+                # A second solve in the SAME frame from a tag id that disagrees.
+                o0 = out[0]
+                cx, cy = faults["conflict_offset"]
+                out.append(make_tag_obs(
+                    camera_id=cam.name, timestamp=exposure, tag_id=99, distance_m=o0.distance_m,
+                    robot_pose=Pose2d(o0.robot_pose.x + cx, o0.robot_pose.y + cy, o0.robot_pose.theta),
+                    decision_margin=60.0, hamming=0, pose_error=None, frame_key=(cam.name, 0, frame)))
+            if out:
+                lsim["frames"] += 1
+                if min(o.distance_m for o in out) <= rec_dist:
+                    lsim["usable_frames"] += 1
+                    if lsim["shove_t0"] is not None and lsim["first_usable"] is None:
+                        lsim["first_usable"] = rel(exposure)
+                        events.append({"t": rel(exposure), "kind": "first_tag_evidence",
+                                       "label": f"first usable tag frame since the shove began (tags "
+                                                f"{sorted(o.tag_id for o in out)}, {min(o.distance_m for o in out):.1f} m)",
+                                       "source": "simulation"})
+            return out
+
+        def sim_detect_tags(frames, now):
+            k_ = k[0]
+            dup, swap = faults.get("duplicate_every"), faults.get("swap_every")
+            if k_ % loc["frame_every"] != 0:
+                # Off cycles: deliver a held (out-of-order) frame or a duplicate.
+                if lsim["held"] is not None and lsim.get("release_next"):
+                    held, lsim["held"], lsim["release_next"] = lsim["held"], None, False
+                    return held
+                if dup and lsim["last"] and lsim["frame"] % dup == 0 and not lsim.get("dup_sent") == lsim["frame"]:
+                    lsim["dup_sent"] = lsim["frame"]
+                    return list(lsim["last"])
+                return []
+            obs = tag_frame(now)
+            if swap and obs and lsim["frame"] % swap == 0 and lsim["held"] is None:
+                lsim["held"], lsim["release_next"] = obs, False
+                return []
+            if lsim["held"] is not None:
+                lsim["release_next"] = True          # the newer frame first, the older one next cycle
+            lsim["last"] = obs
+            return obs
+        app._detect_tags = sim_detect_tags
+
     routine = None
     is_routine = sc.task["type"] == "routine"
 
@@ -324,7 +442,11 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
         k[0] += 1
         history.append((t, (plant.x, plant.y, plant.theta)))
         if not (odom_drop and odom_drop[0] <= rel(t) < odom_drop[1]):
-            nt.odometry = (plant.x, plant.y, plant.theta, (t - 0.005) - RIO_OFFSET)
+            if loc:
+                o = lsim["odom"]
+                nt.odometry = (o[0], o[1], o[2], (t - 0.005) - RIO_OFFSET)
+            else:
+                nt.odometry = (plant.x, plant.y, plant.theta, (t - 0.005) - RIO_OFFSET)
         if routine is not None:
             before = routine.status.state
             routine.update(t, motion, fuel_known=bool(app.world.game_pieces(t)) or app.navigator.pursuing_fuel)
@@ -346,6 +468,7 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
         if len(fb_queue) > deg.get("feedback_delay_cycles", 0):
             nt.receiver_feedback = fb_queue.popleft()
         sub_clear = None
+        p_before = (plant.x, plant.y, plant.theta)
         if substeps <= 1:
             plant.step((out.left_x, out.left_y, out.right_x), cfg.controller, DT)
         else:
@@ -357,6 +480,42 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
                     c = math.hypot(ax - plant.x, ay - plant.y) - own_r - a.radius_m
                     if sub_clear is None or c < sub_clear[0]:
                         sub_clear = (round(c, 5), a.name, round(ts, 4))
+
+        if loc:
+            # Encoders: what the wheels drove (all of it) ...
+            ddx, ddy, ddth = plant.x - p_before[0], plant.y - p_before[1], wrap(plant.theta - p_before[2])
+            c0, s0 = math.cos(p_before[2]), math.sin(p_before[2])
+            fwd, left = c0 * ddx + s0 * ddy, -s0 * ddx + c0 * ddy
+            sh = loc.get("shove")
+            push = (0.0, 0.0, 0.0)
+            if sh:
+                if lsim["shove_t0"] is None and plant.x >= sh["when_x"]:
+                    lsim["shove_t0"] = rel(t)
+                    events.append({"t": rel(t), "kind": "shove",
+                                   "label": f"SIMULATED shove: {sh['dy']:.2f} m sideways"
+                                            + (f", {math.degrees(sh['dtheta']):.0f} deg" if sh["dtheta"] else "")
+                                            + f"; wheels see {sh['wheels_see'] * 100:.0f} %",
+                                   "source": "simulation"})
+                if lsim["shove_t0"] is not None and lsim["shove_done"] is None:
+                    frac = DT / sh["duration_s"]
+                    lsim["applied"] += frac
+                    if lsim["applied"] >= 1.0 - 1e-9:
+                        lsim["shove_done"] = rel(t)
+                    # sideways in the field frame of the robot at push start
+                    th0 = plant.theta
+                    pdx, pdy = -math.sin(th0) * sh["dy"] * frac, math.cos(th0) * sh["dy"] * frac
+                    plant.x += pdx
+                    plant.y += pdy
+                    plant.theta = wrap(plant.theta + sh["dtheta"] * frac)
+                    push = (pdx, pdy, sh["dtheta"] * frac)
+            # ... plus the fraction of the push they registered; the gyro sees all rotation.
+            pf, pl = c0 * push[0] + s0 * push[1], -s0 * push[0] + c0 * push[1]
+            seen = sh["wheels_see"] if sh else 0.0
+            fwd, left = fwd + seen * pf, left + seen * pl
+            o = lsim["odom"]
+            co, so = math.cos(o[2]), math.sin(o[2])
+            lsim["odom"] = [o[0] + co * fwd - so * left, o[1] + so * fwd + co * left,
+                            wrap(o[2] + ddth + push[2])]
 
         # simulated intake, scorer and other robots' intakes
         state = routine.status.state if routine else None
@@ -431,6 +590,17 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
             "cands": [[c.get("key"), round(c.get("desirability") or 0.0, 3), c.get("rejected") or "",
                        bool(c.get("selected"))] for c in (navd.get("candidates") or [])][:8],
         }
+        if loc:
+            pr = snap["pose"]
+            rc = pr.get("recovery") or {}
+            row["loc"] = {
+                "est": [pr.get("x"), pr.get("y"), pr.get("theta")],
+                "odom_only": rc.get("odometry_only"),
+                "state": rc.get("state"), "reason": (rc.get("reason") or "")[:140],
+                "epoch": pr.get("pose_epoch", 0), "resets": rc.get("resets", 0),
+                "false_alarms": rc.get("false_alarms", 0), "invalid": pr.get("invalid_reason") or "",
+                "dups": rc.get("duplicate_frames", 0),
+            }
         if sub_clear is not None:
             row["sub_clear"] = list(sub_clear)
         if navd.get("unseen_guard"):
@@ -467,6 +637,15 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
             "max_speed_mps", "max_accel_mps2", "max_decel_mps2", "max_omega_radps", "crossing_margin_m",
             "safety_margin_m", "diff_turn_in_place_rad", "drive_profile", "planning_deadline_s")},
         "hfov_rad": hfov, "cam_range_m": CAM_RANGE_M,
+        "loc": ({"shove": loc.get("shove"), "shove_t0": lsim["shove_t0"], "shove_done": lsim["shove_done"],
+                 "first_usable": lsim["first_usable"], "frames": lsim["frames"],
+                 "usable_frames": lsim["usable_frames"], "believed": loc.get("believed"),
+                 "tag_rejections": dict(getattr(app.estimator, "tag_rejections", {})),
+                 "aggregate_rejections": dict(app.apriltags.rejections),
+                 "recovery": (app.estimator.recovery.as_dict() if hasattr(app.estimator, "recovery") else {}),
+                 "resets": list(app.pose_resets) if hasattr(app, "pose_resets") else [],
+                 "goal": list(sc.task.get("pose") or []),
+                 "expect_reset": sc.expect.get("expect_reset")} if loc else None),
         "actors": {a.name: {"radius_m": a.radius_m, "role": a.role, "a_max": a.a_max} for a in sc.actors},
         "field": sc.field, "task": sc.task, "start": list(sc.start),
         "planning": ({k2: stats.get(k2) for k2 in ("planning_cycles", "cycle_plan_ms_p50", "cycle_plan_ms_p95",

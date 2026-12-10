@@ -41,8 +41,9 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from .config import LocalizationConfig
 from .field_map import FieldMap
@@ -113,6 +114,86 @@ def se2_blend(current: SE2, measured: SE2, alpha_translation: float, alpha_headi
 def pose_difference(a: Pose2d, b: Pose2d) -> Tuple[float, float]:
     """(translation distance, |heading difference|) between two poses."""
     return (math.hypot(a.x - b.x, a.y - b.y), abs(wrap_angle(a.theta - b.theta)))
+
+
+def se2_compose(a: SE2, b: SE2) -> SE2:
+    """``a o b``."""
+    p = se2_apply(a, Pose2d(b.x, b.y, b.theta))
+    return SE2(p.x, p.y, p.theta)
+
+
+def se2_inverse(a: SE2) -> SE2:
+    c, s = math.cos(a.theta), math.sin(a.theta)
+    return SE2(-(c * a.x + s * a.y), -(-s * a.x + c * a.y), wrap_angle(-a.theta))
+
+
+# ---------------------------------------------------------------------------
+# Shove recovery bookkeeping
+# ---------------------------------------------------------------------------
+
+
+def _ids(ids) -> str:
+    return ", ".join(str(i) for i in sorted(ids)) or "none"
+
+
+@dataclass
+class RecoveryEvidence:
+    """One distinct tag frame offered while the pose was in question."""
+
+    capture_t: float
+    received_t: float
+    frame_keys: Tuple[Tuple[Any, ...], ...]
+    tag_ids: Tuple[int, ...]
+    #: The odometry-to-field correction this frame implies at ITS capture
+    #: time.  Carried to the latest odometry sample it gives the robot's
+    #: pose now, so frames taken while the robot moved are comparable.
+    implied: SE2
+    tag_pose: Pose2d
+    agrees_current: bool
+    error_m: float
+    error_rad: float
+    estimate: TagPoseEstimate
+
+
+@dataclass
+class RecoveryStatus:
+    state: str = "tracking"           # tracking | suspect | recovering
+    reason: str = ""
+    #: Local receive time / capture time of the first disagreeing frame.
+    first_evidence_t: Optional[float] = None
+    first_evidence_capture_t: Optional[float] = None
+    entered_t: Optional[float] = None
+    #: Capture time of the last fix that AGREED with the pose; the shove (if
+    #: any) happened after it.  Observations since then were projected with
+    #: a pose that may have been wrong.
+    last_consistent_t: Optional[float] = None
+    evidence_frames: int = 0
+    evidence_tags: Tuple[int, ...] = ()
+    spread_m: float = 0.0
+    need_frames: int = 0
+    pose_epoch: int = 0
+    resets: int = 0
+    false_alarms: int = 0
+    duplicate_frames: int = 0
+    ineligible_frames: int = 0
+    last_reset: Optional[Dict[str, Any]] = None
+    candidate: Optional[Tuple[float, float, float]] = None
+    last_frame_t: Optional[float] = None
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "state": self.state, "reason": self.reason,
+            "first_evidence_t": self.first_evidence_t,
+            "first_evidence_capture_t": self.first_evidence_capture_t,
+            "entered_t": self.entered_t, "last_consistent_t": self.last_consistent_t,
+            "evidence_frames": self.evidence_frames, "evidence_tags": list(self.evidence_tags),
+            "need_frames": self.need_frames,
+            "spread_m": round(self.spread_m, 3), "pose_epoch": self.pose_epoch,
+            "resets": self.resets, "false_alarms": self.false_alarms,
+            "duplicate_frames": self.duplicate_frames, "ineligible_frames": self.ineligible_frames,
+            "candidate": list(self.candidate) if self.candidate else None,
+            "last_reset": self.last_reset,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +316,13 @@ class PoseEstimator:
         self.heading_disagreement_rad: float = 0.0
         self.accepted_fixes: int = 0
         self.rejected_fixes: int = 0
+        #: Shove recovery.  The estimator is the ONE owner of the
+        #: odometry-to-field correction: recovery replaces it here and
+        #: nowhere else (the roboRIO's odometry is never rewritten).
+        self.recovery = RecoveryStatus()
+        self._evidence: List[RecoveryEvidence] = []
+        self._seen_keys: Deque[Tuple[Any, ...]] = deque(maxlen=max(16, cfg.recovery_seen_frames))
+        self._seen_set: set = set()
         self._last_estimate = PoseEstimate(
             pose=Pose2d(), valid=False, source=LocalizationSource.NONE, timestamp=0.0,
             invalid_reason="not initialized",
@@ -288,6 +376,9 @@ class PoseEstimator:
         self._last_accepted_tag_estimate = None
         self._last_accepted_tag_time = None
         self._disagreement_since = None
+        self._evidence.clear()
+        if self.recovery.state != "tracking":
+            self.recovery.state, self.recovery.reason = "tracking", ""
         logger.warning(
             "localization: RIO CLOCK RESET detected (rio t=%.3f); correction and pose "
             "history cleared -- awaiting a fresh AprilTag fix", rio_timestamp,
@@ -338,6 +429,18 @@ class PoseEstimator:
         """
         if estimate is None:
             return False
+        keys = tuple(estimate.frame_keys or ())
+        if keys and all(k in self._seen_set for k in keys):
+            # The same camera frame offered again (repeat read, or the same
+            # result re-sent): a frame is ONE measurement.
+            self.recovery.duplicate_frames += 1
+            return self._reject_tag("duplicate_frame")
+        for k in keys:
+            if k not in self._seen_set:
+                if len(self._seen_keys) == self._seen_keys.maxlen:
+                    self._seen_set.discard(self._seen_keys[0])
+                self._seen_keys.append(k)
+                self._seen_set.add(k)
         self._last_tag_estimate = estimate
 
         if not estimate.pose.is_finite():
@@ -387,6 +490,13 @@ class PoseEstimator:
         translation_error, heading_error = pose_difference(estimate.pose, current_fused)
         self.translation_disagreement_m = translation_error
         self.heading_disagreement_rad = heading_error
+
+        if self.cfg.recovery_enabled:
+            capture_t = measurement_time if measurement_time is not None else now
+            handled = self._recovery_offer(
+                estimate, odom_pose_at_fix, capture_t, now, translation_error, heading_error)
+            if handled is not None:
+                return handled
 
         over_reject = (
             translation_error > self.cfg.disagreement_reject_m
@@ -440,8 +550,223 @@ class PoseEstimator:
         candidate = se2_blend(self._correction, measured, alpha_translation, alpha_heading)
         candidate = self._clamp_step(candidate, odom_pose_at_fix)
         self._correction = candidate
+        if measurement_time is not None:
+            self.recovery.last_consistent_t = max(self.recovery.last_consistent_t or -math.inf,
+                                                  measurement_time)
+        else:
+            self.recovery.last_consistent_t = now
         self._accept(estimate, now, "")
         return True
+
+    # -- shove recovery ----------------------------------------------------
+
+    def _recovery_eligible(self, estimate: TagPoseEstimate) -> str:
+        cfg = self.cfg
+        if estimate.quality < cfg.recovery_min_quality:
+            return f"quality {estimate.quality:.2f} < {cfg.recovery_min_quality:.2f}"
+        if estimate.mean_distance_m > cfg.recovery_max_tag_distance_m:
+            return f"tag {estimate.mean_distance_m:.1f} m away > {cfg.recovery_max_tag_distance_m:.1f} m"
+        if (cfg.recovery_max_pose_error is not None and estimate.max_pose_error is not None
+                and estimate.max_pose_error > cfg.recovery_max_pose_error):
+            return f"ambiguous solve (pose_err {estimate.max_pose_error:.2e})"
+        return ""
+
+    def _recovery_offer(self, estimate: TagPoseEstimate, odom_pose_at_fix: Pose2d,
+                        capture_t: float, now: float, err_m: float, err_rad: float) -> Optional[bool]:
+        """Route one fix through shove recovery.
+
+        Returns None when the fix should be blended normally (it agrees and
+        nothing is in question), otherwise whether it was accepted.
+        """
+        cfg = self.cfg
+        rec = self.recovery
+        disagrees = err_m > cfg.recovery_trigger_m or err_rad > cfg.recovery_trigger_rad
+        if not disagrees and rec.state == "tracking":
+            return None
+        why_not = self._recovery_eligible(estimate)
+        if why_not:
+            rec.ineligible_frames += 1
+            if disagrees:
+                # A poor fix that disagrees is not blended either: averaging
+                # it in would drag a correct pose toward a bad solve.
+                return self._reject_tag("recovery_ineligible")
+            return None if rec.state == "tracking" else False
+        self._evidence.append(RecoveryEvidence(
+            capture_t=capture_t, received_t=now, frame_keys=tuple(estimate.frame_keys or ()),
+            tag_ids=tuple(estimate.tag_ids), implied=se2_correction_between(estimate.pose, odom_pose_at_fix),
+            tag_pose=estimate.pose, agrees_current=not disagrees, error_m=err_m, error_rad=err_rad,
+            estimate=estimate))
+        if disagrees and rec.first_evidence_t is None:
+            rec.first_evidence_t, rec.first_evidence_capture_t = now, capture_t
+        accepted = self._recovery_evaluate(now)
+        if accepted:
+            return True
+        if rec.state == "tracking":
+            return None if not disagrees else False   # cancelled: blend this agreeing frame
+        self.rejected_fixes += 1
+        return False
+
+    def _clusters(self, frames: List[RecoveryEvidence], odom_now: Pose2d):
+        """Greedy consistent groups of implied CURRENT poses, biggest first."""
+        poses = [se2_apply(e.implied, odom_now) for e in frames]
+        remaining = list(range(len(frames)))
+        groups = []
+        while remaining:
+            best: List[int] = []
+            for i in sorted(remaining, key=lambda j: -frames[j].capture_t):
+                members = [j for j in remaining
+                           if pose_difference(poses[i], poses[j])[0] <= self.cfg.recovery_agree_m
+                           and pose_difference(poses[i], poses[j])[1] <= self.cfg.recovery_agree_rad]
+                if len(members) > len(best):
+                    best = members
+            groups.append(best)
+            remaining = [j for j in remaining if j not in best]
+        return [[frames[j] for j in g] for g in groups], poses
+
+    def _recovery_evaluate(self, now: float) -> bool:
+        cfg = self.cfg
+        rec = self.recovery
+        odom = self.odometry.reading
+        if odom is None:
+            return False
+        newest = max(e.capture_t for e in self._evidence)
+        rec.last_frame_t = now
+        # Old evidence is forgotten (bounded memory).  Leaving RECOVERING still
+        # needs positive evidence: agreeing frames, never mere silence.
+        self._evidence = [e for e in self._evidence
+                          if newest - e.capture_t <= cfg.recovery_evidence_window_s]
+        alt = [e for e in self._evidence if not e.agrees_current]
+        cur = [e for e in self._evidence if e.agrees_current]
+        if not alt:
+            if rec.state == "suspect" or len(cur) >= cfg.recovery_clear_frames:
+                self._recovery_cancel(now, f"{len(cur)} recent frames agree with the current pose")
+            else:
+                rec.reason = "ambiguous: the disagreeing frames aged out; waiting for more frames"
+            return False
+        groups, _ = self._clusters(alt, odom.pose)
+        # The hypothesis to test is the one the NEWEST frames support: frames
+        # taken while the robot was still being pushed imply a sequence of
+        # poses and are superseded, not a competing story.
+        newest_alt = max(e.capture_t for e in alt)
+        best = next((g for g in groups if any(e.capture_t == newest_alt for e in g)), groups[0])
+        if len(groups[0]) > len(best):
+            best = groups[0] if max(e.capture_t for e in groups[0]) > min(e.capture_t for e in best) else best
+        best_first = min(e.capture_t for e in best)
+        # Only another group seen DURING this one's run is a conflict.
+        overlapping = [g for g in groups if g is not best and max(e.capture_t for e in g) > best_first]
+        runner = max(overlapping, key=len) if overlapping else []
+        best_last = max(e.capture_t for e in best)
+        ids = sorted({i for e in best for i in e.tag_ids})
+        need = cfg.recovery_accept_frames_multi if len(ids) >= 2 else cfg.recovery_accept_frames
+        span = best_last - best_first
+        implied_now = [se2_apply(e.implied, odom.pose) for e in best]
+        cx = sum(p.x for p in implied_now) / len(implied_now)
+        cy = sum(p.y for p in implied_now) / len(implied_now)
+        from .apriltag_locator import circular_mean   # local: avoid a cycle at import
+        ct = wrap_angle(circular_mean([p.theta for p in implied_now]))
+        spread = max(math.hypot(p.x - cx, p.y - cy) for p in implied_now)
+        # Frames that agree with the OLD pose are a competing story only if
+        # they do NOT also fit this hypothesis (near the trigger threshold one
+        # tag's noisy frames can land on both sides of it).
+        centroid = Pose2d(cx, cy, ct)
+
+        def fits(e: RecoveryEvidence) -> bool:
+            d_m, d_rad = pose_difference(se2_apply(e.implied, odom.pose), centroid)
+            return d_m <= cfg.recovery_agree_m and d_rad <= cfg.recovery_agree_rad
+
+        against = [e for e in cur if not fits(e)]
+        cur_after = [e for e in against if e.capture_t > best_last]
+        cur_during = [e for e in against if e.capture_t > best_first]
+        rec.evidence_frames, rec.evidence_tags, rec.spread_m = len(best), tuple(ids), spread
+        rec.need_frames, rec.candidate = need, (round(cx, 3), round(cy, 3), round(ct, 4))
+
+        if rec.state == "suspect" and len(cur_after) >= cfg.recovery_clear_frames:
+            self._recovery_cancel(now, f"{len(cur_after)} later frames agree with the current pose")
+            return False
+        if rec.state == "tracking":
+            rec.state, rec.reason = "suspect", (
+                f"tag frame disagrees with pose by {alt[-1].error_m:.2f} m / "
+                f"{math.degrees(alt[-1].error_rad):.0f} deg; checking further frames")
+            self._states.log_value("recovery", "suspect", "localization recovery", logging.WARNING)
+        if rec.state == "suspect" and len(best) >= cfg.recovery_confirm_frames:
+            rec.state, rec.entered_t = "recovering", now
+            self._states.log_value("recovery", "recovering", "localization recovery", logging.WARNING)
+            logger.warning(
+                "localization: RECOVERY: %d distinct frames agree on a pose %.2f m from the current "
+                "estimate; autonomous drive inhibited", len(best), best[-1].error_m)
+        if rec.state != "recovering":
+            return False
+
+        if len(runner) >= cfg.recovery_confirm_frames:
+            rp = [se2_apply(e.implied, odom.pose) for e in runner]
+            rx, ry = sum(p.x for p in rp) / len(rp), sum(p.y for p in rp) / len(rp)
+            rec.reason = (f"ambiguous: conflicting tag evidence -- tags {_ids(ids)} and "
+                          f"{_ids({i for e in runner for i in e.tag_ids})} imply poses "
+                          f"{math.hypot(rx - cx, ry - cy):.2f} m apart")
+            return False
+        if cur_during:
+            rec.reason = (f"ambiguous: {len(cur_during)} frame(s) from tags "
+                          f"{_ids({i for e in cur_during for i in e.tag_ids})} still agree with the "
+                          f"old pose while tags {_ids(ids)} disagree")
+            if len(cur_after) >= cfg.recovery_clear_frames and len(cur_after) >= len(best):
+                self._recovery_cancel(now, f"{len(cur_after)} later frames agree with the current pose")
+            return False
+        if len(best) < need or span < cfg.recovery_min_span_s:
+            rec.reason = (f"collecting evidence: {len(best)}/{need} distinct frames from tags {_ids(ids)}, "
+                          f"span {span * 1000:.0f}/{cfg.recovery_min_span_s * 1000:.0f} ms")
+            return False
+        self._recovery_reset(Pose2d(cx, cy, ct), odom.pose, best, now)
+        return True
+
+    def _recovery_cancel(self, now: float, why: str) -> None:
+        rec = self.recovery
+        if rec.state != "tracking":
+            rec.false_alarms += 1
+            logger.info("localization: recovery suspicion cleared (%s)", why)
+            self._states.log_value("recovery", "tracking", "localization recovery")
+        rec.state, rec.reason = "tracking", ""
+        rec.first_evidence_t = rec.first_evidence_capture_t = rec.entered_t = None
+        rec.candidate = None
+        self._evidence.clear()
+
+    def _recovery_reset(self, new_pose: Pose2d, odom_now: Pose2d,
+                        frames: List[RecoveryEvidence], now: float) -> None:
+        """Replace the odometry-to-field correction.  The ONLY place that
+        does so outside ordinary blending, initialization and clock resets."""
+        rec = self.recovery
+        old = self._correction
+        before = se2_apply(old, odom_now)
+        self._correction = se2_correction_between(new_pose, odom_now)
+        # Maps a point expressed with the OLD correction to the new one.
+        delta = se2_compose(self._correction, se2_inverse(old))
+        moved_m, moved_rad = pose_difference(new_pose, before)
+        rec.pose_epoch += 1
+        rec.resets += 1
+        rec.last_reset = {
+            "t": now, "epoch": rec.pose_epoch,
+            "from": [round(before.x, 3), round(before.y, 3), round(before.theta, 4)],
+            "to": [round(new_pose.x, 3), round(new_pose.y, 3), round(new_pose.theta, 4)],
+            "moved_m": round(moved_m, 3), "turned_rad": round(moved_rad, 4),
+            "delta": [delta.x, delta.y, delta.theta],
+            "frames": len(frames), "tags": sorted({i for e in frames for i in e.tag_ids}),
+            "first_evidence_t": rec.first_evidence_t,
+            "first_evidence_capture_t": rec.first_evidence_capture_t,
+            "entered_t": rec.entered_t,
+            "suspect_since": rec.last_consistent_t,
+        }
+        logger.warning(
+            "localization: RECOVERY ACCEPTED: pose reset by %.2f m / %.1f deg from %d frames (tags %s)",
+            moved_m, math.degrees(moved_rad), len(frames), rec.last_reset["tags"])
+        newest = max(frames, key=lambda e: e.capture_t)
+        self._disagreement_since = None
+        self.translation_disagreement_m = self.heading_disagreement_rad = 0.0
+        self._accept(newest.estimate, now, "shove recovery reset")
+        rec.last_consistent_t = newest.capture_t
+        rec.state, rec.reason = "tracking", ""
+        rec.first_evidence_t = rec.first_evidence_capture_t = rec.entered_t = None
+        rec.candidate = None
+        self._evidence.clear()
+        self._states.log_value("recovery", "tracking", "localization recovery")
 
     def _clamp_step(self, candidate: SE2, odom_pose: Pose2d) -> SE2:
         """Limit how far one correction may move the published pose."""
@@ -544,6 +869,16 @@ class PoseEstimator:
                 f"{now - self._disagreement_since:.1f}s"
             )
 
+        rec = self.recovery
+        if valid and rec.state == "recovering":
+            valid, reason = False, f"localization recovery: {rec.reason or 'checking tag evidence'}"
+            if rec.last_frame_t is not None:
+                newest = rec.last_frame_t
+                if now - newest > self.cfg.tag_stale_timeout_s:
+                    rec.reason = (f"awaiting fresh tag frames: none for {now - newest:.1f} s "
+                                  f"({rec.evidence_frames}/{rec.need_frames} frames so far)")
+                    reason = f"localization recovery: {rec.reason}"
+
         quality = 0.0
         if valid:
             quality = 0.5 if source is LocalizationSource.ODOMETRY_ONLY else 1.0
@@ -579,12 +914,18 @@ class PoseEstimator:
             ),
             quality=quality,
             invalid_reason="" if valid else reason,
+            recovery_state=rec.state,
+            recovery_reason=rec.reason,
+            pose_epoch=rec.pose_epoch,
         )
         self._last_estimate = estimate
         return estimate
 
 
 __all__ = [
+    "RecoveryStatus",
+    "se2_compose",
+    "se2_inverse",
     "OdometryMonitor",
     "PoseEstimator",
     "SE2",

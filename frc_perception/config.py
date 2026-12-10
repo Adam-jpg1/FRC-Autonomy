@@ -437,6 +437,47 @@ class LocalizationConfig:
     #: declared INVALID (we do not silently snap).
     disagreement_invalidate_after_s: float = 2.0
 
+    # -- Shove recovery ----------------------------------------------------
+    #: A shove (or wheel skid) moves the robot without the encoders seeing
+    #: it, so odometry and the correction keep describing the OLD place.
+    #: Tag fixes that disagree with the fused pose AT THEIR CAPTURE TIME by
+    #: more than the trigger are not blended; they become recovery evidence.
+    #: When ``recovery_confirm_frames`` distinct frames agree with EACH OTHER
+    #: (and not with the current pose) the estimator enters RECOVERING: the
+    #: pose is invalid and the app hard-stops every axis.  The correction is
+    #: replaced (one reset, owned here) only when the evidence is sufficient;
+    #: otherwise it stays RECOVERING and says why.  False disables all of
+    #: this and restores the old reject-then-invalidate behaviour.
+    #: Tuning on the real rover: docs/SHOVE_RECOVERY.md.
+    recovery_enabled: bool = True
+    recovery_trigger_m: float = 0.40
+    recovery_trigger_rad: float = math.radians(12.0)
+    #: Distinct frames whose implied poses agree, needed to enter RECOVERING.
+    recovery_confirm_frames: int = 2
+    #: Distinct frames needed to ACCEPT a new pose from one tag ID ...
+    recovery_accept_frames: int = 4
+    #: ... or from two or more independent tag IDs that corroborate it.
+    recovery_accept_frames_multi: int = 2
+    #: The accepted evidence must span at least this long (capture times),
+    #: so one burst of near-identical exposures is not "several frames".
+    recovery_min_span_s: float = 0.10
+    #: Implied poses (all carried to the latest odometry sample) must agree
+    #: within these to count as one consistent hypothesis.
+    recovery_agree_m: float = 0.20
+    recovery_agree_rad: float = math.radians(5.0)
+    #: Evidence quality gates (single-tag geometry gets bad with distance).
+    recovery_min_quality: float = 0.30
+    recovery_max_tag_distance_m: float = 4.0
+    #: pupil-apriltags ``pose_err`` ceiling (ambiguity proxy); None = unchecked.
+    recovery_max_pose_error: Optional[float] = None
+    #: Evidence older than this (capture time) is forgotten.
+    recovery_evidence_window_s: float = 1.5
+    #: Fresh frames agreeing with the CURRENT pose that cancel a suspicion
+    #: (a single bad tag observation is a false alarm, not a shove).
+    recovery_clear_frames: int = 2
+    #: Frame keys remembered for "count a camera frame only once".
+    recovery_seen_frames: int = 512
+
     # -- Validity ----------------------------------------------------------
     #: Require at least one accepted tag fix before the pose is ever valid.
     #: Leave True: without it, the fused pose is only as good as whatever

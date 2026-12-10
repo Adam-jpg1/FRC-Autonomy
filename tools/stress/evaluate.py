@@ -44,6 +44,10 @@ import math
 from statistics import median
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+
+def wrap(a: float) -> float:
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
 HORIZONS = (0.5, 1.0, 2.0)
 CLEAR_NEED = 0.10
 
@@ -623,6 +627,8 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
            "evaluation", why={k: x.get(k) for k in ("start", "end", "cause", "open_t", "evidence_t", "evidence_by",
                                                     "evidence_tracks", "select_t", "ack_t", "move_t", "intervals_s",
                                                     "stopped_after_feasible_s")})
+    if raw.get("loc"):
+        out["localization"] = _localization(raw, tl, ev)
     out["scorecard"] = scorecard(out)
     out["checks"] = _checks(raw, out)
     out["passed"] = all(c["passed"] for c in out["checks"])
@@ -1086,6 +1092,103 @@ def _degraded(raw, tl) -> Dict[str, Any]:
     return res
 
 
+def _localization(raw, tl, ev) -> Dict[str, Any]:
+    """Shove recovery, measured against SIMULATED truth (evaluation only)."""
+    L = raw["loc"]
+    t0 = L.get("shove_t0")
+
+    def err(r, key="est"):
+        e = (r.get("loc") or {}).get(key)
+        if not e or e[0] is None:
+            return None
+        tx, ty, tth = r["rover"][:3]
+        return math.hypot(e[0] - tx, e[1] - ty), abs(wrap(e[2] - tth))
+
+    def first(pred, start=0):
+        return next((i for i in range(start, len(tl)) if pred(tl[i])), None)
+
+    after = (lambda r: True) if t0 is None else (lambda r: r["t"] >= t0)
+    res: Dict[str, Any] = {"shove_t": t0, "shove_done_t": L.get("shove_done"),
+                           "first_usable_evidence_t": L.get("first_usable"),
+                           "frames": L.get("frames"), "usable_frames": L.get("usable_frames"),
+                           "tag_rejections": L.get("tag_rejections"),
+                           "aggregate_rejections": L.get("aggregate_rejections"),
+                           "duplicate_frames": (L.get("recovery") or {}).get("duplicate_frames"),
+                           "false_alarms": (L.get("recovery") or {}).get("false_alarms")}
+    i_init = first(lambda r: r["pose_valid"])
+    i_ev = first(lambda r: after(r) and (r.get("loc") or {}).get("state") not in (None, "tracking"),
+                 i_init or 0)
+    i_rec = first(lambda r: after(r) and (r.get("loc") or {}).get("state") == "recovering", i_init or 0)
+    i_acc = first(lambda r: (r.get("loc") or {}).get("resets", 0) > 0)
+    i_route = first(lambda r: r.get("replan") == "localization_reset")
+    i_move = None
+    if i_acc is not None:
+        i_move = first(lambda r: abs(r["pub"][0]) + abs(r["pub"][1]) > 0.01 and r["pose_valid"], i_acc)
+    tt = lambda i: None if i is None else tl[i]["t"]
+    res.update(first_disagreement_t=tt(i_ev), recovery_entry_t=tt(i_rec), correction_accepted_t=tt(i_acc),
+               new_route_t=tt(i_route), first_resumed_drive_t=tt(i_move))
+    fu = L.get("first_usable")
+    res["recovery_s_from_first_usable"] = _r(tt(i_acc) - fu) if (i_acc is not None and fu is not None) else None
+    # Settled: from here on the published pose stays within 0.10 m of truth (hindsight).
+    settled = None
+    if t0 is not None:
+        for r in reversed(tl):
+            e = err(r)
+            if r["t"] < t0 or e is None or e[0] > 0.10:
+                break
+            settled = r["t"]
+    res["settled_t"] = settled
+    res["settled_s_from_first_usable"] = _r(settled - fu) if (settled is not None and fu is not None) else None
+    rec_rows = [r for r in tl if (r.get("loc") or {}).get("state") == "recovering"]
+    res["inhibited_s"] = _r(len(rec_rows) * raw["dt"])
+    res["max_published_axis_while_recovering"] = max((max(abs(v) for v in r["pub"][:3]) for r in rec_rows),
+                                                     default=None)
+    res["published_while_recovering"] = sorted({tuple(round(v, 4) for v in r["pub"][:3]) for r in rec_rows})[:4]
+    errs = [(r["t"], err(r)) for r in tl[(i_init or 0):] if after(r)]
+    errs = [(t, e) for t, e in errs if e is not None]
+    res["peak_position_error_m"] = _r(max((e[0] for _, e in errs), default=None))
+    res["peak_heading_error_deg"] = _r(math.degrees(max((e[1] for _, e in errs), default=0.0)), 1)
+    oerr = [err(r, "odom_only") for r in tl[(i_init or 0):] if after(r)]
+    res["peak_odometry_only_error_m"] = _r(max((e[0] for e in oerr if e), default=None))
+    fe = err(tl[-1])
+    res["final_error_m"] = _r(fe[0]) if fe else None
+    res["final_heading_error_deg"] = _r(math.degrees(fe[1]), 1) if fe else None
+    goal = L.get("goal") or []
+    if goal:
+        res["truth_to_goal_m"] = _r(math.hypot(tl[-1]["rover"][0] - goal[0], tl[-1]["rover"][1] - goal[1]))
+    resets = []
+    prev_resets = 0
+    last_valid = None
+    for r in tl:
+        lc = r.get("loc") or {}
+        if lc.get("resets", 0) > prev_resets:
+            post = err(r)
+            pre = err(last_valid) if last_valid is not None else None
+            false = (not L.get("shove")) or (pre is not None and post is not None and post[0] > pre[0] + 0.05)
+            resets.append({"t": r["t"], "pre_error_m": _r(pre[0]) if pre else None,
+                           "post_error_m": _r(post[0]) if post else None, "false_reset": bool(false)})
+            prev_resets = lc["resets"]
+        if r["pose_valid"]:
+            last_valid = r
+    res["resets"] = resets
+    res["false_resets"] = sum(1 for x in resets if x["false_reset"])
+    # Events (labelled by source) for the inspector's jump menu.
+    if t0 is not None:
+        pass   # the engine already logged the shove and the first usable frame (simulation)
+    if i_rec is not None:
+        ev(tt(i_rec), "recovery_entry", f"recovery entered: {(tl[i_rec].get('loc') or {}).get('reason', '')}",
+           "decision")
+    for x in resets:
+        ev(x["t"], "correction_accepted",
+           f"pose correction accepted ({'FALSE reset: ' if x['false_reset'] else ''}error "
+           f"{x['pre_error_m']} -> {x['post_error_m']} m, hindsight)", "decision")
+    if i_route is not None:
+        ev(tt(i_route), "new_route", "new route planned after the pose reset", "decision")
+    if i_move is not None:
+        ev(tt(i_move), "resumed_drive", "first drive command after the correction", "decision")
+    return res
+
+
 def _checks(raw, out) -> List[Dict[str, Any]]:
     from .scenarios import build
     sc = build(raw["case"], raw["seed"])
@@ -1147,6 +1250,27 @@ def _checks(raw, out) -> List[Dict[str, Any]]:
         c("feedback heartbeat never goes backwards", d["echo_heartbeat_nondecreasing"], "")
         c("no old command resumed after recovery (|left_y| <= 0.1)",
           abs(d.get("first_valid_published_left_y") or 0.0) <= 0.1, str(d.get("first_valid_published_left_y")))
+    if ex.get("localization"):
+        L = out["localization"]
+        c("no drive axis published while recovering (all exactly 0)",
+          (L["max_published_axis_while_recovering"] or 0.0) == 0.0,
+          f"max {L['max_published_axis_while_recovering']} over {L['inhibited_s']} s")
+        c("no false reset", L["false_resets"] == 0 or ex.get("expect_reset") is None,
+          f"{L['false_resets']} of {len(L['resets'])}")
+        if ex.get("expect_reset"):
+            c("correction accepted", bool(L["resets"]), f"{len(L['resets'])} reset(s)")
+            rs = L["recovery_s_from_first_usable"]
+            c("corrected within 0.5 s of the first usable tag frame", rs is not None and rs <= 0.5, f"{rs} s")
+            st = L["settled_s_from_first_usable"]
+            c("within 0.10 m of truth for good within 1.0 s of it", st is not None and st <= 1.0, f"{st} s")
+            c("final pose error < 0.10 m", (L["final_error_m"] or 9) < 0.10, f"{L['final_error_m']} m")
+            ok = (L["first_resumed_drive_t"] is not None and L["new_route_t"] is not None
+                  and L["first_resumed_drive_t"] >= L["new_route_t"])
+            c("translation resumed only on a fresh route after the correction", ok,
+              f"route {L['new_route_t']} s, drive {L['first_resumed_drive_t']} s")
+        elif ex.get("expect_reset") is False:
+            c("no pose reset", not L["resets"], f"{len(L['resets'])}")
+            c("inhibited <= 0.1 s in total", (L["inhibited_s"] or 0) <= 0.1, f"{L['inhibited_s']} s")
     return checks
 
 

@@ -189,6 +189,12 @@ def aggregate_tag_poses(
         consistency_error_rad=spread_rad,
         mean_distance_m=mean_distance,
         quality=quality,
+        frame_keys=tuple(sorted({
+            tuple(o.frame_key) if getattr(o, "frame_key", None) is not None
+            else (o.camera_id, round(o.timestamp, 6))
+            for o in observations}, key=repr)),
+        max_pose_error=(max(errs) if (errs := [o.pose_error for o in observations
+                                                if o.pose_error is not None]) else None),
     )
 
 

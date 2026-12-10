@@ -791,6 +791,45 @@ class WorldModel:
         for track_id in expired:
             del self._states[track_id]
 
+    def reproject(self, delta: Tuple[float, float, float], since: Optional[float]) -> Dict[str, int]:
+        """Move tracks observed with a pose that turned out to be wrong.
+
+        ``delta`` = (x, y, theta) maps a point placed with the OLD
+        odometry-to-field correction to the corrected field frame.  Only
+        observations taken after ``since`` (the last capture time the pose
+        was confirmed by tags) are affected; a track last seen before that
+        was placed with a good pose and is left alone.  Velocity samples
+        from before ``since`` cannot be mixed with moved ones, so they are
+        dropped and the velocity is re-estimated from scratch.
+        """
+        dx, dy, dth = delta
+        c, s = math.cos(dth), math.sin(dth)
+
+        def move(x: float, y: float) -> Tuple[float, float]:
+            return dx + c * x - s * y, dy + s * x + c * y
+
+        moved = kept = 0
+        for state in self._states.values():
+            track = state.track
+            if since is not None and (track.last_seen or -math.inf) <= since:
+                kept += 1
+                continue
+            moved += 1
+            track.x, track.y = move(track.x, track.y)
+            if track.observed_x is not None and track.observed_y is not None:
+                track.observed_x, track.observed_y = move(track.observed_x, track.observed_y)
+            samples = [(t, *move(x, y)) for t, x, y in state.samples if since is None or t > since]
+            state.samples.clear()
+            state.samples.extend(samples)
+            track.vx = track.vy = 0.0
+            track.velocity_valid = False
+            track.velocity_span_s = 0.0
+            track.velocity_sigma = math.inf
+        if moved:
+            logger.warning("world model: %d track(s) reprojected after a pose reset (%d untouched)",
+                           moved, kept)
+        return {"reprojected": moved, "untouched": kept}
+
     def clear(self) -> None:
         """Drop every track.
 

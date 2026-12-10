@@ -177,6 +177,21 @@ class PlanningNavigator:
             self.active = None
         self.goal = pose
 
+    def invalidate_route(self, reason: str) -> None:
+        """Forget the current route and any motion history derived from it.
+
+        Called when the field frame itself changed (shove recovery reset the
+        odometry-to-field correction): a route planned in the old frame
+        leads somewhere else now.  The next plan() is a fresh plan whose
+        ``replan_reason`` names ``reason``.
+        """
+        self.active = None
+        if self.crossing is not None:
+            self.crossing.reset()
+        self._look = None
+        self._last_cmd = (0.0, 0.0, 0.0)
+        self._pending_replan = reason
+
     # -- main entry ----------------------------------------------------------
 
     def plan(
@@ -250,6 +265,10 @@ class PlanningNavigator:
         cycle_started = self.clock()
         plans_before = self.plans_total
         selected, replan_reason = self._select(pose, candidates, obstacles, now)
+        pending = getattr(self, "_pending_replan", "")
+        if pending and replan_reason:
+            replan_reason = pending
+            self._pending_replan = ""
         cycle_plan_s = self.clock() - cycle_started
         decision["planning_ms"] = cycle_plan_s * 1000.0
         decision["replan_reason"] = replan_reason

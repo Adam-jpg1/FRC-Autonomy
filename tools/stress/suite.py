@@ -45,11 +45,16 @@ from tools.stress.evaluate import evaluate  # noqa: E402
 BASELINE_SHA = "a5251f2"
 BASELINE_ROOT = os.environ.get("STRESS_BASELINE_ROOT",
                                os.path.join(os.path.dirname(ROOT), f"frc-baseline-{BASELINE_SHA}"))
-PREV_SHA = "5d1924c"
+#: B: the commit this round of work started from (compared on the same seeds).
+PREV_SHA = "0993e0c"
 PREV_ROOT = os.environ.get("STRESS_PREV_ROOT", os.path.join(os.path.dirname(ROOT), f"frc-{PREV_SHA}"))
+#: The previous round's B, kept for its isolation proof (not run by default).
+ISO_SHA = "5d1924c"
+ISO_ROOT = os.environ.get("STRESS_ISO_ROOT", os.path.join(os.path.dirname(ROOT), f"frc-{ISO_SHA}"))
 IMPLS = {
     "current": {"root": None, "mode": None},
     f"current@{PREV_SHA}": {"root": PREV_ROOT, "mode": None},
+    f"current@{ISO_SHA}": {"root": ISO_ROOT, "mode": None},
     f"timed@{BASELINE_SHA}": {"root": BASELINE_ROOT, "mode": None},
     f"swept@{BASELINE_SHA}": {"root": BASELINE_ROOT, "mode": "swept"},
     # this checkout with ONLY the lost-robot response switched back to the 5d1924c
@@ -72,7 +77,7 @@ def slug(s: str) -> str:
 
 
 def ensure_baseline() -> None:
-    for root, sha in ((BASELINE_ROOT, BASELINE_SHA), (PREV_ROOT, PREV_SHA)):
+    for root, sha in ((BASELINE_ROOT, BASELINE_SHA), (PREV_ROOT, PREV_SHA), (ISO_ROOT, ISO_SHA)):
         if os.path.isdir(os.path.join(root, "frc_perception")):
             continue
         print(f"creating a read-only worktree of {sha} at {root}")
@@ -162,7 +167,7 @@ def prove_isolation(evs: List[Dict[str, Any]], out: str, jobs: int) -> Dict[str,
     lost-robot response alone (tracker, noise, terrain, planner unchanged)."""
     items = [("stop_look@current", c, s) for c in FOCUS for s in SC.REGRESSION_SEEDS]
     cl = {(e["case"], e["seed"]): e for e in run_many(items, out, jobs)}
-    by = {(e["case"], e["seed"]): e for e in evs if e["impl"] == PREV}
+    by = {(e["case"], e["seed"]): e for e in evs if e["impl"] == f"current@{ISO_SHA}"}
     rows = []
     for (c, s_), e in sorted(cl.items()):
         b = by.get((c, s_))
@@ -401,6 +406,27 @@ def rerun_cmd(case: str, seed: int, impl: str = "current") -> str:
     return f"python -m tools.stress.suite --case '{case}' --seed {seed}" + ("" if impl == "current" else f" --impl '{impl}'") + " --open"
 
 
+def shove_table(runs: Dict[str, Optional[Dict[str, Any]]]) -> str:
+    """Localization numbers for one shove case (SIMULATED truth, evaluation only)."""
+    E = html.escape
+    rows = []
+    for name, ev in runs.items():
+        L = (ev or {}).get("localization")
+        if not L:
+            continue
+        resets = L.get("resets") or []
+        rows.append(
+            f"<tr><td>{E(name)}</td><td>{_fmt(L.get('peak_position_error_m'))} m / {_fmt(L.get('peak_heading_error_deg'), 1)}°</td>"
+            f"<td>{_fmt(L.get('recovery_s_from_first_usable'))} / {_fmt(L.get('settled_s_from_first_usable'))}</td>"
+            f"<td>{_fmt(L.get('inhibited_s'))} s · max axis {_fmt(L.get('max_published_axis_while_recovering'), 3)}</td>"
+            f"<td>{len(resets)}{' · <b class=bad>' + str(L['false_resets']) + ' false</b>' if L.get('false_resets') else ''}</td>"
+            f"<td>{_fmt(L.get('final_error_m'))} m · truth {_fmt(L.get('truth_to_goal_m'))} m from goal</td></tr>")
+    if not rows:
+        return ""
+    return ("<table class=loc><tr><th>SIMULATED</th><th>peak pose error</th><th>corrected / settled (s after first "
+            "usable tag frame)</th><th>drive inhibited</th><th>resets</th><th>final</th></tr>" + "".join(rows) + "</table>")
+
+
 def gallery_page(out: str, results: Dict[str, Any]) -> str:
     E = html.escape
     cards = []
@@ -450,6 +476,8 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
                 for k, v in g["divergence"].items()) + "</div>"
         if g.get("terrain_plot"):
             extra += g["terrain_plot"]
+        if g["family"] == "shove":
+            extra += shove_table({"C current": cur, f"B {PREV}": prev, f"A {BASE}": base})
         thumb = g.get("thumb")
         cmp_link = f'<a class="btn primary" href="{E(rel(g["compare"], out))}">Compare with {E(BASE)}</a>' if g.get("compare") else ""
         if g.get("compare_prev"):
@@ -672,7 +700,9 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
     for e in evs:
         e["split"] = splits[(e["impl"], e["case"], e["seed"])]
     n_fine = fine_dt(evs, out, jobs)
-    isolation = prove_isolation(evs, out, jobs) if PREV in impls else None
+    # The previous round's proof (5d1924c vs this checkout with stop_look) only holds for
+    # the checkout it was made on; run it only when that implementation is asked for.
+    isolation = prove_isolation(evs, out, jobs) if f"current@{ISO_SHA}" in impls else None
 
     # gallery replays + three-futures divergence
     gallery = []
@@ -723,7 +753,7 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
         if g["family"] == "terrain":
             g["terrain_plot"] = terrain_svg({k: v for k, v in g["runs"].items() if k in ("current", BASE)})
 
-    # A vs B: where 5d1924c first departed from a5251f2, and the focus before/after links
+    # A vs B: where B first departed from A, and the focus before/after links
     focus = []
     for case in FOCUS:
         g = next((x for x in gallery if x["case"] == case), None)

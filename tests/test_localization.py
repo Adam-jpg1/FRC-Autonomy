@@ -174,6 +174,7 @@ def test_pose_tracks_odometry_between_tag_fixes():
 
 def test_later_fixes_are_blended_not_snapped():
     estimator = fresh_estimator(
+        recovery_enabled=False,  # old mechanics; shove recovery: tests/test_shove_recovery.py
         correction_alpha_translation=0.2, max_correction_step_m=10.0
     )
     estimator.update_odometry(Pose2d(0.0, 0.0, 0.0), 1.0, now=1.0)
@@ -187,6 +188,7 @@ def test_later_fixes_are_blended_not_snapped():
 
 def test_correction_step_is_clamped():
     estimator = fresh_estimator(
+        recovery_enabled=False,  # old mechanics; shove recovery: tests/test_shove_recovery.py
         correction_alpha_translation=1.0, max_correction_step_m=0.10
     )
     estimator.update_odometry(Pose2d(0.0, 0.0, 0.0), 1.0, now=1.0)
@@ -198,7 +200,9 @@ def test_correction_step_is_clamped():
 
 
 def test_wildly_disagreeing_tag_fix_is_refused():
-    estimator = fresh_estimator(disagreement_reject_m=1.0)
+    estimator = fresh_estimator(
+        recovery_enabled=False,  # old mechanics; shove recovery: tests/test_shove_recovery.py
+        disagreement_reject_m=1.0)
     estimator.update_odometry(Pose2d(0.0, 0.0, 0.0), 1.0, now=1.0)
     estimator.add_tag_estimate(tag_estimate(0.0, 0.0, 0.0), now=1.0)
     estimator.update_odometry(Pose2d(0.0, 0.0, 0.0), 1.05, now=1.05)
@@ -223,6 +227,7 @@ def test_disagreement_is_reported_separately_for_translation_and_heading():
 
 def test_sustained_disagreement_invalidates_rather_than_snapping():
     estimator = fresh_estimator(
+        recovery_enabled=False,  # old mechanics; shove recovery: tests/test_shove_recovery.py
         disagreement_reject_m=1.0, disagreement_invalidate_after_s=0.5
     )
     estimator.update_odometry(Pose2d(0.0, 0.0, 0.0), 1.0, now=1.0)

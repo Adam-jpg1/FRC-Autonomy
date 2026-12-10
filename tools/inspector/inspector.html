@@ -106,6 +106,7 @@
       <label><input type="checkbox" data-layer="inflation"> Planner inflation &amp; predictions</label>
       <label><input type="checkbox" data-layer="coverage"> Camera coverage outline</label>
       <label><input type="checkbox" data-layer="why"> Why are we still stopped? (overlay)</label>
+      <label><input type="checkbox" data-layer="poses"> Pose outlines: corrected · odometry-only · SIM truth</label>
       <label><input type="checkbox" data-layer="truth"> SIM ground truth (evaluation only)</label>
       <div class="note">Ground truth exists only in simulations. It is drawn as purple outlines and never fills gaps in perception.</div>
     </div>
@@ -152,7 +153,7 @@ const deg = r => r * 180 / Math.PI;
 const S = {
   header: null, snaps: [], keys: new Set(), index: 0, playing: false, live: false, follow: true,
   view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false, pin: null, embed: false, ended: null,
-  layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false },
+  layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false, poses: false },
 };
 window.__inspector = { S };
 
@@ -193,6 +194,15 @@ function synthetic() {
   return /SYNTHETIC/i.test(h.perception || "") || !!g.synthetic || S.snaps.some(s => s.sim || (s.frames || []).some(f => f.synthetic));
 }
 /** The pose to draw. Never invented: invalid -> the record's last trusted pose, else none. */
+function recoveryRows(p, s) {
+  const r = p.recovery, lr = r.last_reset, t0 = S.snaps.length ? S.snaps[0].t : 0, rt = v => v === null || v === undefined ? "–" : num(v - t0, 2) + " s";
+  const st = r.state === "recovering" ? `<span class="warn">RECOVERING · drive inhibited</span>` : r.state === "suspect" ? `<span class="warn">suspect</span>` : "tracking";
+  return `<div>Shove recovery</div><div>${st}${r.reason ? ` · ${esc(r.reason)}` : ""}</div>
+    <div>Evidence</div><div>${r.evidence_frames || 0}/${r.need_frames || "–"} distinct frames · tags ${esc((r.evidence_tags || []).join(", ") || "–")} · spread ${fmt(r.spread_m, 2, " m")} · first disagreement ${rt(r.first_evidence_t)}</div>
+    <div>Pose epoch</div><div>${p.pose_epoch || 0} · ${r.resets || 0} reset(s) · ${r.false_alarms || 0} cleared suspicion(s) · ${r.duplicate_frames || 0} duplicate frame(s) ignored</div>
+    <div>Odometry only</div><div class="mono">${r.odometry_only ? r.odometry_only.map(v => num(v, 2)).join(", ") : "–"} <span class="muted">(latest odometry through the correction without any reset)</span></div>
+    ${lr ? `<div>Last reset</div><div>${rt(lr.t)}: moved ${fmt(lr.moved_m, 2, " m")}, turned ${num(deg(lr.turned_rad), 1)}° from ${lr.frames} frames (tags ${esc((lr.tags || []).join(", "))})</div>` : ""}`;
+}
 function displayPose(i) {
   const s = S.snaps[i]; if (!s) return null;
   const p = s.pose || {};
@@ -282,8 +292,14 @@ function describe(i) {
   const pose = displayPose(i), sel = selectedCandidate(s), fol = n.follower, auth = n.authorization;
   const subs = []; let main, level = "";
   const rot = Math.abs(pub.right_x || 0) > 1e-3;
+  const rec = p.recovery || {};
   if (pub.enabled === false) { main = "Disabled · no drive command published"; }
-  else if (!p.valid) {
+  else if (rec.state === "recovering") {
+    level = "degraded";
+    main = "Re-checking position · drive inhibited";
+    subs.push(short(rec.reason) || "checking tag evidence");
+    subs.push(pose ? `last trusted pose ${num(pose.age, 2)} s old` : "no trusted pose");
+  } else if (!p.valid) {
     level = "degraded";
     main = pose ? "Pose lost · translation inhibited" : "Unlocalized · translation inhibited";
     subs.push(pose ? `last trusted pose ${num(pose.age, 2)} s old` : "no trusted pose yet");
@@ -376,7 +392,11 @@ const EVENT_LABELS = {
   stop: "Stops (evaluated)", routine: "Routine steps", other_pickup: "Other robot pickups (truth)",
   first_obs_diff: "First different observation", first_cmd_diff: "First different command",
   why_stopped: "Why are we still stopped?", restart_feasible: "Restart feasible (hindsight)", look: "Stop-to-look maneuvers",
+  shove: "Shove (simulation)", first_tag_evidence: "First usable tag evidence (simulation)",
+  recovery_entry: "Pose recovery entered", correction_accepted: "Pose correction accepted",
+  new_route: "New route after the correction", resumed_drive: "First resumed drive command",
 };
+const POSE_EVENTS = ["shove", "first_tag_evidence", "recovery_entry", "correction_accepted", "new_route", "resumed_drive"];
 const relT = s => s.t - (S.snaps.length ? S.snaps[0].t : 0);
 function indexForTime(t) {
   if (!S.snaps.length) return 0;
@@ -602,6 +622,7 @@ function render() {
   drawMeasured(P, s, labels);
   drawPinned(P, s, labels);
   if (S.layers.truth && s.sim) drawTruth(P, s, labels);
+  if (S.layers.poses) drawPoseOutlines(P, s, pose, labels);
   drawTargetLabel(P, s, labels);
   if (S.layers.why) drawWhy(P, s, pose, labels);
   // labels last, nearest wins on overlap
@@ -1093,6 +1114,31 @@ function drawTruth(P, s, labels) {
     const sc = P.pt(sim.rover[0], sim.rover[1]); if (sc) labels.push({ x: sc.x, y: sc.y + 44, text: "SIM TRUTH · rover", color: C.truth, force: true, prio: 4 });
   }
 }
+/** Three labelled outlines: the corrected (published) pose, where odometry
+ *  alone would put us (no recovery reset), and SIM truth (evaluation only). */
+function drawPoseOutlines(P, s, pose, labels) {
+  const own = DIMS().own, p = s.pose || {}, rec = p.recovery || {};
+  const box = (x, y, th, stroke, dash, fill) =>
+    fillPoly(groundPoly(P, rectPts(x, y, th, own * 0.82, own * 0.72), 0.01), fill || null, stroke, 2, dash);
+  const tag = (x, y, dy, text, color) => { const sc = P.pt(x, y); if (sc) labels.push({ x: sc.x, y: sc.y + dy, text, color, bg: "rgba(255,255,255,.94)", force: true, prio: 8 }); };
+  if (pose) {
+    box(pose.x, pose.y, pose.th, "#1f56c9", null);
+    if (pose.trusted) tag(pose.x, pose.y, -40, "CORRECTED · published pose", "#1f56c9");   // the ghost labels itself
+  }
+  const o = rec.odometry_only;
+  if (o && (!pose || Math.hypot(o[0] - pose.x, o[1] - pose.y) > 0.02)) {
+    box(o[0], o[1], o[2], C.amber, [7, 4], "rgba(184,110,0,.06)");
+    tag(o[0], o[1], 26, "ODOMETRY ONLY · no reset", C.amber);
+  } else if (o && pose) tag(pose.x, pose.y, 26, "odometry-only = corrected (no reset yet)", C.amber);
+  if (s.sim && s.sim.rover) {
+    const r = s.sim.rover; box(r[0], r[1], r[2], C.truth, [2, 3]);
+    tag(r[0], r[1], 46, "SIM TRUTH · evaluation only", C.truth);
+  }
+  if (rec.candidate && rec.state === "recovering") {
+    const c = rec.candidate; box(c[0], c[1], c[2], "#1f56c9", [3, 3]);
+    tag(c[0], c[1], -24, `candidate from ${rec.evidence_frames}/${rec.need_frames} frames (not accepted yet)`, "#1f56c9");
+  }
+}
 function drawRover(P, s, pose, labels) {
   const D = DIMS(), r = D.own, hl = r * 0.82, hw = r * 0.70, ghost = !pose.trusted;
   const at = frameAt(pose.x, pose.y, pose.th);
@@ -1231,7 +1277,8 @@ function details(i) {
     <div>Source</div><div>${esc(p.source)}${p.quality !== undefined ? ` · quality ${num(p.quality, 2)}` : ""}</div>
     <div>Odometry sample age</div><div>${fmt(p.odometry_age_s, 3, " s")} <span class="muted">cycle time − odometry sample time (common clock)</span></div>
     <div>AprilTag fix age</div><div>${p.tag_age_s === null || p.tag_age_s === undefined ? "<span class='muted'>no tag fix</span>" : fmt(p.tag_age_s, 3, " s")}</div>
-    <div>Last trusted pose</div><div>${p.valid ? "= current pose" : pose ? `x ${num(pose.x, 2)}, y ${num(pose.y, 2)}, θ ${num(deg(pose.th), 1)}° · evidence ${num(pose.age, 2)} s old${pose.v1 ? " (v1 record: from history)" : ""}` : "<span class='warn'>none: unlocalized</span>"}</div></div>`);
+    <div>Last trusted pose</div><div>${p.valid ? "= current pose" : pose ? `x ${num(pose.x, 2)}, y ${num(pose.y, 2)}, θ ${num(deg(pose.th), 1)}° · evidence ${num(pose.age, 2)} s old${pose.v1 ? " (v1 record: from history)" : ""}` : "<span class='warn'>none: unlocalized</span>"}</div>
+    ${p.recovery ? recoveryRows(p, s) : "<div>Shove recovery</div><div class='muted'>not recorded by this version</div>"}</div>`);
   // 2. target
   o.push(`<div class="q">2 · Which target, and why?</div>`);
   if (sel) {
@@ -1306,6 +1353,7 @@ function jumpEvent(dir) {
   if (target !== undefined) {
     setPlaying(false);
     if ($("evkind").value === "why_stopped") setLayer("why", true);
+    if (POSE_EVENTS.includes($("evkind").value)) setLayer("poses", true);
     go(target);
   }
 }

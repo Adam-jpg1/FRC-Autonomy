@@ -45,6 +45,10 @@ class Scenario:
     expect: Dict[str, Any] = field(default_factory=dict)    # what the evaluation checks
     params: Dict[str, Any] = field(default_factory=dict)
     noise: Dict[str, float] = field(default_factory=lambda: {"range_frac": 0.02, "bearing_rad": 0.01})
+    #: Localization simulation (shove family): tag positions (truth and what
+    #: the map believes), the shove, tag blackouts and frame faults.  Empty ==
+    #: the old perfect-odometry, no-tag simulation.
+    loc: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def run_id(self) -> str:
@@ -387,6 +391,92 @@ def degraded(seed: int, variant: str = "all") -> Scenario:
     return sc
 
 
+# ---------------------------------------------------------------------------- 9. shove recovery
+SHOVE_MAP = synthetic_map(
+    "stress-shove-v1", 8.0, 6.0,
+    obstacles=[{"name": "post", "type": "rect", "x_min": 4.8, "y_min": 4.4, "x_max": 5.2, "y_max": 4.8}],
+    note="Four practice AprilTags on the far wall and one on the side wall; positions are synthetic.")
+#: id -> (x, y, facing rad).  Facing = direction the tag's face points.
+SHOVE_TAGS = {1: (8.0, 1.2, math.pi), 2: (8.0, 3.0, math.pi), 3: (8.0, 4.8, math.pi),
+              4: (5.5, 6.0, -math.pi / 2)}
+
+
+def shove(seed: int, variant: str = "skid_visible") -> Scenario:
+    """The rover drives along y=2 toward a goal near the tagged wall and is
+    pushed sideways part-way.  Encoders, gyro and tag frames are simulated
+    INDEPENDENTLY of each other; the estimator never sees ground truth."""
+    rng = random.Random(f"shove:{seed}:{variant}")
+    when_x = 4.4 + rng.uniform(-0.15, 0.15)
+    loc: Dict[str, Any] = {
+        "tags": {str(k): list(v) for k, v in SHOVE_TAGS.items()},
+        "believed": {},             # tag id -> (dx, dy) survey error in the MAP the rover uses
+        "frame_every": 2,           # a camera frame every 2 cycles (25 Hz)
+        "tag_range_m": 5.0, "tag_max_view_deg": 70.0,
+        "tag_noise_m": 0.02, "tag_noise_per_m": 0.012, "tag_noise_rad": 0.01,
+        "shove": None, "blackout": None, "faults": {},
+    }
+    duration = 26.0
+    title, desc = "", ""
+    start, goal = (3.2, 2.0, 0.0), _goal(6.6, 2.0, 0.0, 0.15)
+    expect: Dict[str, Any] = {"reach_goal": True, "no_contact": True, "localization": True}
+    if variant in ("skid_visible", "skid_reacquire", "rotate", "small", "skid_large"):
+        dy = {"small": 0.25, "skid_large": 2.3}.get(variant, 1.3)
+        if variant == "skid_large":
+            start, goal = (3.2, 1.4, 0.0), _goal(6.6, 1.4, 0.0, 0.15)
+        dth = math.radians(50) if variant == "rotate" else 0.0
+        loc["shove"] = {"when_x": when_x, "dy": dy, "dtheta": dth, "duration_s": 0.4,
+                        "wheels_see": 0.10 if variant == "rotate" else 0.03}
+        if variant == "skid_reacquire":
+            loc["blackout"] = {"after_shove_s": (-0.3, 2.5)}
+        if variant == "skid_large":
+            # The pushing robot blocks the camera: the error arrives all at once.
+            loc["blackout"] = {"after_shove_s": (-0.3, 1.0)}
+        title = {"skid_visible": "Shoved sideways, tags in view",
+                 "skid_reacquire": "Shoved sideways, tags reacquired 2.5 s later",
+                 "rotate": "Shoved and spun: the gyro sees the turn, the wheels miss the slide",
+                 "small": "Small 0.25 m nudge (normal fusion)",
+                 "skid_large": "Shoved 2.3 m with the camera blocked: past the old outlier gate"}[variant]
+        desc = (f"Pushed {dy:.2f} m sideways{' and turned 50 deg' if dth else ''} over 0.4 s while the wheel "
+                f"encoders register {'10' if variant == 'rotate' else '3'} % of it."
+                + (" The tags are out of view from just before the push until 2.5 s after it, so the push is "
+                   "UNOBSERVABLE until then." if variant == "skid_reacquire" else "")
+                + (" The pushing robot blocks the camera until 1.0 s after the push starts, so the tags come back "
+                   "2.3 m from the estimate -- beyond the old 2.0 m outlier gate." if variant == "skid_large" else ""))
+        expect["shove"] = True
+        expect["expect_reset"] = variant != "small"
+    elif variant == "bad_frames":
+        loc["faults"] = {"wild_frame_at_s": 3.0, "wild_offset": [1.6, -0.6], "duplicate_every": 5,
+                         "swap_every": 7, "conflict_frames_at_s": [4.0, 4.2], "conflict_offset": [0.0, 0.9]}
+        title = "No shove: one wild tag solve, duplicated, reordered and conflicting frames"
+        desc = ("No shove happens. One frame solves 1.7 m off, every 5th frame is delivered twice, every 7th "
+                "pair arrives out of order, and two frames carry a second tag that disagrees by 0.9 m. "
+                "Nothing here should reset the pose.")
+        expect["expect_reset"] = False
+    elif variant == "no_tags":
+        loc["blackout"] = {"window_s": (2.0, 6.0)}
+        title = "No-tag interval, no shove"
+        desc = "The tags are hidden for 4 s while the rover drives on odometry; no shove. Nothing should reset."
+        expect["expect_reset"] = False
+    elif variant == "misplaced_tag":
+        loc["believed"] = {"2": [0.0, 0.8]}
+        loc["only_tags"] = [1, 2]
+        start, goal = (3.4, 0.8, 0.0), _goal(6.6, 3.4, 0.0, 0.15)
+        title = "Misconfigured practice map: tag 2 surveyed 0.8 m off"
+        desc = ("The map the ROVER uses puts tag 2 0.8 m from where it really is (the simulator knows the truth). "
+                "The rover starts seeing only the correct tag 1 and ends seeing only tag 2. Repeated sightings of "
+                "tag 2 agree with each other, so on their own they look exactly like a shove. What the rover can "
+                "detect: frames where tags 1 and 2 are seen TOGETHER disagree (no consensus) -- nothing else.")
+        expect["expect_reset"] = None      # reported, not asserted: this is the limitation
+    else:
+        raise KeyError(variant)
+    return Scenario(
+        case=f"shove:{variant}", family="shove", title=title, description=desc, seed=seed,
+        field=SHOVE_MAP, start=start, task=goal,
+        duration_s=duration,
+        cfg={"localization.require_tag_initialization": True},
+        loc=loc, expect=expect, params={"variant": variant, "when_x": round(when_x, 3)})
+
+
 # ---------------------------------------------------------------------------- registry
 def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
     """The cases in the gallery (each run with every implementation)."""
@@ -411,7 +501,7 @@ def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
         ("terrain:limit=0.2", lambda s: terrain(s, 0.2)),
         ("terrain:limit=0.6", lambda s: terrain(s, 0.6)),
         ("degraded:all", lambda s: degraded(s)),
-    ]
+    ] + [(c, (lambda v: lambda s: shove(s, v))(c.split(":", 1)[1])) for c in SHOVE_CASES]
 
 
 def build(case: str, seed: int) -> Scenario:
@@ -441,7 +531,13 @@ def build(case: str, seed: int) -> Scenario:
         return terrain(seed, lim, kv.get("force", ""))
     if fam == "degraded":
         return degraded(seed, rest)
+    if fam == "shove":
+        return shove(seed, rest)
     raise KeyError(case)
+
+
+SHOVE_CASES = ("shove:skid_large", "shove:skid_visible", "shove:skid_reacquire", "shove:rotate", "shove:small",
+               "shove:bad_frames", "shove:no_tags", "shove:misplaced_tag")
 
 
 def sweep_cases() -> List[str]:

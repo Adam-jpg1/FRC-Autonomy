@@ -151,6 +151,8 @@ class PerceptionApp:
         #: An invalid cycle's record shows THIS (with its age), never a
         #: placeholder coordinate.
         self._last_trusted: Optional[Tuple[float, float, float, float, str]] = None
+        self._pose_epoch = 0
+        self.pose_resets: List[Dict[str, Any]] = []
         #: heartbeat -> published axes, so receiver feedback can be checked
         #: against what was actually sent for the heartbeat it echoes.
         self._published_by_heartbeat: "OrderedDict[int, Tuple[float, float, float]]" = OrderedDict()
@@ -319,6 +321,7 @@ class PerceptionApp:
         self._stage("tag_fusion", lambda: self._fuse_tags(tag_observations, moment))
 
         pose_estimate = self.estimator.update(moment)
+        self._stage("pose_epoch", lambda: self._on_pose_epoch(pose_estimate, moment))
 
         inference_started = time.monotonic()
         inference_results = self._stage(
@@ -346,6 +349,9 @@ class PerceptionApp:
         # The geometry gate sits on the FINAL command, whatever navigator
         # produced it (planner, legacy reactive, or none).
         motion = self._authorize(motion)
+        # Shove recovery also sits on the FINAL command: while the estimator
+        # is RECOVERING, every axis is zero (no search rotation either).
+        motion = self._localization_gate(motion, pose_estimate)
 
         controller_state = self._stage(
             "controller",
@@ -432,7 +438,10 @@ class PerceptionApp:
             self._last_tag_frame[name] = identity
             try:
                 gray = to_grayscale(frame.image)
-                observations.extend(self.apriltags.detect_frame(gray, cam, frame.timestamp))
+                found = self.apriltags.detect_frame(gray, cam, frame.timestamp)
+                for obs in found:
+                    obs.frame_key = (name,) + identity
+                observations.extend(found)
             except Exception as exc:  # noqa: BLE001 - one camera must not stop the other
                 self._rate_limiter.log(
                     logger, logging.WARNING, f"apriltag:{name}",
@@ -534,6 +543,11 @@ class PerceptionApp:
         )
 
     def _update_world(self, observations, pose_estimate, now: float) -> None:
+        if getattr(pose_estimate, "recovery_state", "tracking") == "recovering":
+            # The pose is in question, not lost: keep the tracks (they age and
+            # expire as usual) but add nothing projected with a doubtful pose.
+            # On reset they are moved into the corrected frame.
+            return
         if not pose_estimate.valid:
             # Field-space tracks recorded against an unknown pose are worse
             # than no tracks: they look authoritative and are wrong.
@@ -606,6 +620,35 @@ class PerceptionApp:
                     "why": f"{geometry.label}: unverified, allowed by navigation.allow_unverified_geometry"}
         return {"authorized": False, "stop_reason": "geometry_unverified",
                 "why": f"field geometry {geometry.label} is not verified"}
+
+    def _localization_gate(self, motion: DesiredMotion, pose_estimate) -> DesiredMotion:
+        state = getattr(pose_estimate, "recovery_state", "tracking")
+        if state != "recovering":
+            return motion
+        held = DesiredMotion.stopped(
+            f"localization recovery: {pose_estimate.recovery_reason or 'checking tag evidence'}; "
+            "autonomous drive inhibited", "localization_recovery")
+        held.stamp = motion.stamp
+        held.drive_profile = motion.drive_profile
+        return held
+
+    def _on_pose_epoch(self, pose_estimate, now: float) -> None:
+        """The estimator RESET the odometry-to-field correction (shove
+        recovery).  Everything placed in the old frame is moved or dropped,
+        and the route is re-planned from scratch."""
+        epoch = getattr(pose_estimate, "pose_epoch", 0)
+        if epoch == self._pose_epoch:
+            return
+        self._pose_epoch = epoch
+        reset = dict(self.estimator.recovery.last_reset or {})
+        delta = reset.get("delta") or [0.0, 0.0, 0.0]
+        result = self.world.reproject(tuple(delta), reset.get("suspect_since"))
+        if self.navigator is not None and hasattr(self.navigator, "invalidate_route"):
+            self.navigator.invalidate_route("localization_reset")
+        reset.update(result, cycle=self.stats.frame_counter)
+        self.pose_resets.append(reset)
+        while len(self.pose_resets) > 16:
+            self.pose_resets.pop(0)
 
     def _authorize(self, motion: DesiredMotion) -> DesiredMotion:
         auth = self.motion_authorization()
@@ -960,10 +1003,28 @@ class PerceptionApp:
             "tag_age_s": None if tag_time is None else now - tag_time,
             # age_s = now - time of the evidence behind that pose;
             # valid_until = the last cycle the estimator called it valid.
+            "recovery": dict(self.estimator.recovery.as_dict(),
+                             odometry_only=self._odometry_only_pose()),
+            "pose_epoch": getattr(pose_estimate, "pose_epoch", 0),
             "last_trusted": None if last is None else {
                 "x": last[0], "y": last[1], "theta": last[2], "t": last[3],
                 "age_s": now - last[3], "source": last[4], "valid_until": last[5]},
         }
+
+    def _odometry_only_pose(self) -> Optional[List[float]]:
+        """Where the robot would be WITHOUT any recovery reset: the latest
+        odometry through the correction as it stood before the first reset.
+        Shown next to the corrected pose so a shove is visible."""
+        odom = self.estimator.odometry.reading
+        if odom is None:
+            return None
+        from .localization import se2_apply, SE2, se2_compose, se2_inverse
+        corr = self.estimator.correction
+        for reset in reversed(self.pose_resets):
+            d = reset.get("delta") or [0.0, 0.0, 0.0]
+            corr = se2_compose(se2_inverse(SE2(*d)), corr)
+        p = se2_apply(corr, odom.pose)
+        return [round(p.x, 4), round(p.y, 4), round(p.theta, 4)]
 
     def _acknowledgement(self, status, feedback, allowed_lag: int) -> Dict[str, Any]:
         """What the receiver has acknowledged, relative to what we just sent.
