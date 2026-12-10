@@ -204,7 +204,15 @@ Tracker, noise, terrain, planner and crossing are identical between B and C.
 C vs B, pair by pair: better in 23 / 22 / 49 pairs and worse in 5 / 6 / 11
 (regression / held-out / sweeps). Paired median time-to-score difference is
 0.0 s in every split (most cases do not involve a lost robot).
-Final seeds 201–203: run pending (see next commit).
+**Final, untouched seeds 201–203** (gallery cases, run once after tuning,
+`stress_output_final/`): runs with contact A 9 / B 8 / **C 6**; median time to
+score A 13.6 / B 15.5 / **C 14.5 s** (60 samples each); stop-to-look turns
+B 43 (40 unnecessary) / **C 17 (12)**; worst clearance -0.68 m in all three
+(sporadic:base, a contact in every implementation). C is better than B in 24
+pairs and worse in 7. **One metric got worse:** time still stopped after the
+route was physically open, B 17.8 s vs C 28.4 s in total. It comes from
+crowded_fuel:base 203 (+4.7 s) and degraded:all 202 (+5.8 s), where C is in a
+different position when the gap opens. The isolation check passed again.
 
 **Every case that gets worse** is listed in `stress_output/paired.json` and
 in the gallery's "Every pair where C is worse" table. The ones that matter:
