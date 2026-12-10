@@ -157,6 +157,7 @@ class PerceptionApp:
         self._ack: Dict[str, Any] = {"status": "none"}
         #: Two most recent distinct odometry samples (for measured motion).
         self._odom_samples: deque = deque(maxlen=2)
+        self._authorization: Dict[str, Any] = {}
 
         self.projection_drops: Dict[str, int] = {}
         self.repeated_tag_frames = 0
@@ -334,6 +335,9 @@ class PerceptionApp:
         )
         if motion is None:
             motion = DesiredMotion.stopped("navigation returned nothing")
+        # The geometry gate sits on the FINAL command, whatever navigator
+        # produced it (planner, legacy reactive, or none).
+        motion = self._authorize(motion)
 
         controller_state = self._stage(
             "controller",
@@ -557,6 +561,46 @@ class PerceptionApp:
                 projected_with_pose=(pose.x, pose.y, pose.theta),
             ))
         self.world.update(field_observations, now)
+
+    def motion_authorization(self) -> Dict[str, Any]:
+        """May the navigator's output move the robot?  Decided by map data.
+
+        Autonomous motion needs field geometry that is loaded AND marked
+        verified (measured, or entered from official drawings).  Missing
+        geometry never authorizes motion -- not even through the legacy
+        reactive navigator, which ignores geometry entirely.  Unverified
+        geometry (the perimeter-only competition file, the tag layout's
+        rectangle, the synthetic practice map) authorizes motion only with
+        ``navigation.allow_unverified_geometry`` (simulation).
+        """
+        geometry = self.geometry
+        if geometry is None:
+            return {"authorized": False, "stop_reason": "no_field_geometry",
+                    "why": "no field geometry loaded"}
+        if geometry.verified:
+            return {"authorized": True, "stop_reason": "", "why": f"{geometry.label}"}
+        if self.cfg.navigation.allow_unverified_geometry:
+            return {"authorized": True, "stop_reason": "",
+                    "why": f"{geometry.label}: unverified, allowed by navigation.allow_unverified_geometry"}
+        return {"authorized": False, "stop_reason": "geometry_unverified",
+                "why": f"field geometry {geometry.label} is not verified"}
+
+    def _authorize(self, motion: DesiredMotion) -> DesiredMotion:
+        auth = self.motion_authorization()
+        self._authorization = dict(auth, would_have=None)
+        if auth["authorized"] or motion.hard_stop:
+            return motion
+        if not (motion.vx_mps or motion.vy_mps or motion.omega_radps):
+            return motion
+        self._authorization["would_have"] = {
+            "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,
+            "reason": motion.reason, "stop_reason": motion.stop_reason}
+        held = DesiredMotion.stopped(
+            f"{auth['why']}: autonomous motion not authorized (would have: {motion.reason})",
+            auth["stop_reason"])
+        held.target, held.plan_id, held.stamp = motion.target, motion.plan_id, motion.stamp
+        held.drive_profile = motion.drive_profile
+        return held
 
     def _navigate(self, pose_estimate, now: float) -> DesiredMotion:
         fuel = filter_usable_tracks(
@@ -787,6 +831,7 @@ class PerceptionApp:
                 "plan": None,
             }
             unknowns.append("reactive navigator: no planned path (straight-line approach)")
+        navigation["authorization"] = dict(self._authorization)
         navigation["motion"] = {
             "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,
             "field_relative": motion.field_relative, "hard_stop": motion.hard_stop,

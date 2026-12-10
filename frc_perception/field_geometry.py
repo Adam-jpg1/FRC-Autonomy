@@ -72,6 +72,28 @@ class StaticObstacle:
         return {"name": self.name, "type": "polygon", "points": [list(p) for p in self.points]}
 
 
+@dataclass(frozen=True)
+class TerrainZone:
+    """Drivable-but-not-flat ground: a bump, ramp or step.
+
+    It is NOT an obstacle by itself.  Whether a robot may cross it, and how
+    fast, is a property of the ROBOT (``navigation.terrain_crossing_speed_mps``
+    keyed by ``kind``).  A kind with no measured limit is impassable and the
+    planner routes around it like a wall.
+    """
+
+    name: str
+    kind: str
+    points: Tuple[Tuple[float, float], ...]
+
+    def distance(self, x, y) -> np.ndarray:
+        return polygon_signed_distance(np.asarray(self.points, float), x, y)
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"name": self.name, "kind": self.kind, "type": "polygon",
+                "points": [list(p) for p in self.points]}
+
+
 def polygon_signed_distance(poly: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Vectorized signed distance to a simple polygon (negative inside)."""
     x = np.asarray(x, float)
@@ -117,6 +139,7 @@ class FieldGeometry:
     width_m: float
     obstacles: List[StaticObstacle] = field(default_factory=list)
     poses: Dict[str, NamedPose] = field(default_factory=dict)
+    terrain: List[TerrainZone] = field(default_factory=list)
     synthetic: bool = False
     verified: bool = False
     source: Dict[str, Any] = field(default_factory=dict)
@@ -142,6 +165,25 @@ class FieldGeometry:
             result = np.minimum(result, obstacle.distance(x, y))
         return result
 
+    def terrain_distance(self, x, y, kinds: Optional[Sequence[str]] = None) -> np.ndarray:
+        """Signed distance to the nearest terrain zone (of ``kinds``; all if None)."""
+        x = np.asarray(x, float)
+        y = np.asarray(y, float)
+        result = np.full(np.broadcast(x, y).shape, np.inf)
+        for zone in self.terrain:
+            if kinds is None or zone.kind in kinds:
+                result = np.minimum(result, zone.distance(x, y))
+        return result
+
+    def blocking_distance(self, x, y, passable_kinds=frozenset()) -> np.ndarray:
+        """Distance to anything the robot may not drive over: static
+        obstacles plus every terrain zone whose kind is not passable."""
+        blocked = [z.kind for z in self.terrain if z.kind not in passable_kinds]
+        result = self.static_distance(x, y)
+        if blocked:
+            result = np.minimum(result, self.terrain_distance(x, y, blocked))
+        return result
+
     def wall_distance(self, x, y) -> np.ndarray:
         x = np.asarray(x, float)
         y = np.asarray(y, float)
@@ -161,6 +203,7 @@ class FieldGeometry:
             "verified": self.verified, "sha256": self.sha256, "path": self.path,
             "length_m": self.length_m, "width_m": self.width_m,
             "obstacles": [o.as_dict() for o in self.obstacles],
+            "terrain": [z.as_dict() for z in self.terrain],
             "poses": {k: v.as_dict() for k, v in self.poses.items()},
             "source": self.source, "todo": self.todo,
         }
@@ -220,6 +263,34 @@ def parse_field_geometry(payload: Dict[str, Any], path: str = "", sha256: str = 
                 raise FieldGeometryError(f"{name}: ({px}, {py}) is outside the field")
         obstacles.append(obstacle)
 
+    terrain: List[TerrainZone] = []
+    for index, raw in enumerate(payload.get("terrain", [])):
+        name = str(raw.get("name", f"terrain{index}"))
+        if name in names:
+            raise FieldGeometryError(f"duplicate name {name!r}")
+        names.add(name)
+        kind = str(raw.get("kind", "")).strip()
+        if not kind:
+            raise FieldGeometryError(f"{name}: terrain needs a 'kind' (e.g. 'bump')")
+        try:
+            if raw.get("type") == "rect":
+                x0, y0, x1, y1 = (float(raw[k]) for k in ("x_min", "y_min", "x_max", "y_max"))
+                if x1 <= x0 or y1 <= y0:
+                    raise FieldGeometryError(f"{name}: empty rectangle")
+                pts = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+            elif raw.get("type") == "polygon":
+                pts = tuple((float(p[0]), float(p[1])) for p in raw["points"])
+                if len(pts) < 3:
+                    raise FieldGeometryError(f"{name}: polygon needs >= 3 points")
+            else:
+                raise FieldGeometryError(f"{name}: terrain type must be rect or polygon")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FieldGeometryError(f"{name}: malformed ({exc})") from exc
+        for px, py in pts:
+            if not (math.isfinite(px) and math.isfinite(py)):
+                raise FieldGeometryError(f"{name}: non-finite coordinate")
+        terrain.append(TerrainZone(name, kind, pts))
+
     poses: Dict[str, NamedPose] = {}
     for name, raw in (payload.get("poses") or {}).items():
         try:
@@ -243,6 +314,7 @@ def parse_field_geometry(payload: Dict[str, Any], path: str = "", sha256: str = 
         width_m=width,
         obstacles=obstacles,
         poses=poses,
+        terrain=terrain,
         synthetic=bool(payload.get("synthetic", False)),
         verified=bool(payload.get("verified", False)),
         source=dict(payload.get("source", {})),

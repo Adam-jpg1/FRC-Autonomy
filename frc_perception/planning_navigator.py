@@ -103,15 +103,18 @@ class PlanningNavigator:
         self.cfg = cfg
         self.geometry = geometry
         self.clock = clock
+        #: kind -> measured crossing speed; anything else is impassable.
+        self.terrain_limits: Dict[str, float] = {
+            k: float(v) for k, v in (cfg.terrain_crossing_speed_mps or {}).items()
+            if v is not None and float(v) > 0.0
+        }
         self.planner = GridPlanner(
             geometry, cfg.grid_resolution_m, cfg.own_robot_radius_m, cfg.safety_margin_m,
-            cfg.wall_margin_extra_m, clock=clock,
+            cfg.wall_margin_extra_m, clock=clock, passable_terrain=frozenset(self.terrain_limits),
         )
+        self.last_terrain: Optional[Dict[str, Any]] = None
         self.follower = make_follower(cfg)
         self.drive_profile = cfg.drive_profile
-        #: Unverified geometry never authorizes motion (see
-        #: NavigationConfig.allow_unverified_geometry).
-        self.motion_authorized = bool(geometry.verified or cfg.allow_unverified_geometry)
         #: Explicit drive-to-pose goal (routine / taped-goal trial).  When set,
         #: fuel is ignored and this is the only candidate.
         self.goal: Optional[NamedPose] = None
@@ -168,6 +171,7 @@ class PlanningNavigator:
         }
         self.last_decision = decision
         self.last_pockets = []
+        self.last_terrain = None
 
         # ---- RULE 1: no valid pose => no translation. Stays first. ----
         if not pose_estimate.valid:
@@ -538,10 +542,54 @@ class PlanningNavigator:
 
     # -- limits ----------------------------------------------------------------
 
+    def terrain_cap(self, pose, path, speed_now: float) -> Optional[Dict[str, Any]]:
+        """Speed limit from passable terrain along the path being followed.
+
+        The footprint is the planner's circle of radius ``own_robot_radius_m``
+        (conservative for a rectangular robot): its leading edge touches a
+        zone when the centre is within that radius of the zone, and its
+        trailing edge has cleared once the centre is further than that
+        again.  While touching: cap = the measured crossing speed.  Before:
+        cap = sqrt(v_lim^2 + 2 a s), s = path distance until first touch,
+        less one command latency of travel, so the robot is AT the limit
+        when its front reaches the ramp.
+        """
+        zones = [z for z in self.geometry.terrain if z.kind in self.terrain_limits]
+        if not zones or not path:
+            return None
+        cfg = self.cfg
+        r = cfg.own_robot_radius_m
+        decel = min(cfg.terrain_decel_mps2, cfg.max_decel_mps2)
+        best: Optional[Dict[str, Any]] = None
+        for zone in zones:
+            limit = self.terrain_limits[zone.kind]
+            if float(zone.distance(pose.x, pose.y)) <= r:
+                info = {"zone": zone.name, "kind": zone.kind, "limit_mps": limit, "state": "on",
+                        "distance_m": 0.0, "cap_mps": limit}
+            else:
+                horizon = cfg.max_speed_mps ** 2 / (2.0 * decel) + 1.0
+                s_touch = _distance_until(path, (pose.x, pose.y), horizon,
+                                          lambda x, y, z=zone: float(z.distance(x, y)) <= r)
+                if s_touch is None:
+                    continue
+                lead = speed_now * 0.06  # one publish->apply latency of travel
+                cap = math.sqrt(limit * limit + 2.0 * decel * max(0.0, s_touch - lead))
+                info = {"zone": zone.name, "kind": zone.kind, "limit_mps": limit,
+                        "state": "approaching", "distance_m": s_touch, "cap_mps": cap}
+            if best is None or info["cap_mps"] < best["cap_mps"]:
+                best = info
+        return best
+
     def _limit(self, follow: FollowCommand, pose, obstacles, dt: float):
         """Acceleration + stopping-distance limits.  (None, ...) == stop now."""
         cfg = self.cfg
         vx, vy, omega = follow.vx, follow.vy, follow.omega
+        terrain = self.terrain_cap(pose, follow.path, math.hypot(*self._last_cmd[:2]))
+        self.last_terrain = terrain
+        if terrain is not None:
+            speed = math.hypot(vx, vy)
+            if speed > terrain["cap_mps"] > 0:
+                vx, vy = vx * terrain["cap_mps"] / speed, vy * terrain["cap_mps"] / speed
         step = dt if dt > 0 else 0.02
         pvx, pvy, pomega = self._last_cmd
         # Compare in the same frame: convert a robot-relative command to field.
@@ -572,6 +620,10 @@ class PlanningNavigator:
             if clearance < cfg.own_robot_radius_m and clearance < start_clear - 1e-6:
                 self._last_cmd = (0.0, 0.0, 0.0)
                 return None, None, None
+        if terrain is not None and math.hypot(fvx, fvy) > terrain["cap_mps"]:
+            # Never above the cap, even if the accel limiter lagged it.
+            k = terrain["cap_mps"] / math.hypot(fvx, fvy)
+            fvx, fvy = fvx * k, fvy * k
         self._last_cmd = (fvx, fvy, omega)
         if follow.field_relative:
             return fvx, fvy, omega
@@ -580,21 +632,8 @@ class PlanningNavigator:
         return rvx, 0.0, omega
 
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
-        decision["motion_authorized"] = self.motion_authorized
-        if not self.motion_authorized and not motion.hard_stop and (
-            motion.vx_mps or motion.vy_mps or motion.omega_radps
-        ):
-            # Plan and candidates stay in the record for the display; the
-            # robot is told to stop.  The would-be motion is kept for review.
-            decision["unauthorized_motion"] = {
-                "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,
-                "reason": motion.reason,
-            }
-            held = DesiredMotion.stopped(
-                f"field geometry {self.geometry.label} is not verified: autonomous motion "
-                f"not authorized (would have: {motion.reason})", "geometry_unverified")
-            held.target, held.plan_id = motion.target, motion.plan_id
-            motion = held
+        decision["terrain"] = self.last_terrain
+        decision["terrain_limits"] = dict(self.terrain_limits)
         if motion.hard_stop or motion.translation_inhibited:
             self._last_cmd = (0.0, 0.0, motion.omega_radps if not motion.hard_stop else 0.0)
         if not motion.drive_profile:
@@ -631,6 +670,33 @@ class PlanningNavigator:
             "deadline_s": self.cfg.planning_deadline_s, "deadline_misses": self.deadline_misses,
             "replans": dict(self.replans),
         }
+
+
+def _distance_until(path, start, horizon, hit, step: float = 0.05) -> Optional[float]:
+    """Arc length along ``path`` (from ``start``) to the first point where
+    ``hit(x, y)``; None if not within ``horizon`` metres."""
+    points = [tuple(start)] + [tuple(p) for p in path]
+    travelled = 0.0
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        seg = math.hypot(bx - ax, by - ay)
+        n = max(1, int(math.ceil(seg / step)))
+        for i in range(1, n + 1):
+            t = i / n
+            if hit(ax + (bx - ax) * t, ay + (by - ay) * t):
+                # Refine inside the sampling interval: a coarse answer would
+                # overestimate the distance and let the robot arrive fast.
+                lo, hi = (i - 1) / n, t
+                for _ in range(20):
+                    mid = 0.5 * (lo + hi)
+                    if hit(ax + (bx - ax) * mid, ay + (by - ay) * mid):
+                        hi = mid
+                    else:
+                        lo = mid
+                return travelled + seg * hi
+        travelled += seg
+        if travelled > horizon:
+            return None
+    return None
 
 
 def _follow_dict(follow: FollowCommand) -> Dict[str, Any]:

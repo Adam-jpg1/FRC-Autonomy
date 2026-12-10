@@ -82,6 +82,7 @@ class GridPlanner:
         safety_margin_m: float,
         wall_margin_extra_m: float = 0.0,
         clock: Callable[[], float] = time.perf_counter,
+        passable_terrain: frozenset = frozenset(),
     ) -> None:
         if resolution_m <= 0:
             raise ValueError("resolution must be positive")
@@ -91,6 +92,9 @@ class GridPlanner:
         self.margin = float(safety_margin_m)
         self.wall_extra = float(wall_margin_extra_m)
         self.clock = clock
+        #: Terrain kinds this robot has a measured crossing limit for; every
+        #: other terrain zone is treated as a wall.
+        self.passable_terrain = frozenset(passable_terrain)
 
         self.nx = max(1, int(math.ceil(geometry.length_m / self.resolution)))
         self.ny = max(1, int(math.ceil(geometry.width_m / self.resolution)))
@@ -100,7 +104,7 @@ class GridPlanner:
         # Walls count a little extra: a bumper scraping the wall is worse
         # than one passing close to a robot that can move away.
         self.static_clearance = np.minimum(
-            geometry.static_distance(self._gx, self._gy),
+            geometry.blocking_distance(self._gx, self._gy, self.passable_terrain),
             geometry.wall_distance(self._gx, self._gy) - self.wall_extra,
         )
 
@@ -116,7 +120,7 @@ class GridPlanner:
         x = np.asarray(x, float)
         y = np.asarray(y, float)
         result = np.minimum(
-            self.geometry.static_distance(x, y),
+            self.geometry.blocking_distance(x, y, self.passable_terrain),
             self.geometry.wall_distance(x, y) - self.wall_extra,
         )
         for obstacle in obstacles:

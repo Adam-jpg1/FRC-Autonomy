@@ -573,6 +573,16 @@ class NavigationConfig:
     #: ``geometry_unverified``.  Set True ONLY for simulation, or after you
     #: have deliberately accepted the map (the offline demo sets it).
     allow_unverified_geometry: bool = False
+    #: Terrain zone kind (field-geometry ``terrain[].kind``, e.g. "bump") ->
+    #: the MEASURED speed at which THIS robot may cross it, m/s.  A kind that
+    #: is missing or None is IMPASSABLE: the planner routes around it.  The
+    #: navigator slows so that the footprint's leading edge reaches the zone
+    #: at or below this speed, and holds it until the footprint has cleared.
+    #: MUST INPUT before crossing any bump: drive it slowly on the real
+    #: robot and record the highest speed that stays controlled.
+    terrain_crossing_speed_mps: Dict[str, Optional[float]] = field(default_factory=dict)
+    #: Deceleration used to plan the approach to terrain (<= max_decel_mps2).
+    terrain_decel_mps2: float = 1.0
 
     # -- Approach ----------------------------------------------------------
     max_speed_mps: float = 2.0           # MUST INPUT: your drivetrain's safe assisted-driving speed cap, m/s
