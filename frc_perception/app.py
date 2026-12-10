@@ -168,6 +168,9 @@ class PerceptionApp:
         #: Optional, evaluation-only ground truth supplied by a simulator.
         #: Recorded under ``sim``; NOTHING in the decision path reads it.
         self.sim_ground_truth: Optional[Callable[[], Dict[str, Any]]] = None
+        #: Set by simulations that inject observations without camera frames
+        #: (offline demo). The record then says so instead of "no frame".
+        self.synthetic_observations: Optional[str] = None
 
         self.alliance = Alliance.UNKNOWN
         self._loop_times: List[float] = []
@@ -606,10 +609,10 @@ class PerceptionApp:
         fuel = filter_usable_tracks(
             self.world.game_pieces(now), self.world.freshness, now
         )
-        # Collision avoidance uses EVERY robot (teammates and unknowns too).
-        robots = filter_usable_tracks(
-            self.world.obstacle_robots(now), self.world.freshness, now
-        )
+        # Collision avoidance uses EVERY robot (teammates and unknowns too),
+        # including ones whose reporting confidence decayed while they were
+        # out of view: only an EXPIRED track stops being an obstacle.
+        robots = self.world.collision_robots(now)
         if self.navigator is None:
             return DesiredMotion.stopped("no field geometry: planner cannot run", "no_field")
         return self.navigator.plan(pose_estimate, fuel, robots, now)
@@ -779,7 +782,12 @@ class PerceptionApp:
             if not cam.enabled:
                 continue
             if frame is None:
-                unknowns.append(f"camera {name}: no fresh frame this cycle")
+                if self.synthetic_observations:
+                    frame_records.append({"camera": name, "synthetic": True,
+                                          "source": self.synthetic_observations})
+                    unknowns.append(f"camera {name}: SYNTHETIC observations, no real frame")
+                else:
+                    unknowns.append(f"camera {name}: no fresh frame this cycle")
                 continue
             frame_records.append({
                 "camera": name, "seq": frame.seq, "epoch": getattr(frame, "epoch", 0),
@@ -810,7 +818,9 @@ class PerceptionApp:
             unknowns.append("alliance unknown: robot roles are unknown (all are obstacles)")
         if any(c.enabled and c.is_mono for c in self.cfg.cameras):
             unknowns.append("mono camera: robot alliance cannot be observed")
-        if not self.detector.healthy():
+        if self.synthetic_observations:
+            unknowns.append("detector bypassed: SYNTHETIC observations injected by the simulation")
+        elif not self.detector.healthy():
             unknowns.append("detector unavailable: no new object evidence")
         if self.geometry is None:
             unknowns.append("no field geometry")
@@ -848,6 +858,7 @@ class PerceptionApp:
             cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
             valid = pose_estimate.valid
             visibility.append({
+                "camera": cam.name,
                 # Robot frame (always known: the camera is bolted on).
                 "mount_x": cam.mount_x_m, "mount_y": cam.mount_y_m, "yaw": yaw,
                 "yaw_rad_measured": cam.yaw_deg is not None,
@@ -856,7 +867,9 @@ class PerceptionApp:
                 "heading": (pose.theta + yaw) if valid else None,
                 "hfov_rad": math.radians(cam.horizontal_fov_deg),
                 "range_m": self.cfg.ranging.max_range_m if hasattr(self.cfg.ranging, "max_range_m") else 6.0,
-                "had_frame": cam.name in frames, "yaw_measured": cam.yaw_deg is not None,
+                "had_frame": cam.name in frames or bool(self.synthetic_observations),
+                "synthetic": bool(self.synthetic_observations) and cam.name not in frames,
+                "yaw_measured": cam.yaw_deg is not None,
             })
         status = self._command_status_cached(now)
         snap: Dict[str, Any] = {

@@ -28,6 +28,7 @@ its Pose2d array form.
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
 import queue
@@ -46,29 +47,40 @@ PAGE = os.path.join(HERE, "inspector", "inspector.html")
 class Hub:
     """Fan the newest records out to every connected browser."""
 
+    #: Recent records replayed to a browser that (re)connects, so a viewer
+    #: that joins mid-run sees the same evidence as the replay (trail, last
+    #: trusted pose). Bounded: the laptop holds at most this many.
+    HISTORY = 1500
+
     def __init__(self) -> None:
         self.header = None
         self.clients = []
         self.lock = threading.Lock()
         self.received = 0
+        self.history: "collections.deque" = collections.deque(maxlen=self.HISTORY)
 
     def publish(self, record: dict) -> None:
-        if record.get("schema") == "frc-decision-header/1":
-            self.header = record
-        else:
-            self.received += 1
         with self.lock:
+            if record.get("schema") == "frc-decision-header/1":
+                if self.header is None or self.header.get("run_id") != record.get("run_id"):
+                    self.history.clear()  # a new run: old records belong to another run
+                self.header = record
+            else:
+                self.received += 1
+                self.history.append(record)
             for q in list(self.clients):
                 try:
                     q.put_nowait(record)
                 except queue.Full:
                     pass  # a slow browser drops updates; it never blocks the source
 
-    def subscribe(self) -> "queue.Queue":
+    def subscribe(self):
+        """A queue for new records plus a copy of the recent history."""
         q: "queue.Queue" = queue.Queue(maxsize=500)
         with self.lock:
             self.clients.append(q)
-        return q
+            backlog = list(self.history)
+        return q, backlog
 
     def unsubscribe(self, q) -> None:
         with self.lock:
@@ -94,10 +106,12 @@ def make_handler(hub: Hub):
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
-                q = hub.subscribe()
+                q, backlog = hub.subscribe()
                 try:
                     if hub.header:
                         self._event(hub.header)
+                    for record in backlog:
+                        self._event(record)
                     while True:
                         try:
                             record = q.get(timeout=5.0)

@@ -117,3 +117,30 @@ def test_fuel_robot_schema_is_accepted_by_the_detector_class_gate():
     detector = YoloDetector(cfg)
     out = detector._convert([_Result([_Box(1, 0.8), _Box(0, 0.7)], {0: "fuel", 1: "robot"})], "c", 1, 0.0)
     assert sorted(d.class_name for d in out) == ["fuel", "robot"]
+
+
+def test_robot_out_of_view_stays_a_collision_obstacle_until_its_track_expires():
+    """Regression (review): the planner took ``robots()``, which hides tracks
+    whose *reporting* confidence decayed; a robot that left the camera's
+    view vanished from collision avoidance ~1 s before its track expired and
+    the demo routed straight through where it had last been seen."""
+    cfg = WorldModelConfig(min_hits_to_confirm=2, min_report_confidence=0.15,
+                           fresh_timeout_robot_s=0.5, expire_timeout_robot_s=1.5)
+    w = WorldModel(cfg)
+    w.set_alliance(Alliance.BLUE)
+    for i in range(3):
+        w.update([robot_obs(0.1 * i, 4.0, 0.8, "unknown", seq=i, conf=0.3)], 0.1 * i)
+    later = 0.2 + 1.2  # unseen for 1.2 s: aging, not expired
+    assert w.robots(later) == [], "reporting filter has dropped it (by design)"
+    assert [t.track_id for t in w.collision_robots(later)] == [w.all_tracks[0].track_id]
+    assert w.collision_robots(0.2 + 1.6) == []  # expired: no longer an obstacle
+
+
+def test_unconfirmed_robot_is_not_a_planner_obstacle_but_teammates_are():
+    w = WorldModel(WorldModelConfig(min_hits_to_confirm=3))
+    w.set_alliance(Alliance.BLUE)
+    w.update([robot_obs(0.0, 4.0, 2.0, "unknown")], 0.0)
+    assert w.collision_robots(0.05) == []
+    for i in range(1, 4):
+        w.update([robot_obs(0.1 * i, 4.0, 2.0, "blue", seq=i)], 0.1 * i)
+    assert len(w.collision_robots(0.35)) == 1

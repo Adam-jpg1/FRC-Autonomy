@@ -660,6 +660,15 @@ class NavigationConfig:
     #: this much score, and the current must be held at least this long.
     target_switch_margin: float = 0.75
     target_min_dwell_s: float = 0.5
+    #: Route hysteresis: on a PERIODIC replan to the same target (the current
+    #: path is still collision-free), only switch to the new path if it is
+    #: shorter than what is left of the current one by this much.  Stops a
+    #: rover flip-flopping between two routes around a moving robot.
+    route_switch_margin_m: float = 0.75
+    #: After an obstruction forced a new route, keep it (while it stays
+    #: collision-free) for at least this long before a periodic replan may
+    #: switch back: a slowly crossing robot otherwise causes route flapping.
+    route_commit_after_obstruction_s: float = 2.5
     #: Keep following a committed fuel target this long after it drops out
     #: of the confirmed track list (it left the camera's view while the
     #: route turned away).  Marked "remembered" in the decision record.

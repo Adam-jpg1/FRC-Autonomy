@@ -14,9 +14,10 @@ intake/possession sensor and the score action.  No camera, GPU, robot or
 network is used.  Nothing here shows that a real rover moves.
 
 Scenario (practice-synthetic map, profile ``rover_mono``, differential):
-two fuel targets, a robot that crosses the route, a temporary blockage of
-the corridor (forcing a replan or an explicit stop), and an odometry
-dropout while driving (pose loss).  The routine runs drive-to-staging ->
+two fuel targets; on the second drive to the scoring pose, a temporary
+blockage of both corridors past the crate (an explicit no-route hold), then
+a robot that crosses the route ahead (a replan), then an odometry dropout
+while driving (pose loss).  The routine runs drive-to-staging ->
 acquire -> confirm possession -> drive to score -> score, twice.
 
 Outputs in ``--out``: the decision log (JSONL), ``replay.html`` (open in a
@@ -65,17 +66,62 @@ class World:
     def __init__(self):
         self.fuel = {"A": (6.6, 1.0), "B": (2.0, 4.0)}
         self.robots = {}  # name -> (x, y)
-        self.crossing = None  # (start_t, x, y0, y1, speed)
+        self.crossing = None  # (start_t, x0, y0, vx, vy, duration_s)
         self.blockage_until = None
         self.events = []
 
     def robot_positions(self, t):
         out = dict(self.robots)
         if self.crossing is not None:
-            t0, x, y0, y1, speed = self.crossing
-            y = y0 + math.copysign(min(abs(y1 - y0), speed * max(0.0, t - t0)), y1 - y0)
-            out["crossing"] = (x, y)
+            t0, x0, y0, vx, vy, duration = self.crossing
+            k = min(duration, max(0.0, t - t0))
+            if t - t0 <= duration + 0.5:  # afterwards it has driven out of the practice area
+                out["crossing"] = (x0 + vx * k, y0 + vy * k)
         return out
+
+    def plan_crossing(self, t, path, x, y, geometry):
+        """A robot that crosses the planned route 2-3.2 m ahead of the rover,
+        starting ~1.3 m to one side (inside the camera's view) at 0.45 m/s;
+        it then leaves the practice area.  Start/end must be clear of walls
+        and mapped structures."""
+        def clear(px, py):
+            margin = OTHER_ROBOT_RADIUS + 0.1
+            inside = margin <= px <= geometry.length_m - margin and margin <= py <= geometry.width_m - margin
+            return inside and float(geometry.blocking_distance(px, py, frozenset())) > margin
+        for ahead_m in (2.4, 2.8, 3.2, 2.0):
+            ahead = point_along(path, x, y, ahead_m)
+            beyond = point_along(path, x, y, ahead_m + 0.2)
+            if ahead is None or beyond is None:
+                continue
+            hx, hy = beyond[0] - ahead[0], beyond[1] - ahead[1]
+            norm = math.hypot(hx, hy) or 1.0
+            nx, ny = -hy / norm, hx / norm  # left of the route
+            for offset in (1.3, 1.1):
+                for side in (1.0, -1.0):
+                    sx, sy = ahead[0] + side * offset * nx, ahead[1] + side * offset * ny
+                    ex, ey = ahead[0] - side * offset * nx, ahead[1] - side * offset * ny
+                    if not (clear(sx, sy) and clear(ex, ey) and clear(*ahead)):
+                        continue
+                    speed, distance = 0.45, 2 * offset
+                    self.crossing = (t, sx, sy, (ex - sx) / distance * speed, (ey - sy) / distance * speed,
+                                     distance / speed)
+                    self.events.append({"t": t, "event": f"robot starts crossing the route {ahead_m} m ahead, "
+                                        f"from ({sx:.2f}, {sy:.2f}) to ({ex:.2f}, {ey:.2f}) at {speed} m/s"})
+                    return True
+        return False
+        hx, hy = beyond[0] - ahead[0], beyond[1] - ahead[1]
+        norm = math.hypot(hx, hy) or 1.0
+        nx, ny = -hy / norm, hx / norm  # left of the route
+        for side in (1.0, -1.0):
+            sx, sy = ahead[0] + side * 1.4 * nx, ahead[1] + side * 1.4 * ny
+            ex, ey = ahead[0] - side * 1.4 * nx, ahead[1] - side * 1.4 * ny
+            if all(0.4 <= px <= length - 0.4 for px in (sx, ex)) and all(0.4 <= py <= width - 0.4 for py in (sy, ey)):
+                speed, distance = 0.45, 2.8
+                self.crossing = (t, sx, sy, (ex - sx) / distance * speed, (ey - sy) / distance * speed, distance / speed)
+                self.events.append({"t": t, "event": f"robot starts crossing the route 2.4 m ahead, from "
+                                    f"({sx:.2f}, {sy:.2f}) to ({ex:.2f}, {ey:.2f}) at {speed} m/s"})
+                return True
+        return False
 
 
 def synth_observations(world, history, cam_hfov, t, seq, rng):
@@ -174,6 +220,7 @@ def run(out_dir: str, seconds: float, seed: int) -> dict:
         "holding": holding["has"], "routine": routine.status.state,
     }
     seq = [0]
+    app.synthetic_observations = "offline_demo: ground truth projected into the camera FOV with noise"
     app._range_results = lambda results, now: synth_observations(world, history, hfov, now, seq[0], rng)
 
     viz_cycles = []
@@ -201,24 +248,26 @@ def run(out_dir: str, seconds: float, seed: int) -> dict:
         # -- scenario events, keyed to the routine so they always matter --
         state = routine.status.state
         plan = (app.last_snapshot.get("navigation") or {}).get("plan") if app.last_snapshot else None
+        crossing_done = world.crossing is not None and t > world.crossing[0] + world.crossing[5] + 1.0
         if state == DRIVE_TO_SCORE and runs == 2 and world.blockage_until is None and plan:
-            # Put a stationary robot ON the route being followed, 1.6 m ahead.
-            point = point_along(plan["path"], plant.x, plant.y, 1.6)
-            if point is not None:
-                world.robots["blockage"] = point
-                world.blockage_until = t + 6.0
-                world.events.append({"t": t, "event": f"temporary blockage appears ON the planned route at "
-                                     f"({point[0]:.2f}, {point[1]:.2f})"})
-        if world.blockage_until is not None and t > world.blockage_until and "blockage" in world.robots:
-            del world.robots["blockage"]
+            # Two robots stop in BOTH corridors past the crate: for 6 s there
+            # is no route at all, and the rover must hold and say why.
+            world.robots["blockage_top"] = (4.0, 3.8)
+            world.robots["blockage_low"] = (4.0, 0.8)
+            world.blockage_until = t + 6.0
+            world.events.append({"t": t, "event": "temporary blockage: robots stop in both corridors "
+                                 "past the crate at (4.00, 3.80) and (4.00, 0.80)"})
+        if world.blockage_until is not None and t > world.blockage_until and "blockage_top" in world.robots:
+            world.robots.pop("blockage_top", None)
+            world.robots.pop("blockage_low", None)
             world.events.append({"t": t, "event": "blockage removed"})
-        if state == DRIVE_TO_SCORE and world.crossing is None:
-            world.crossing = (t, 5.6, 4.4, 0.6, 0.35)
-            world.events.append({"t": t, "event": "robot starts crossing the route (x=5.6, southbound)"})
+        if state == DRIVE_TO_SCORE and runs == 2 and world.crossing is None and plan \
+                and world.blockage_until is not None and t > world.blockage_until + 0.5 \
+                and abs(nt.published_controller.get("left_y", 0.0)) >= 0.3:
+            world.plan_crossing(t, plan["path"], plant.x, plant.y, app.geometry)
         driving = abs(nt.published_controller.get("left_y", 0.0)) >= 0.3
         fast_cycles = fast_cycles + 1 if driving else 0
-        if dropout is None and drives_to_score >= 2 and fast_cycles >= 10 \
-                and world.blockage_until is not None and t > world.blockage_until + 1.0:
+        if dropout is None and drives_to_score >= 2 and fast_cycles >= 10 and crossing_done:
             dropout = (t, t + 1.5)
             world.events.append({"t": t, "event": "odometry DROPOUT begins (pose loss while driving)"})
 
@@ -382,6 +431,9 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=150.0)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--screenshot", action="store_true", help="render replay.png (needs playwright)")
+    parser.add_argument("--browser-check", action="store_true",
+                        help="drive the generated replay.html in Chromium (tools/inspector/browser_check.js)")
+    parser.add_argument("--open", action="store_true", help="open replay.html in your default browser")
     args = parser.parse_args()
 
     started = time.perf_counter()
@@ -408,6 +460,10 @@ def main() -> int:
     summary["replay_html"] = replay
     if args.screenshot:
         summary["screenshot"] = screenshot(replay, os.path.join(args.out, "replay.png"))
+    browser_ok = True
+    if args.browser_check:
+        summary["browser_check"] = browser_check(replay, result["cfg"].logging.decision_log_dir)
+        browser_ok = summary["browser_check"].get("failed", 1) == 0
     with open(os.path.join(args.out, "summary.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=2, default=str)
 
@@ -423,8 +479,33 @@ def main() -> int:
           f"p50={p['cycle_plan_ms_p50']:.2f} ms p95={p['cycle_plan_ms_p95']:.2f} ms max={p['cycle_plan_ms_max']:.2f} ms "
           f"deadline={p['deadline_s'] * 1000:.0f} ms misses={p['deadline_misses']}  "
           f"[{summary['platform']['machine']}, {summary['platform']['cpu_count']} CPUs, Python {summary['platform']['python']}]")
+    if args.browser_check:
+        bc = summary["browser_check"]
+        print(f"\nBROWSER CHECK (Chromium, 1366x768): {bc.get('passed', 0)} passed, {bc.get('failed', '?')} failed")
+        for r in bc.get("results", []):
+            if not r["ok"]:
+                print(f"  FAIL  {r['name']}  {json.dumps(r['detail'])[:300]}")
+        if "error" in bc:
+            print(f"  {bc['error']}")
     print(f"\nreplay : {replay}\nsummary: {os.path.join(args.out, 'summary.json')}")
-    return 0 if all(c["passed"] for c in checks) else 1
+    if args.open:
+        import webbrowser
+        webbrowser.open("file://" + os.path.abspath(replay))
+    return 0 if all(c["passed"] for c in checks) and browser_ok else 1
+
+
+def browser_check(html: str, log_dir: str) -> dict:
+    """Run tools/inspector/browser_check.js against the generated replay."""
+    import subprocess
+    script = os.path.join(ROOT, "tools", "inspector", "browser_check.js")
+    try:
+        done = subprocess.run(["node", script, html, log_dir], capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"error": f"browser check unavailable: {exc}"}
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"browser check failed: {(done.stdout + done.stderr).strip()[-300:]}"}
 
 
 def screenshot(html: str, png: str, cycle_hash: str = "#cycle=auto") -> str:

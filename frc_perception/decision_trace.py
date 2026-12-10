@@ -100,6 +100,13 @@ def make_header(run_id: str, cfg: Any, geometry: Any = None, field_map: Any = No
         "own_robot": {
             "radius_m": cfg.navigation.own_robot_radius_m,
             "drive_profile": cfg.navigation.drive_profile,
+            "safety_margin_m": cfg.navigation.safety_margin_m,
+        },
+        # Display sizes. None = not configured: the viewer then draws an
+        # explicitly ASSUMED size and says so.
+        "dimensions": {
+            "other_robot_radius_m": cfg.navigation.opponent_radius_m,
+            "fuel_diameter_m": getattr(getattr(cfg, "detector", None), "fuel_diameter_m", None),
         },
     }
     if extra:

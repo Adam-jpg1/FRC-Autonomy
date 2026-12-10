@@ -261,6 +261,25 @@ class WorldModel:
         """
         return self.robots(now)
 
+    def collision_robots(self, now: float) -> List[Track]:
+        """Robots the planner must keep clear of: every CONFIRMED robot track
+        that has not expired, whatever its decayed confidence.
+
+        ``robots()`` hides tracks whose confidence decayed below
+        ``min_report_confidence`` (reporting).  For collision avoidance
+        that is the wrong filter: a robot that just left the camera's view
+        is still there as far as we know, until its track expires.
+        """
+        out = []
+        for state in self._states.values():
+            track = state.track
+            if track.role is ObjectRole.GAME_PIECE or track.hit_count < self.cfg.min_hits_to_confirm:
+                continue
+            if self.freshness(track, now) is TrackFreshness.EXPIRED:
+                continue
+            out.append(track)
+        return out
+
     def non_friendly_robots(self, now: Optional[float] = None) -> List[Track]:
         """v1 meaning of ``opponents_field_*``: opponents, plus unknown robots
         when ``treat_unknown_robots_as_obstacles`` is set.  Kept so existing

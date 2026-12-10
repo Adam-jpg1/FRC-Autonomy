@@ -137,6 +137,8 @@ class PlanningNavigator:
         self.deadline_misses = 0
         self.plans_total = 0
         self.replans: Dict[str, int] = {}
+        self.last_route_hysteresis: Optional[Dict[str, Any]] = None
+        self._obstruction_replan_time = -math.inf
 
     # -- goal control --------------------------------------------------------
 
@@ -203,6 +205,8 @@ class PlanningNavigator:
         cycle_plan_s = self.clock() - cycle_started
         decision["planning_ms"] = cycle_plan_s * 1000.0
         decision["replan_reason"] = replan_reason
+        if replan_reason and self.last_route_hysteresis:
+            decision["route_hysteresis"] = self.last_route_hysteresis
         decision["plans_this_cycle"] = self.plans_total - plans_before
         if self.plans_total > plans_before:
             self.cycle_plan_times_s.append(cycle_plan_s)
@@ -473,6 +477,27 @@ class PlanningNavigator:
         if best is None:
             self.active = None
             return None, replan_reason
+        self.last_route_hysteresis = None
+        if (replan_reason == "periodic" and self.active is not None and valid
+                and self.active.target.key == best.key and best_result is not None):
+            rest, _ = remaining_path(self.active.path, pose.x, pose.y)
+            current_left = path_length([(pose.x, pose.y)] + list(rest[1:])) if len(rest) > 1 else 0.0
+            new_len = best_result.length_m
+            committed = now - self._obstruction_replan_time < cfg.route_commit_after_obstruction_s
+            if committed or new_len > current_left - cfg.route_switch_margin_m:
+                # The current route is still clear and the new one is not
+                # clearly shorter: keep following the same path (same plan id).
+                self.last_route_hysteresis = {
+                    "kept_plan_id": self.active.plan_id, "current_left_m": round(current_left, 3),
+                    "candidate_m": round(new_len, 3), "margin_m": cfg.route_switch_margin_m,
+                    "why": ("committed after obstruction" if committed else "new route not clearly shorter"),
+                }
+                best.selected = True
+                for c in candidates:
+                    if c is not best and c.feasible and not c.rejected:
+                        c.rejected = "lower_score"
+                self.active.target = best
+                return best, replan_reason
         for c in candidates:
             if c is not best and c.feasible and not c.rejected:
                 c.rejected = "lower_score"
@@ -482,6 +507,8 @@ class PlanningNavigator:
             self._target_seen = now
         self.active = ActivePlan(self._next_plan_id, best, list(best_result.path), now, best_result)
         self._next_plan_id += 1
+        if replan_reason.startswith("path_obstructed"):
+            self._obstruction_replan_time = now
         return best, replan_reason
 
     # -- no target -----------------------------------------------------------

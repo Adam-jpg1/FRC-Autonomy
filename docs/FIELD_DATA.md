@@ -51,3 +51,22 @@ Enter hub, depot, tower, trench and bump outlines from the official FIRST
 2026 field drawings into `rebuilt_2026_competition.json`, citing sheet
 numbers in `source`. Until then the competition map is perimeter-only and the
 planner does **not** know about field structures.
+
+## Terrain zones (ramps, bumps)
+
+A field JSON may list drivable-but-limited areas separately from obstacles:
+
+```json
+"terrain": [
+  {"name": "bump_left", "kind": "bump", "type": "rect", "x0": 6.0, "y0": 0.0, "x1": 6.6, "y1": 4.0}
+]
+```
+
+`type` is `rect` (`x0, y0, x1, y1`) or `polygon` (`points`). A zone is
+**impassable** unless the profile gives a measured crossing speed for its
+kind in `navigation.terrain_crossing_speed_mps`. With a speed, the planner may
+route over it and the navigator limits speed *before* the rover's front
+reaches the zone (`v = sqrt(v_lim² + 2·a·s)`, `a = terrain_decel_mps2`) and
+keeps the limit until the rear has cleared it. The footprint used is the
+planner's circle of radius `own_robot_radius_m`.
+`python -m tests.test_terrain` prints the speed-versus-distance table.

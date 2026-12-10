@@ -69,3 +69,30 @@ Other tables: `VirtualControllerStatus` (requested / published / applied),
 7. **Field layout download** is pinned and verified (see `FIELD_DATA.md`).
 8. **Preflight** ignores disabled cameras and reports the negotiated camera
    format. An explicit `0.0` mount angle counts as measured.
+9. **Autonomous motion needs verified field geometry.** The planner is the
+   default, but the *final* command (planner or reactive navigator) is
+   forced to zero with stop reason `no_field_geometry` or
+   `geometry_unverified` unless the map is verified, or the profile sets
+   `navigation.allow_unverified_geometry` (simulation, demo, goal-trial
+   `--sim`). The competition file contains only the perimeter, so
+   `frc_dual_color` no longer drives autonomously through unmapped hubs.
+   Perception, logging and the viewers still run.
+10. **Decision records are `frc-decision/2`.** Invalid poses have null
+    coordinates plus `last_trusted`; the follower's path, the receiver
+    acknowledgement state, measured motion and map authorization are
+    recorded. `load_run` and the viewer accept `/1` and `/2`.
+11. **Terrain zones.** A bump/ramp is impassable unless its kind has a
+    measured crossing speed; with one, speed is limited before the front
+    reaches it and until the rear clears it.
+12. **Route hysteresis.** A periodic replan to the same target keeps the
+    current (still collision-free) path unless the new one is at least
+    `route_switch_margin_m` shorter, and never within
+    `route_commit_after_obstruction_s` of an obstruction replan. This stops
+    flip-flopping between two routes around a slowly crossing robot.
+13. **Robots out of view stay obstacles until their track expires.**
+    The planner now uses `WorldModel.collision_robots()` (confirmed, not
+    expired). Before, it used the reporting list, which hides tracks whose
+    confidence decayed, so a robot that left the camera's view stopped being
+    avoided about a second early.
+14. **Live bridge** replays its recent history to a (re)connecting browser.
+
