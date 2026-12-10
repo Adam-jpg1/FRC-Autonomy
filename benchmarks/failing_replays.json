@@ -1,0 +1,97 @@
+{
+ "schema": "frc-stress-failing-replays/1",
+ "note": "Replays are 4-15 MB, so they are not committed. Each one is regenerated exactly from the pinned a5251f2 worktree by its 'regenerate' command (deterministic: compare behaviour_fingerprint_sha256 via tools.stress.evaluate.behaviour_fingerprint). A local copy is written to stress_output/failing_replays/.",
+ "baseline_failures": [
+  {
+   "bug": "unseen_robot_reversal_contact",
+   "case": "three_futures:reverses",
+   "seed": 1,
+   "implementation": "timed@a5251f2",
+   "what": "A robot seen braking/reversing left the 70 deg view; it was kept as parked at its last position and the rover curved past at 0.8 m/s while it drove 0.8 m back into the lane, unseen.",
+   "focused_test": "tests/test_unseen_guard.py::test_robot_lost_beside_our_route_stops_translation_and_turns_to_look",
+   "metrics_at_a5251f2": {
+    "outcome": "done",
+    "contacts": 1,
+    "min_clearance_m": -0.254,
+    "done_at_s": 13.499999999997314,
+    "stopped_s": 0,
+    "longest_avoidable_stop_s": 0.0
+   },
+   "behaviour_fingerprint_sha256": "b74a7d9763a4df8f3ed5d6ed43284bd375cf18870c9f10b6f82e2517e14c4607",
+   "regenerate": "python -m tools.stress.suite --case 'three_futures:reverses' --seed 1 --impl 'timed@a5251f2' --open",
+   "local_copy": "stress_output/failing_replays/unseen_robot_reversal_contact/replay.html"
+  },
+  {
+   "bug": "terrain_costed_as_flat_floor",
+   "case": "terrain:limit=0.2",
+   "seed": 1,
+   "implementation": "timed@a5251f2",
+   "what": "A mapped bump with a measured 0.2 m/s limit was costed like flat floor, so the planner took it although the flat detour is faster.",
+   "focused_test": "tests/test_terrain.py::test_slow_bump_loses_to_a_faster_flat_detour",
+   "metrics_at_a5251f2": {
+    "outcome": "done",
+    "contacts": 0,
+    "min_clearance_m": null,
+    "done_at_s": 18.959999999996228,
+    "stopped_s": 0,
+    "longest_avoidable_stop_s": 0.0,
+    "terrain_route": "bump"
+   },
+   "behaviour_fingerprint_sha256": "d6448d7cbc306db6aa373aba40b93058db16348e5b959e4b1cb4f6125e64aec4",
+   "regenerate": "python -m tools.stress.suite --case 'terrain:limit=0.2' --seed 1 --impl 'timed@a5251f2' --open",
+   "local_copy": "stress_output/failing_replays/terrain_costed_as_flat_floor/replay.html"
+  },
+  {
+   "bug": "no_route_wait_facing_away",
+   "case": "trap:bottom_opens",
+   "seed": 1,
+   "implementation": "timed@a5251f2",
+   "what": "Stopped with no route, the rover faced away from the bottom gap; the blocker's stale track kept the gap closed until it expired: restart 7.8 s after the gap truly cleared.",
+   "focused_test": "tests/test_unseen_guard.py::test_no_route_wait_turns_to_look_at_the_stalest_remembered_robot",
+   "metrics_at_a5251f2": {
+    "outcome": "done",
+    "contacts": 0,
+    "min_clearance_m": 1.381,
+    "done_at_s": 29.359999999995125,
+    "stopped_s": 14.68,
+    "longest_avoidable_stop_s": 5.8,
+    "trap": {
+     "creep_toward_blocker_m": 0.002,
+     "bottom_gap_clear_t": 9.28,
+     "top_gap_clear_t": null,
+     "moved_off_start_t": 17.12,
+     "restart_delay_s": 7.84
+    }
+   },
+   "behaviour_fingerprint_sha256": "970e2a68568a52bec4ba5a691356bcd0ba180d9f2f37d0f881760f833e261131",
+   "regenerate": "python -m tools.stress.suite --case 'trap:bottom_opens' --seed 1 --impl 'timed@a5251f2' --open",
+   "local_copy": "stress_output/failing_replays/no_route_wait_facing_away/replay.html"
+  }
+ ],
+ "found_on_in_progress_code": [
+  {
+   "bug": "escape_plan_churn",
+   "what": "A robot parked against our footprint left the rover replanning every cycle (validity/verification floors above the clearance it had).",
+   "focused_test": "tests/test_unseen_guard.py::test_rover_pinned_by_a_parked_robot_escapes_without_plan_churn",
+   "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  },
+  {
+   "bug": "look_turn_oscillation",
+   "what": "First guard version: the follower and the guard alternated, rover oscillated for 3 s.",
+   "focused_test": "tests/test_unseen_guard.py::test_look_turn_is_held_until_the_robot_is_seen_or_forgotten",
+   "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  },
+  {
+   "bug": "parked_robot_look_livelock",
+   "what": "Guard looked back at a PARKED robot every time it left view: 20 s loop.",
+   "focused_test": "tests/test_unseen_guard.py::test_a_robot_last_seen_parked_does_not_trigger_repeated_looks",
+   "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  },
+  {
+   "bug": "escape_relaxation_too_wide",
+   "what": "Relaxed validity for the whole path when inside the margin -> contact in crossing_scenarios clears/swept.",
+   "focused_test": "tests/test_unseen_guard.py::test_escape_relaxation_covers_only_the_escape_leg",
+   "note": "found while developing this change; no committed revision reproduces it, the focused test does"
+  }
+ ]
+}

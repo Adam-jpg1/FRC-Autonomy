@@ -147,24 +147,42 @@ Seed 11:
 
 | scenario | planner | min clearance | stopped (unnecessary) | route switches (new plans) | time to goal |
 |---|---|---|---|---|---|
-| clears | timed | 0.75 m | 0 s | 0 (0) | 12.06 s |
-| clears | swept | **0.05 m** | 0 s | 0 (92) | 11.08 s |
+| clears | timed | 0.79 m | 1.16 s | 0 (0) | 14.02 s |
+| clears | swept | **0.06 m** | 0 s | 0 (91) | 11.06 s |
 | brakes | timed | 0.83 m | 0 s | 1 (4) | 15.32 s |
-| brakes | swept | 0.50 m | 0 s | 0 (92) | 11.08 s |
+| brakes | swept | 0.50 m | 0 s | 0 (91) | 11.06 s |
 
 Clearance is edge to edge (centre distance minus both radii). In *clears*,
 the swept planner detoured below the lane, into the robot's future path,
 came within 0.05 m, and replanned almost every cycle. The timed planner gives
-up about 1 s of time to goal for that clearance.
+up about 3 s of time to goal for that clearance (1 s before the out-of-view
+guard was added; see below).
 
 10 noise seeds per case (`--seeds 10`), min / median / max:
 
 | scenario | planner | min clearance (m) | stopped (s) | time to goal (s) | reached |
 |---|---|---|---|---|---|
-| clears | timed | 0.65 / 0.73 / 0.81 | 0.00 / 0.00 / 2.80 | 11.78 / 12.00 / 12.22 | 10/10 |
-| clears | swept | 0.07 / 0.56 / 0.68 | 0.00 / 3.08 / 3.22 | 10.94 / 13.52 / 13.82 | 10/10 |
+| clears | timed | 0.68 / 0.77 / 0.86 | 1.10 / 1.16 / 3.94 | 13.70 / 13.94 / 14.20 | 10/10 |
+| clears | swept | 0.05 / 0.54 / 0.65 | 0.00 / 4.04 / 4.92 | 10.94 / 14.94 / 16.48 | 10/10 |
 | brakes | timed | 0.70 / 0.73 / 0.82 | 0.00 / 0.00 / 2.80 | 14.54 / 14.84 / 15.34 | 10/10 |
-| brakes | swept | 0.26 / 0.43 / 0.60 | 0.00 / 5.44 / 5.84 | 10.94 / 16.44 / 17.38 | 10/10 |
+| brakes | swept | 0.28 / 0.49 / 0.62 | 0.00 / 2.64 / 5.70 | 10.94 / 14.24 / 16.96 | 10/10 |
+
+These numbers were re-measured after the stress-suite fixes (see
+`docs/STRESS_TESTS.md`). Before those fixes (`a5251f2`) the timed *clears*
+row was 0.65 / 0.73 / 0.81 m, 0.00 / 0.00 / 2.80 s stopped, 11.78 / 12.00 /
+12.22 s to goal.
+
+- **The ~1.1 s stop now present in every *clears* seed** is the
+  out-of-view guard: the crossing robot leaves the 70° camera view while still
+  moving, so the rover stops and turns to look before driving past where it
+  could be. That guard is what prevents the reversal contact in the stress
+  suite (`three_futures:reverses`). It costs about 1.9 s of time to goal here.
+- **The 2.80 s stops (seed 4 only, both scenarios).** At t = 2.52 s the
+  noisy velocity estimate makes "continue" marginal and the rover yields. The two
+  scenarios are identical until the robot brakes at t = 5.5 s, so this choice was
+  made on the same evidence in both futures. In *brakes*, waiting was correct
+  (0.00 s unnecessary). In *clears*, 2.40 s of the 3.94 s was unnecessary in
+  hindsight; the evidence at the time could not have told the two futures apart.
 
 ### Known limits (simulation only)
 

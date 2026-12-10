@@ -31,7 +31,7 @@ import heapq
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -83,6 +83,8 @@ class GridPlanner:
         wall_margin_extra_m: float = 0.0,
         clock: Callable[[], float] = time.perf_counter,
         passable_terrain: frozenset = frozenset(),
+        terrain_speed_mps: Optional[Dict[str, float]] = None,
+        cruise_speed_mps: Optional[float] = None,
     ) -> None:
         if resolution_m <= 0:
             raise ValueError("resolution must be positive")
@@ -107,6 +109,25 @@ class GridPlanner:
             geometry.blocking_distance(self._gx, self._gy, self.passable_terrain),
             geometry.wall_distance(self._gx, self._gy) - self.wall_extra,
         )
+        # Travel-time weighting for passable terrain: a cell where any part
+        # of the footprint (circle of robot_radius) is on a zone costs
+        # cruise/limit times its length, so A* compares routes by TIME at
+        # cruise speed.  Without it a slow bump looked as cheap as flat floor
+        # (stress suite, terrain-versus-time).  Acceleration/braking into the
+        # zone is not costed: an approximation, documented in STRESS_TESTS.md.
+        self.terrain_speed = {k: float(v) for k, v in (terrain_speed_mps or {}).items()
+                              if k in self.passable_terrain and v}
+        self.cruise_speed = float(cruise_speed_mps) if cruise_speed_mps else None
+        self.cost_factor = np.ones_like(self.static_clearance)
+        if self.terrain_speed and self.cruise_speed:
+            for zone in geometry.terrain:
+                limit = self.terrain_speed.get(zone.kind)
+                if not limit:
+                    continue
+                factor = max(1.0, self.cruise_speed / limit)
+                touching = zone.distance(self._gx, self._gy) <= self.robot_radius
+                self.cost_factor = np.where(touching, np.maximum(self.cost_factor, factor), self.cost_factor)
+        self._weighted = bool(np.any(self.cost_factor > 1.0))
 
     # -- geometry helpers ----------------------------------------------------
 
@@ -138,6 +159,20 @@ class GridPlanner:
         xs = a[0] + t * (b[0] - a[0])
         ys = a[1] + t * (b[1] - a[1])
         return float(np.min(self.clearance_at(xs, ys, obstacles)))
+
+    def segment_cost(self, a: Point, b: Point) -> float:
+        """Length of a->b weighted by the terrain time factor (== length on flat floor)."""
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if not self._weighted or length <= 0.0:
+            return length
+        n = max(2, int(math.ceil(length / (self.resolution * 0.5))) + 1)
+        t = np.linspace(0.0, 1.0, n)
+        i = np.clip(((a[0] + t * (b[0] - a[0])) / self.resolution).astype(int), 0, self.nx - 1)
+        j = np.clip(((a[1] + t * (b[1] - a[1])) / self.resolution).astype(int), 0, self.ny - 1)
+        return float(length * np.mean(self.cost_factor[i, j]))
+
+    def path_cost(self, path: Sequence[Point]) -> float:
+        return sum(self.segment_cost(a, b) for a, b in zip(path, path[1:]))
 
     def path_clearance(self, path: Sequence[Point], obstacles: Sequence[CircleObstacle]) -> float:
         if len(path) < 2:
@@ -215,6 +250,8 @@ class GridPlanner:
         nx, ny = self.nx, self.ny
         flat_free = free.ravel()
         flat_clear = clearance.ravel()
+        flat_cost = self.cost_factor.ravel()
+        weighted = self._weighted
         start_idx = si * ny + sj
         goal_idx = gi * ny + gj
         res = self.resolution
@@ -250,6 +287,10 @@ class GridPlanner:
             ci, cj = divmod(idx, ny)
             here_free = flat_free[idx]
             here_clear = flat_clear[idx]
+            if idx == start_idx and escaped:
+                # Escaping: compare with the clearance we ACTUALLY have, not
+                # the start cell's centre, or the first step can move closer.
+                here_clear = max(here_clear, start_clear)
             for di, dj, step in moves:
                 ni, nj = ci + di, cj + dj
                 if ni < 0 or nj < 0 or ni >= nx or nj >= ny:
@@ -270,7 +311,7 @@ class GridPlanner:
                         flat_free[b] or flat_clear[b] > here_clear
                     ):
                         continue
-                new_cost = cost + step
+                new_cost = cost + (step * 0.5 * (flat_cost[idx] + flat_cost[nidx]) if weighted else step)
                 if new_cost < g.get(nidx, math.inf):
                     g[nidx] = new_cost
                     parent[nidx] = idx
@@ -294,7 +335,9 @@ class GridPlanner:
         # Verification. The grid guarantees `need` at cell centres; between
         # centres the exact clearance may dip by up to ~half a diagonal cell.
         slack = res * SQRT2 * 0.5
-        floor = self.robot_radius if escaped else max(self.robot_radius, need - slack)
+        # An escape only has to keep the clearance it starts with, even when
+        # that is below the footprint radius (a robot parked against us).
+        floor = min(self.robot_radius, start_clear) - 1e-3 if escaped else max(self.robot_radius, need - slack)
         if min_clear < floor - 1e-9:
             # The grid and the continuous check disagree (e.g. a goal right at
             # the edge). Refuse rather than return an unverified path.
@@ -313,9 +356,16 @@ class GridPlanner:
             return list(raw)
         path = [raw[0]]
         i = 0
+        cum = None
+        if self._weighted:
+            cum = [0.0]
+            for a, b in zip(raw, raw[1:]):
+                cum.append(cum[-1] + self.segment_cost(a, b))
         while i < len(raw) - 1:
             best = i + 1
             for j in range(len(raw) - 1, i + 1, -1):
+                if cum is not None and self.segment_cost(raw[i], raw[j]) > cum[j] - cum[i] + 1e-6:
+                    continue  # a straighter line that spends longer on slow terrain
                 threshold = need
                 if escaped and i == 0:
                     # The very first leg leaves the inflated zone; it only has

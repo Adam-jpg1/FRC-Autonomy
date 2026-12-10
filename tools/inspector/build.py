@@ -23,9 +23,13 @@ TEMPLATE = os.path.join(HERE, "inspector.html")
 MARKER = '<script id="embedded" type="application/json">null</script>'
 
 
-def build_replay_html(log: str, output: str, max_snapshots: int = 20000) -> str:
+def build_replay_html(log: str, output: str, max_snapshots: int = 20000, extra_header=None) -> str:
+    """``extra_header``: extra keys merged into the header (e.g. the stress
+    suite's evaluation events).  They are display annotations, not decisions."""
     run = load_run(log)
     snaps = run["snapshots"]
+    if extra_header:
+        run["header"] = dict(run["header"], **extra_header)
     if len(snaps) > max_snapshots:  # keep the page loadable; say so
         step = len(snaps) // max_snapshots + 1
         snaps = snaps[::step]

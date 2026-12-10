@@ -125,3 +125,50 @@ def speed_profile_table(step_m: float = 0.25) -> str:
 if __name__ == "__main__":
     print(f"ramp {RAMP_X0}..{RAMP_X1} m, crossing limit {LIMIT} m/s (SIMULATED plant)")
     print(speed_profile_table())
+
+
+# ---------------------------------------------------------------------------
+# Stress-suite finding (terrain versus time, a5251f2): a mapped bump with a
+# measured crossing limit was costed like flat floor, so the planner always
+# took the bump, even when crossing it at 0.2 m/s is slower than a flat
+# detour.  Route choice must use travel TIME on terrain, not distance.
+
+def two_route_field():
+    # Divider at x 5.4-6.6 above y 2.3; the bump fills the gap below it,
+    # so "short" = straight over the bump, "long" = up and over the divider.
+    return parse_field_geometry({
+        "schema": "frc-field-geometry/1", "id": "test-two-routes", "verified": True,
+        "field": {"length_m": 12.0, "width_m": 6.0},
+        "obstacles": [{"name": "divider", "type": "rect", "x_min": 5.4, "y_min": 2.3, "x_max": 6.6, "y_max": 3.0}],
+        "terrain": [{"name": "bump", "kind": "bump", "type": "rect",
+                     "x_min": 5.6, "y_min": 0.0, "x_max": 6.4, "y_max": 2.3}],
+    })
+
+
+def _route(limit):
+    cfg = load_config("rover_mono")
+    cfg.navigation.terrain_crossing_speed_mps = {"bump": limit}
+    nav = PlanningNavigator(cfg.navigation, two_route_field())
+    res = nav.planner.plan((1.0, 1.15), (11.0, 1.15))
+    assert res.ok, res.reason
+    over_bump = any(float(nav.geometry.terrain[0].distance(x, y)) <= 0.0
+                    for (ax, ay), (bx, by) in zip(res.path, res.path[1:])
+                    for x, y in [(ax + (bx - ax) * k / 20, ay + (by - ay) * k / 20) for k in range(21)])
+    return ("bump" if over_bump else "flat"), res
+
+
+def test_slow_bump_loses_to_a_faster_flat_detour():
+    # 0.8 m footprint crossing at 0.1 m/s takes ~16 s; the flat detour is a
+    # few metres longer at 0.8 m/s.
+    assert _route(0.1)[0] == "flat"
+
+
+def test_fast_enough_bump_is_still_used():
+    assert _route(0.6)[0] == "bump"
+
+
+def test_route_choice_flips_once_as_the_limit_rises():
+    kinds = [_route(v)[0] for v in (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8)]
+    assert kinds[0] == "flat" and kinds[-1] == "bump"
+    flips = sum(1 for a, b in zip(kinds, kinds[1:]) if a != b)
+    assert flips == 1, kinds

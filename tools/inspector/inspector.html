@@ -66,6 +66,12 @@
   #ticks { position: absolute; left: 0; right: 0; top: 0; height: 12px; width: 100%; }
   #scrub { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; margin: 0; accent-color: var(--ink); }
   #time { font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; text-align: right; font-size: 12px; }
+  #pinbar { position: absolute; left: 50%; transform: translateX(-50%); top: 96px; display: none; align-items: center; gap: 8px;
+    background: #fff7ef; border: 1px solid #f0c9a0; color: #7a3d00; border-radius: 10px; padding: 5px 10px; font-size: 12.5px; box-shadow: var(--shadow); z-index: 3; }
+  #pinbar.on { display: flex; }
+  #pinbar b { font-variant-numeric: tabular-nums; }
+  body.embed #bar { display: none; } body.embed #legend { bottom: 10px; } body.embed #zoom { bottom: 10px; }
+  .badge.ended { color: #fff; background: #5d646e; }
   #drop { position: absolute; inset: 0 0 64px 0; display: none; align-items: center; justify-content: center; font-size: 15px; color: var(--ink2); }
 </style>
 </head>
@@ -77,8 +83,10 @@
   <span class="badge replay" id="mode">REPLAY</span>
   <span class="badge syn" id="syn" hidden>SYNTHETIC</span>
   <span class="badge hist" id="hist" hidden>Reviewing history</span>
+  <span class="badge ended" id="ended" hidden></span>
   <button class="btn" id="golive" hidden>Return to live ▸</button>
 </div>
+<div id="pinbar"><span id="pintext"></span><button class="btn" id="pinadv" title="Advance 0.5 s, keeping the pinned prediction">+0.5 s</button><button class="btn" id="unpin">Unpin</button></div>
 <div id="top"><div id="status"><div class="main" id="smain">Loading…</div><div class="sub" id="ssub"></div></div></div>
 <div id="tr">
   <div style="position:relative">
@@ -110,6 +118,7 @@
   <select id="evkind" class="btn" title="Event type to jump to">
     <option value="replan">Replans</option><option value="no_route">No-route stops</option><option value="pose">Pose dropouts</option><option value="stop">Any stop</option><option value="crossing">Crossing decisions</option>
   </select>
+  <button class="btn" id="pinbtn" title="Pin the tracker's predictions made at this moment (P)">Pin prediction</button>
   <button class="btn" id="evprev" title="Previous event">◂</button>
   <button class="btn" id="evnext" title="Next event">▸</button>
   <span id="time"></span>
@@ -135,7 +144,7 @@ const deg = r => r * 180 / Math.PI;
 
 const S = {
   header: null, snaps: [], keys: new Set(), index: 0, playing: false, live: false, follow: true,
-  view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false,
+  view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false, pin: null, embed: false, ended: null,
   layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false },
 };
 window.__inspector = { S };
@@ -276,8 +285,14 @@ function describe(i) {
     level = "degraded";
     main = auth.stop_reason === "no_field_geometry" ? "Stopped · no field map loaded" : "Stopped · field map not verified";
     subs.push("autonomous motion refused on this map");
+  } else if (m.stop_reason === "unseen_robot" && n.unseen_guard) {
+    const g = n.unseen_guard;
+    main = `Waiting · robot #${g.track_id} out of view`;
+    subs.push(`last seen ${num(g.unseen_s, 1)} s ago · could be within ${num(g.reach_m, 2)} m of there`);
+    subs.push(rot || Math.abs(m.omega_radps || 0) > 1e-3 ? "turning to look" : "looking");
   } else if (m.stop_reason === "no_route") {
     main = "Holding · no clear route";
+    if (n.no_route_look) subs.push(`looking toward robot #${n.no_route_look.track_id} (unseen ${num(n.no_route_look.unseen_s, 1)} s)`);
     const t = (n.candidates || []).find(c2 => (c2.rejected || "").startsWith("no_route"));
     if (t) subs.push("to " + targetName(t));
     const robots = (s.tracks || []).filter(t2 => t2.kind === "robot").length;
@@ -339,7 +354,42 @@ function buildEvents() {
     if (crk !== prevCross && cr !== "none") EVENTS.crossing.push(i);
     prevCross = crk;
   });
+  addHeaderEvents();
   drawTicks();
+}
+// Evaluation / scenario events carried in the replay header (stress suite). They
+// are annotations for navigation, labelled by source; they never change what a
+// record shows.
+const EVENT_LABELS = {
+  target_switch: "Target switches", target_kept: "Target kept (hysteresis)", first_maneuver_evidence: "First maneuver evidence",
+  brake_onset: "Brake onset (truth)", closest: "Closest approach", id_swap: "ID swaps", merge: "Merged tracks",
+  false_velocity: "False velocity", lost_visibility: "Lost visibility", first_visible: "First possible view (truth)",
+  first_detection: "First detection", first_avoidance: "First avoidance command", pickup: "Pickups", score: "Scores",
+  recovery: "Recoveries", contact: "CONTACT", maneuver: "Crossing maneuvers", route_switch: "Route switches",
+  stop: "Stops (evaluated)", routine: "Routine steps", other_pickup: "Other robot pickups (truth)",
+  first_obs_diff: "First different observation", first_cmd_diff: "First different command",
+};
+const relT = s => s.t - (S.snaps.length ? S.snaps[0].t : 0);
+function indexForTime(t) {
+  if (!S.snaps.length) return 0;
+  const t0 = S.snaps[0].t; let lo = 0, hi = S.snaps.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S.snaps[m].t - t0 <= t + 1e-6) lo = m; else hi = m - 1; }
+  return lo;
+}
+function addHeaderEvents() {
+  const evs = ((S.header || {}).stress || {}).events || [];
+  S.headerEvents = evs;
+  const sel = $("evkind");
+  for (const e of evs) {
+    if (!EVENTS[e.kind]) EVENTS[e.kind] = [];
+    const i = indexForTime(e.t);
+    if (!EVENTS[e.kind].includes(i)) EVENTS[e.kind].push(i);
+  }
+  for (const k of Object.keys(EVENTS)) EVENTS[k].sort((a, b) => a - b);
+  for (const k of Object.keys(EVENTS)) {
+    if (!EVENTS[k].length || sel.querySelector(`option[value="${k}"]`)) continue;
+    const o = document.createElement("option"); o.value = k; o.textContent = EVENT_LABELS[k] || k; sel.appendChild(o);
+  }
 }
 function drawTicks() {
   const tc = $("ticks"), r = tc.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -348,7 +398,9 @@ function drawTicks() {
   const g = tc.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
   const N = Math.max(1, S.snaps.length - 1), pad = 8, w = r.width - 2 * pad;
   const put = (idx, col, h) => { g.fillStyle = col; for (const i of idx) g.fillRect(pad + w * i / N - 1, 12 - h, 2, h); };
-  put(EVENTS.crossing, "#7a828c", 4); put(EVENTS.replan, "#2f6fed", 6); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
+  put(EVENTS.crossing, "#7a828c", 4); put(EVENTS.replan, "#2f6fed", 6);
+  for (const k of ["contact", "id_swap", "merge"]) if (EVENTS[k]) put(EVENTS[k], "#c0392b", 12);
+  for (const k of ["pickup", "score"]) if (EVENTS[k]) put(EVENTS[k], "#1f7a45", 9); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
 }
 
 // ---------------------------------------------------------------- projection
@@ -540,6 +592,7 @@ function render() {
     else if (o.kind === "rover") drawRover(P, s, pose, labels);
   }
   drawMeasured(P, s, labels);
+  drawPinned(P, s, labels);
   if (S.layers.truth && s.sim) drawTruth(P, s, labels);
   drawTargetLabel(P, s, labels);
   // labels last, nearest wins on overlap
@@ -822,6 +875,60 @@ function drawCrossing(P, s, labels) {
     }
   }
 }
+// ---------------------------------------------------------------- pinned prediction
+/**
+ * What the tracker predicted AT the pinned moment T, carried forward to the
+ * displayed time: each robot track's estimate at T moved by ITS OWN velocity
+ * at T (constant velocity, as the crossing check uses). Computed only from
+ * the pinned record -- never from later samples.
+ */
+function pinnedPredictions(i) {
+  if (S.pin === null || !S.snaps[S.pin] || !S.snaps[i]) return null;
+  const ps = S.snaps[S.pin], s = S.snaps[i], dt = s.t - ps.t;
+  const items = [];
+  for (const t of ps.tracks || []) {
+    if (t.kind !== "robot" || t.freshness === "expired") continue;
+    const ls = t.last_seen ?? ps.t, vv = !!t.velocity_valid;
+    const at = tt => [t.x + (vv ? t.vx * (tt - ls) : 0), t.y + (vv ? t.vy * (tt - ls) : 0)];
+    const now = s.tracks ? s.tracks.find(x => x.id === t.id) : null;
+    const pred = at(s.t), meas = now && now.observed_x !== undefined ? [now.observed_x, now.observed_y] : null;
+    let truth = null;
+    if (s.sim && s.sim.robots) {
+      let best = null;
+      for (const [k, v] of Object.entries(s.sim.robots)) { const d = Math.hypot(v[0] - pred[0], v[1] - pred[1]); if (!best || d < best.d) best = { k, d, v }; }
+      truth = best;
+    }
+    items.push({ id: t.id, from: at(ps.t), pred, velocity_valid: vv, v: [t.vx, t.vy], last_seen: ls,
+                 measured: meas, err_measured: meas ? Math.hypot(meas[0] - pred[0], meas[1] - pred[1]) : null,
+                 truth: truth ? truth.k : null, err_truth: truth ? truth.d : null });
+  }
+  return { pinIndex: S.pin, pinCycle: ps.cycle, pinT: relT(ps), dt, items };
+}
+function drawPinned(P, s, labels) {
+  const pp = pinnedPredictions(S.index); window.__inspector.pinned = pp;
+  if (!pp) return;
+  const col = "#c4620a";
+  for (const it of pp.items) {
+    const sg = groundLine(P, it.from, it.pred);
+    if (sg) { ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); ctx.stroke(); ctx.setLineDash([]); }
+    fillPoly(groundPoly(P, circlePts(it.from[0], it.from[1], 0.06, 10)), col);
+    fillPoly(groundPoly(P, circlePts(it.pred[0], it.pred[1], 0.33, 26)), "rgba(196,98,10,.08)", col, 2, [6, 4]);
+    const sc = P.pt(it.pred[0], it.pred[1], 0.05);
+    if (sc) labels.push({ x: sc.x, y: sc.y + 44, text: `#${it.id} predicted at ${pp.pinT.toFixed(2)} s for +${pp.dt.toFixed(2)} s`
+      + (it.velocity_valid ? "" : " (no velocity: held still)"), color: col, prio: 7, force: true });
+  }
+}
+function updatePinBar() {
+  const pp = pinnedPredictions(S.index);
+  $("pinbar").classList.toggle("on", !!pp);
+  $("pinbtn").textContent = S.pin === null ? "Pin prediction" : "Re-pin here";
+  if (!pp) return;
+  const errs = pp.items.map(it => `#${it.id}: ${it.err_measured === null ? "no measurement now" : "measured " + it.err_measured.toFixed(2) + " m away"}`
+    + (S.layers.truth && it.err_truth !== null ? ` · truth ${it.err_truth.toFixed(2)} m (evaluation only)` : ""));
+  $("pintext").innerHTML = `Prediction made at <b>${pp.pinT.toFixed(2)} s</b> (cycle ${pp.pinCycle}) · now <b>+${pp.dt.toFixed(2)} s</b> · `
+    + (pp.items.length ? esc(errs.join(" · ")) : "no robot tracks were predicted at that moment");
+}
+function setPin(i) { S.pin = i; render(); }
 /** Drawn after the bodies so it is never hidden: the latest camera measurement each robot track is based on. */
 function drawMeasured(P, s, labels) {
   if (!(s.pose || {}).valid) return;
@@ -962,6 +1069,10 @@ function renderUI() {
   for (const b of $("viewseg").children) b.classList.toggle("on", b.dataset.v === S.view);
   if (S.drawer) $("details").innerHTML = details(S.index);
   window.__inspector.status = d;
+  updatePinBar();
+  $("ended").hidden = S.ended === null; if (S.ended !== null) $("ended").textContent = `RUN ENDED AT ${S.ended.toFixed(2)} s`;
+  if (S.embed && parent !== window && s) parent.postMessage({ type: "inspector-state", t: relT(s), cycle: s.cycle, end: relT(S.snaps[S.snaps.length - 1]),
+    pinned: window.__inspector.pinned || null, run: ((S.header || {}).scenario || {}).implementation || "" }, "*");
 }
 function legend() {
   const D = DIMS(), g = (S.header || {}).field_geometry;
@@ -1056,7 +1167,8 @@ function go(i) {
   S.index = Math.max(0, Math.min(S.snaps.length - 1, i | 0));
   render();
   const s = S.snaps[S.index];
-  if (s && !S.live) history.replaceState(null, "", "#cycle=" + s.cycle + (S.view !== "drive" ? "&view=" + S.view : ""));
+  if (s && !S.live && !S.embed) history.replaceState(null, "", "#cycle=" + s.cycle + (S.view !== "drive" ? "&view=" + S.view : "")
+    + (S.pin !== null && S.snaps[S.pin] ? "&pin=" + relT(S.snaps[S.pin]).toFixed(2) : ""));
 }
 function firstUseful() { const i = S.snaps.findIndex(s => (s.pose || {}).valid && followerPath(s)); return i >= 0 ? i : 0; }
 let lastTick = 0, simT = null;
@@ -1074,7 +1186,7 @@ function tick(ts) {
 }
 function review() { if (S.live) S.follow = false; }
 function setPlaying(p) { S.playing = p; simT = null; if (!p) review(); renderUI(); }
-function step(d) { setPlaying(false); go(S.index + d); }
+function step(d) { setPlaying(false); S.ended = null; go(S.index + d); }
 function jumpEvent(dir) {
   const list = EVENTS[$("evkind").value] || [];
   const target = dir > 0 ? list.find(k => k > S.index) : [...list].reverse().find(k => k < S.index);
@@ -1084,8 +1196,31 @@ $("play").onclick = () => setPlaying(!S.playing);
 $("back").onclick = () => step(-1); $("fwd").onclick = () => step(1);
 $("first").onclick = () => { setPlaying(false); go(0); };
 $("speed").onchange = e => { S.speed = Number(e.target.value); simT = null; };
-$("scrub").oninput = e => { setPlaying(false); go(Number(e.target.value)); };
+$("scrub").oninput = e => { setPlaying(false); S.ended = null; go(Number(e.target.value)); };
 $("evprev").onclick = () => jumpEvent(-1); $("evnext").onclick = () => jumpEvent(1);
+$("pinbtn").onclick = () => { setPlaying(false); setPin(S.index); };
+$("unpin").onclick = () => setPin(null);
+$("pinadv").onclick = () => { setPlaying(false); S.ended = null; go(indexForTime(relT(S.snaps[S.index]) + 0.5)); };
+function seekTime(t) {
+  const last = S.snaps.length ? relT(S.snaps[S.snaps.length - 1]) : 0;
+  S.ended = t > last + 0.03 ? last : null;
+  go(indexForTime(t)); return S.index;
+}
+window.__inspector.seekTime = seekTime; window.__inspector.relT = relT; window.__inspector.pinnedPredictions = pinnedPredictions;
+window.__inspector.setPin = setPin; window.__inspector.indexForTime = indexForTime;
+// Test hooks used by tools/stress/browser_check.js (no effect unless called).
+window.__inspector.timeAt = i => (i >= 0 && i < S.snaps.length ? relT(S.snaps[i]) : null);
+window.__inspector.tamperAfter = i => { for (let k = i + 1; k < S.snaps.length; k++)
+  S.snaps[k].tracks = (S.snaps[k].tracks || []).map(t => ({ ...t, x: t.x + 50, y: t.y + 50, vx: -t.vx, vy: -t.vy })); };
+addEventListener("message", e => {
+  const m = e.data || {};
+  if (m.cmd === "seek") { S.playing = false; seekTime(m.t); }
+  else if (m.cmd === "pin") { S.playing = false; setPin(m.t === undefined ? S.index : indexForTime(m.t)); }
+  else if (m.cmd === "unpin") setPin(null);
+  else if (m.cmd === "view") { S.view = m.v === "field" ? "field" : "drive"; render(); }
+  else if (m.cmd === "layer") { S.layers[m.k] = !!m.on; const cb = document.querySelector(`#layers input[data-layer="${m.k}"]`); if (cb) cb.checked = !!m.on; render(); }
+  else if (m.cmd === "hello") renderUI();
+});
 $("golive").onclick = () => { S.follow = true; S.playing = false; go(S.snaps.length - 1); };
 $("drawerbtn").onclick = () => { S.drawer = !S.drawer; $("drawer").classList.toggle("open", S.drawer); renderUI(); };
 $("drawerclose").onclick = () => { S.drawer = false; $("drawer").classList.remove("open"); };
@@ -1102,6 +1237,7 @@ addEventListener("keydown", e => {
   else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
   else if (e.key === "Home") $("first").onclick();
   else if (e.key === "d") $("drawerbtn").onclick();
+  else if (e.key === "p") $("pinbtn").onclick();
 });
 addEventListener("resize", () => { resize(); render(); });
 addEventListener("dragover", e => e.preventDefault());
@@ -1118,12 +1254,21 @@ function applyHash() {
     const on = !l.startsWith("-"), k = l.replace(/^-/, "");
     if (k in S.layers) { S.layers[k] = on; const cb = document.querySelector(`#layers input[data-layer="${k}"]`); if (cb) cb.checked = on; }
   }
+  if (h.get("embed") === "1") { S.embed = true; document.body.classList.add("embed"); }
+  if (h.get("pin") !== null && h.get("pin") !== "") S.pin = indexForTime(Number(h.get("pin")));
+  if (h.get("t") !== null && h.get("t") !== "") {
+    const t = Number(h.get("t")), last = S.snaps.length ? relT(S.snaps[S.snaps.length - 1]) : 0;
+    S.ended = t > last + 0.03 ? last : null;
+    return indexForTime(t);
+  }
   const c = h.get("cycle");
   if (!c || c === "auto") return firstUseful();
   const i = S.snaps.findIndex(s => s.cycle === Number(c));
   return i >= 0 ? i : firstUseful();
 }
 window.__inspector.go = go;
+// A link that only changes the hash (e.g. #t=3&view=field) must still seek and switch view.
+addEventListener("hashchange", () => { if (S.snaps.length && !S.live) go(applyHash()); });
 window.__inspector.seekCycle = c => { const i = S.snaps.findIndex(s => s.cycle === c); if (i >= 0) go(i); return i; };
 
 // ---------------------------------------------------------------- start-up

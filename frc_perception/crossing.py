@@ -288,7 +288,8 @@ def simulate_route(
 # ---------------------------------------------------------------------------
 
 
-def moving_robots(cfg: NavigationConfig, tracks: Sequence[Track], now: float) -> List[MovingRobot]:
+def moving_robots(cfg: NavigationConfig, tracks: Sequence[Track], now: float,
+                  ignore_age: bool = False) -> List[MovingRobot]:
     out = []
     for track in tracks:
         if not track.velocity_valid:
@@ -299,7 +300,7 @@ def moving_robots(cfg: NavigationConfig, tracks: Sequence[Track], now: float) ->
         sigma = getattr(track, "velocity_sigma", math.inf)
         if math.isfinite(sigma) and speed < cfg.crossing_speed_sigmas * sigma:
             continue  # not distinguishable from a parked robot's noise
-        if now - track.last_seen > cfg.crossing_max_track_age_s:
+        if not ignore_age and now - track.last_seen > cfg.crossing_max_track_age_s:
             continue
         out.append(MovingRobot(track.track_id, track.x, track.y, track.vx, track.vy, track.last_seen,
                                cfg.opponent_radius_m, bool(getattr(track, "maneuver", False))))

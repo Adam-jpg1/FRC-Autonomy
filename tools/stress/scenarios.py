@@ -1,0 +1,407 @@
+"""Stress-test scenarios (SIMULATION).  Pure data: nothing here imports the autonomy code.
+
+Every scenario is built from ``(case id, seed)`` alone, so a run is exactly
+repeatable: ``python -m tools.stress.suite --case <id> --seed <n>``.
+
+All maps are SYNTHETIC (``"synthetic": true, "verified": false``) and are
+labelled so in every replay.  Ground truth (actor scripts, fuel positions)
+is used by the simulator and the evaluation only; the decision code sees
+camera-visible observations from its own pose.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .actors import Actor, drive_to, sporadic_script
+
+#: seeds every behaviour change is checked against (fixed)
+REGRESSION_SEEDS = (1, 2, 3)
+#: held out: never looked at while tuning; reported separately
+HELDOUT_SEEDS = (101, 102, 103)
+
+
+@dataclass
+class Scenario:
+    case: str
+    family: str
+    title: str
+    description: str
+    seed: int
+    field: Dict[str, Any]
+    start: Tuple[float, float, float]          # x, y, theta (rad)
+    task: Dict[str, Any]
+    actors: List[Actor] = field(default_factory=list)
+    fuel: Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    duration_s: float = 40.0
+    cfg: Dict[str, Any] = field(default_factory=dict)       # dotted config overrides
+    degrade: Dict[str, Any] = field(default_factory=dict)
+    expect: Dict[str, Any] = field(default_factory=dict)    # what the evaluation checks
+    params: Dict[str, Any] = field(default_factory=dict)
+    noise: Dict[str, float] = field(default_factory=lambda: {"range_frac": 0.02, "bearing_rad": 0.01})
+
+    @property
+    def run_id(self) -> str:
+        return f"{self.case}@s{self.seed}"
+
+
+def synthetic_map(map_id: str, length: float, width: float, obstacles=(), terrain=(), poses=None,
+                  note: str = "") -> Dict[str, Any]:
+    return {
+        "schema": "frc-field-geometry/1", "id": map_id,
+        "name": f"SYNTHETIC stress-test area {map_id} (offline testing only)",
+        "synthetic": True, "verified": False,
+        "source": {"origin": "Made up for tools/stress. NOT a measurement of any real room or field. " + note,
+                   "replace_with": "Tape-measure your practice area (docs/FIELD_DATA.md)."},
+        "field": {"length_m": length, "width_m": width},
+        "obstacles": list(obstacles), "terrain": list(terrain),
+        "poses": poses or {},
+        "todo": ["Every number here is synthetic."],
+    }
+
+
+def _pose(x, y, deg=0.0, tol=0.15):
+    return {"x": x, "y": y, "theta_deg": deg, "tolerance_m": tol}
+
+
+def _goal(x, y, deg, tol=0.15):
+    return {"type": "goal", "pose": [x, y, deg, tol]}
+
+
+# ---------------------------------------------------------------------------- 1. crowded fuel pickup
+def crowded_fuel(seed: int, variant: str = "base") -> Scenario:
+    rng = random.Random(f"crowded:{seed}:{variant}")
+    jit = (lambda: rng.uniform(-0.15, 0.15)) if variant == "geom" else (lambda: 0.0)
+    start = (1.2, 3.0, 0.0)
+    c1 = (3.3 + jit(), 4.35 + jit())        # nearest, left-forward: the teammate goes there
+    c2 = (4.6 + jit(), 1.55 + jit())        # right-forward: a robot crosses the route to it
+    c3 = (6.7 + jit(), 3.25 + jit())        # farther, open
+    fuel: Dict[str, Tuple[float, float]] = {}
+    for name, (cx, cy) in (("A", c1), ("B", c2), ("C", c3)):
+        for k, (dx, dy) in enumerate(((0, 0), (0.22, 0.12), (-0.1, 0.24))):
+            fuel[f"{name}{k + 1}"] = (cx + dx, cy + dy)
+    tm_start = (3.0 + jit(), 5.55)
+    teammate = Actor("teammate", tm_start, drive_to([(c1[0], c1[1] + 0.05), (c1[0] + 0.25, c1[1] + 0.2),
+                                                    (c1[0] - 0.1, c1[1] + 0.3)], 0.55, tm_start)
+                     + [("park", 1.0)] + drive_to([(1.6, 5.3)], 0.5, (c1[0] - 0.1, c1[1] + 0.3)),
+                     role="teammate", collects_fuel=True)
+    go = 0.4 + (rng.uniform(0, 0.6) if variant == "geom" else 0.0)
+    cr_start = (4.0, 0.45)
+    crosser = Actor("crosser", cr_start, [("park", go)] + drive_to([(2.6, 3.4), (2.4, 5.4)], 0.55, cr_start),
+                    role="opponent")
+    return Scenario(
+        f"crowded_fuel:{variant}", "crowded_fuel", "Crowded fuel pickup",
+        "Three fuel clusters in different directions. A teammate drives to the nearest cluster and "
+        "intakes it; another robot crosses the route to the second; the third is farther but open. "
+        "The real target selector picks; simulated intake removes collected pieces; the rover scores "
+        "at the scoring pose (twice).",
+        seed, synthetic_map("stress-crowded-v1", 9.0, 6.0,
+                            poses={"start": _pose(*start[:2]), "staging": _pose(*start[:2], 0.0, 0.4),
+                                   "score": _pose(1.0, 1.0, 180.0, 0.2)}),
+        start, {"type": "routine", "max_scores": 2},
+        actors=[teammate, crosser], fuel=fuel, duration_s=75.0,
+        expect={"scores": 2, "no_contact": True},
+        params={"clusters": {"A": c1, "B": c2, "C": c3}},
+    )
+
+
+# ---------------------------------------------------------------------------- 2. same opening, three futures
+LANE_Y = 2.2
+F_START = (5.2, 4.6)
+F_SPEED = 0.45
+F_GO = 0.5
+F_BRAKE_AT_Y = LANE_Y + 0.05 + F_SPEED ** 2 / (2 * 2.0)       # stops with its centre on the lane
+F_REVERSE_AT_Y = 1.45                                          # just past the lane, then comes back
+
+
+def three_futures(seed: int, future: str = "clears") -> Scenario:
+    def script():
+        if future == "clears":
+            return [("park", F_GO)] + drive_to([(F_START[0], 0.45)], F_SPEED, F_START)
+        if future == "brakes":
+            pre = (F_START[1] - F_BRAKE_AT_Y) / F_SPEED
+            return [("park", F_GO), (pre, 0.0, -F_SPEED), ("park", 60.0)]
+        if future == "reverses":
+            pre = (F_START[1] - F_REVERSE_AT_Y) / F_SPEED
+            return [("park", F_GO), (pre, 0.0, -F_SPEED), (0.25, 0.0, 0.0),
+                    ((LANE_Y + 0.1 - F_REVERSE_AT_Y) / F_SPEED, 0.0, F_SPEED), ("park", 60.0)]
+        raise ValueError(future)
+    robot = Actor("crossing", F_START, script(), a_max=2.0)
+    return Scenario(
+        f"three_futures:{future}", "three_futures", f"Same opening, three futures: {future}",
+        {"clears": "The crossing robot drives across our lane and keeps going out of it.",
+         "brakes": "Identical opening; the robot brakes and parks in our lane.",
+         "reverses": "Identical opening; the robot passes our lane, then reverses back into it and parks."}[future],
+        seed, synthetic_map("stress-crossing-v1", 8.0, 5.0),
+        (0.8, LANE_Y, 0.0), _goal(7.2, LANE_Y, 0.0), actors=[robot], duration_s=30.0,
+        expect={"no_contact": True, "reach_goal": True}, params={"future": future},
+    )
+
+
+# ---------------------------------------------------------------------------- 3. sporadic driver
+def sporadic(seed: int, variant: str = "base") -> Scenario:
+    near_box = (3.4, 1.5, 6.6, 4.5)
+    far_box = (6.0, 5.35, 9.6, 5.65) if variant != "far_close" else (6.0, 4.5, 9.6, 5.6)
+    near = Actor("erratic_near", (5.0, 3.8), sporadic_script(seed, near_box, (5.0, 3.8)), role="opponent")
+    far = Actor("erratic_far", (8.0, 5.5), sporadic_script(seed + 5000, far_box, (8.0, 5.5)), role="opponent")
+    return Scenario(
+        f"sporadic:{variant}", "sporadic", "Sporadic driver",
+        "Seeded erratic driving (hard brakes, pauses, reversals, feints, direction changes; <= 3 m/s^2) "
+        "by one robot close to our route and one far from it. The far robot should not cause braking "
+        "unless its reachable motion could actually conflict.",
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), (0.8, 2.6, 0.0), _goal(9.2, 2.6, 0.0),
+        actors=[near, far], duration_s=45.0, expect={"no_contact": True, "reach_goal": True},
+    )
+
+
+# ---------------------------------------------------------------------------- 4. two robots cross and occlude
+def occlusion(seed: int, sep: float = 0.65, angle: float = 90.0, rel: float = 0.6, turn: bool = False,
+              radius: float = 0.35, scale: float = 1.0, variant: str = "") -> Scenario:
+    """Two robots cross ahead of the rover and pass each other at centre
+    separation ``sep`` (m), their paths meeting at ``angle`` degrees (0 = side
+    by side, same direction), with speed difference ``rel``.  The nearer one
+    hides the farther one for a while.  ``turn``: the rover turns while
+    watching.  ``radius``/``scale``: bumper size and range error."""
+    meet = (4.6, 3.2)
+    v1, v2 = 0.5, 0.5 + rel
+    a = math.radians(angle)
+    # robot 1 drives -y through (meet.x - sep/2 component), robot 2 along direction rotated by angle
+    d1 = (0.0, -1.0)
+    d2 = (math.sin(a), -math.cos(a)) if angle > 0 else (0.0, -1.0)
+    off = (sep, 0.0) if angle < 30 else (0.0, 0.0)
+    t_meet = 4.0
+    p1 = (meet[0] - d1[0] * v1 * t_meet, meet[1] - d1[1] * v1 * t_meet)
+    m2 = (meet[0] + off[0], meet[1] + off[1] + (0.0 if angle < 30 else 0.0))
+    if angle >= 30:
+        # cross at the meet point with closest approach = sep: shift robot 2 along its normal
+        n = (-d2[1], d2[0])
+        m2 = (meet[0] + n[0] * sep, meet[1] + n[1] * sep)
+    p2 = (m2[0] - d2[0] * v2 * t_meet, m2[1] - d2[1] * v2 * t_meet)
+    end = 9.0
+    r1 = Actor("robot_1", p1, [(end, d1[0] * v1, d1[1] * v1)], radius_m=radius, range_scale=scale)
+    r2 = Actor("robot_2", p2, [(end, d2[0] * v2, d2[1] * v2)], radius_m=radius, range_scale=1.0)
+    start = (0.8, 3.2, 0.0)
+    goal = _goal(2.6, 5.2, 90.0) if turn else _goal(2.4, 3.2, 0.0)
+    case = f"occlusion:sep={sep:g},angle={angle:g},rel={rel:g},turn={int(turn)},r={radius:g},scale={scale:g}"
+    return Scenario(
+        case, "occlusion", "Two robots cross and occlude each other",
+        f"Two robots pass each other {sep:g} m apart (paths at {angle:g} deg, speed difference "
+        f"{rel:g} m/s) in front of the rover; the nearer one hides the other. "
+        + ("The rover turns while watching. " if turn else "")
+        + f"Bumper radius {radius:g} m, range scale {scale:g}. Checks: merged tracks, ID swaps, "
+          "false velocity after re-appearance.",
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, goal,
+        actors=[r1, r2], duration_s=14.0, cfg={"navigation.max_speed_mps": 0.4},
+        expect={"tracking": True}, params=dict(sep=sep, angle=angle, rel=rel, turn=turn, radius=radius, scale=scale),
+    )
+
+
+def stationary_turn(seed: int) -> Scenario:
+    return Scenario(
+        "occlusion:stationary_turn", "occlusion", "Stationary robot seen while the rover turns",
+        "A parked robot stays in view while the rover turns in place toward a goal behind-left. "
+        "Its track must stay put (no false velocity from the camera's own rotation).",
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), (2.0, 2.0, 0.0), _goal(1.2, 4.8, 120.0),
+        actors=[Actor("parked", (4.2, 2.9), [])], duration_s=14.0,
+        expect={"tracking": True, "stationary_track": "parked"},
+    )
+
+
+# ---------------------------------------------------------------------------- 5. blind-side entry
+def blind_side(seed: int, variant: str = "reenter") -> Scenario:
+    start = (0.8, 2.5, 0.0)
+    if variant == "reenter":
+        # seen early ahead, drives out of the 70-degree view, then comes back across the route
+        s0 = (6.0, 3.4)
+        script = [("park", 0.5)] + drive_to([(7.0, 5.4)], 0.6, s0, settle=False) \
+            + [(0.3, 0.0, 0.0)] + drive_to([(6.5, 0.5)], 1.1, (7.0, 5.4))
+        desc = ("A robot seen early ahead drives out of the camera's view, then comes back across our route; "
+                "it re-enters the view only about 0.5 s before it would reach us.")
+    elif variant == "side_entry":
+        s0 = (5.0, 5.8)
+        script = drive_to([(5.0, 0.4)], 0.8, s0)
+        desc = ("A robot that starts outside the camera's field of view enters it about 1.2 s into the run "
+                "and crosses our route.")
+    elif variant == "side_unavoidable":
+        s0 = (2.2, 4.6)
+        script = [("park", 0.9)] + drive_to([(2.2, 0.4)], 1.4, s0)
+        desc = ("A fast robot comes straight at our side from outside the field of view and is never visible "
+                "before contact: unavoidable for one forward 70-degree camera.")
+    else:
+        raise ValueError(variant)
+    return Scenario(
+        f"blind_side:{variant}", "blind_side", f"Blind-side entry: {variant.replace('_', ' ')}", desc + " "
+        "Records first possible visibility, first detection, first avoidance command and remaining stopping "
+        "distance. The planner gets no hidden actor state.",
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, _goal(8.5, 2.5, 0.0),
+        actors=[Actor("blind", s0, script)], duration_s=25.0,
+        expect={"blind_side": True}, params={"variant": variant},
+    )
+
+
+# ---------------------------------------------------------------------------- 6. trap, wait and escape
+GAP_MAP = synthetic_map(
+    "stress-gaps-v1", 12.0, 6.0,
+    obstacles=[{"name": "barrier", "type": "rect", "x_min": 5.0, "y_min": 1.85, "x_max": 5.6, "y_max": 4.15}],
+    note="A free-standing barrier: a short route through the bottom gap and a long one over the top.")
+BOTTOM_Y, TOP_Y = 0.92, 5.08
+
+
+def trap(seed: int, variant: str = "bottom_opens") -> Scenario:
+    bottom = (5.3, BOTTOM_Y)
+    top = (5.3, TOP_Y)
+    open_t = 7.0
+    if variant == "bottom_opens":
+        b_script = [("park", open_t)] + drive_to([(7.4, BOTTOM_Y), (7.6, 3.0)], 0.5, bottom)
+        t_script: List[tuple] = []
+        desc = "Robots park in both gaps (no route). At 7 s the bottom one drives out of the way."
+    elif variant == "top_opens":
+        b_script = []
+        t_script = [("park", open_t)] + drive_to([(7.4, TOP_Y), (7.6, 3.2)], 0.5, top)
+        desc = "Robots park in both gaps (no route). At 7 s the TOP one leaves: only the long way opens."
+    else:
+        raise ValueError(variant)
+    return Scenario(
+        f"trap:{variant}", "trap", f"Trap, wait and escape: {variant.replace('_', ' ')}",
+        desc + " Checks: creeping toward contact while blocked, left/right route flapping, restart delay "
+               "after the gap truly clears.",
+        seed, GAP_MAP, (1.0, BOTTOM_Y, 0.0), _goal(11.0, BOTTOM_Y, 0.0),
+        actors=[Actor("blocker_bottom", bottom, b_script), Actor("blocker_top", top, t_script)],
+        duration_s=45.0, expect={"no_contact": True, "reach_goal": True, "trap": True},
+        params={"open_t": open_t, "variant": variant},
+    )
+
+
+def wait_or_detour(seed: int, variant: str = "slow_leader") -> Scenario:
+    """A robot drives through the short gap ahead of us, slower than us, then
+    turns out of the way: waiting behind it is much faster than the long way."""
+    s0 = (3.3, BOTTOM_Y)
+    script = [("park", 0.3)] + drive_to([(7.2, BOTTOM_Y), (7.6, 3.4)], 0.3, s0)
+    return Scenario(
+        f"wait:{variant}", "trap", "Waiting is faster than the long way",
+        "A robot drives through the short bottom gap ahead of us at 0.3 m/s, then turns out of the way. "
+        "Following it and waiting is ~10 s faster than the long route over the top; the evaluation "
+        "computes both from ground truth.",
+        seed, GAP_MAP, (1.0, BOTTOM_Y, 0.0), _goal(11.0, BOTTOM_Y, 0.0),
+        actors=[Actor("slow_leader", s0, script)], duration_s=50.0,
+        expect={"no_contact": True, "reach_goal": True, "wait_better": True},
+    )
+
+
+# ---------------------------------------------------------------------------- 7. terrain versus time
+TERRAIN_MAP = synthetic_map(
+    "stress-terrain-v1", 12.0, 6.0,
+    obstacles=[{"name": "divider", "type": "rect", "x_min": 5.4, "y_min": 2.3, "x_max": 6.6, "y_max": 3.0}],
+    terrain=[{"name": "bump", "kind": "bump", "type": "rect", "x_min": 5.6, "y_min": 0.0, "x_max": 6.4, "y_max": 2.3}],
+    note="Short route over a mapped bump (bottom) or a longer flat route over the top.")
+
+
+def terrain(seed: int, limit: Optional[float] = None, force: str = "") -> Scenario:
+    lim = {} if limit is None else {"bump": limit}
+    fmap = TERRAIN_MAP
+    if force == "bump":   # evaluation reference: the flat route walled off
+        fmap = dict(TERRAIN_MAP, id="stress-terrain-bumponly-v1",
+                    obstacles=TERRAIN_MAP["obstacles"] + [{"name": "wall_off_flat", "type": "rect", "x_min": 5.4,
+                                                           "y_min": 3.0, "x_max": 6.6, "y_max": 6.0}])
+    label = "unset" if limit is None else f"{limit:g}"
+    return Scenario(
+        f"terrain:limit={label}" + (f",force={force}" if force else ""), "terrain",
+        f"Terrain versus time: bump limit {label}" + (" (bump route only)" if force else ""),
+        "Two routes to the same pose: short over a mapped bump, longer on flat ground. "
+        + ("No measured crossing speed: the bump must be treated as impassable." if limit is None else
+           f"Measured crossing limit {limit:g} m/s.")
+        + (" Reference run with the flat route walled off." if force else ""),
+        seed, fmap, (1.0, 1.15, 0.0), _goal(11.0, 1.15, 0.0), duration_s=45.0,
+        cfg={"navigation.terrain_crossing_speed_mps": lim},
+        expect={"reach_goal": limit is not None or force != "bump", "terrain": True},
+        params={"limit": limit, "force": force},
+    )
+
+
+# ---------------------------------------------------------------------------- 8. degraded run
+def degraded(seed: int, variant: str = "all") -> Scenario:
+    sc = three_futures(seed, "brakes")
+    sc.case, sc.family, sc.title = f"degraded:{variant}", "degraded", "Degraded sensing and links"
+    sc.description = ("The braking-robot crossing with frame-time jitter, dropped detections (random and in bursts), "
+                      "a 1.0 s odometry dropout while driving, commands reaching the receiver one cycle late and "
+                      "its feedback arriving three cycles late. SIMULATED latencies, not Jetson measurements.")
+    sc.degrade = {"latency_s": 0.030, "latency_jitter_s": 0.020, "stamp_error_s": 0.005,
+                  "drop_prob": 0.15, "burst_every_s": 3.0, "burst_len_s": 0.3,
+                  "odom_dropout": (4.0, 5.0), "command_delay_cycles": 1, "feedback_delay_cycles": 3}
+    sc.expect = {"no_contact": True, "reach_goal": True, "degraded": True}
+    return sc
+
+
+# ---------------------------------------------------------------------------- registry
+def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
+    """The cases in the gallery (each run with every implementation)."""
+    return [
+        ("crowded_fuel:base", lambda s: crowded_fuel(s)),
+        ("three_futures:clears", lambda s: three_futures(s, "clears")),
+        ("three_futures:brakes", lambda s: three_futures(s, "brakes")),
+        ("three_futures:reverses", lambda s: three_futures(s, "reverses")),
+        ("sporadic:base", lambda s: sporadic(s)),
+        ("occlusion:sep=0.65,angle=0,rel=0,turn=0,r=0.35,scale=1", lambda s: occlusion(s, 0.65, 0, 0.0)),
+        ("occlusion:sep=0.8,angle=90,rel=0.6,turn=1,r=0.35,scale=1", lambda s: occlusion(s, 0.8, 90, 0.6, True)),
+        ("occlusion:stationary_turn", lambda s: stationary_turn(s)),
+        ("blind_side:reenter", lambda s: blind_side(s, "reenter")),
+        ("blind_side:side_entry", lambda s: blind_side(s, "side_entry")),
+        ("blind_side:side_unavoidable", lambda s: blind_side(s, "side_unavoidable")),
+        ("trap:bottom_opens", lambda s: trap(s, "bottom_opens")),
+        ("trap:top_opens", lambda s: trap(s, "top_opens")),
+        ("wait:slow_leader", lambda s: wait_or_detour(s)),
+        ("terrain:limit=unset", lambda s: terrain(s, None)),
+        ("terrain:limit=0.2", lambda s: terrain(s, 0.2)),
+        ("terrain:limit=0.6", lambda s: terrain(s, 0.6)),
+        ("degraded:all", lambda s: degraded(s)),
+    ]
+
+
+def build(case: str, seed: int) -> Scenario:
+    """Rebuild any case id (gallery or sweep) from its id and seed."""
+    fam, _, rest = case.partition(":")
+    if fam == "crowded_fuel":
+        return crowded_fuel(seed, rest or "base")
+    if fam == "three_futures":
+        return three_futures(seed, rest)
+    if fam == "sporadic":
+        return sporadic(seed, rest or "base")
+    if fam == "occlusion":
+        if rest == "stationary_turn":
+            return stationary_turn(seed)
+        kv = dict(p.split("=") for p in rest.split(","))
+        return occlusion(seed, float(kv["sep"]), float(kv["angle"]), float(kv["rel"]), kv.get("turn") == "1",
+                         float(kv.get("r", 0.35)), float(kv.get("scale", 1.0)))
+    if fam == "blind_side":
+        return blind_side(seed, rest)
+    if fam == "trap":
+        return trap(seed, rest)
+    if fam == "wait":
+        return wait_or_detour(seed, rest)
+    if fam == "terrain":
+        kv = dict(p.split("=") for p in rest.split(","))
+        lim = None if kv["limit"] == "unset" else float(kv["limit"])
+        return terrain(seed, lim, kv.get("force", ""))
+    if fam == "degraded":
+        return degraded(seed, rest)
+    raise KeyError(case)
+
+
+def sweep_cases() -> List[str]:
+    """Behaviour / geometry sweeps (metrics only, no replay unless asked)."""
+    cases = ["crowded_fuel:geom"]
+    for sep in (0.6, 0.65, 0.7, 0.8, 0.9, 1.1):
+        for angle, rel in ((0, 0.0), (0, 0.4), (45, 0.4), (90, 0.6)):
+            for turn in (0, 1):
+                cases.append(f"occlusion:sep={sep:g},angle={angle},rel={rel:g},turn={turn},r=0.35,scale=1")
+    for r, scale in ((0.3, 1.0), (0.45, 1.0), (0.35, 0.92), (0.35, 1.08)):
+        cases.append(f"occlusion:sep=0.7,angle=90,rel=0.6,turn=0,r={r:g},scale={scale:g}")
+    cases += ["sporadic:base", "sporadic:far_close"]
+    for lim in ("unset", "0.1", "0.15", "0.2", "0.3", "0.4", "0.6", "0.8"):
+        cases.append(f"terrain:limit={lim}")
+        if lim != "unset":
+            cases.append(f"terrain:limit={lim},force=bump")
+    return cases

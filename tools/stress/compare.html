@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Baseline vs current (SIMULATION)</title>
+<style>
+html,body{margin:0;height:100%;font:13.5px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;background:#fbfaf7;color:#22262c}
+#top{display:flex;align-items:center;gap:10px;padding:8px 14px;background:#fff;border-bottom:1px solid #e1e4e8;flex-wrap:wrap}
+#top h1{font-size:15px;margin:0} .badge{border-radius:7px;padding:2px 8px;font-size:11.5px;font-weight:600;background:#f3ecfb;color:#6b3fa0}
+#panes{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px;height:calc(100% - 128px);box-sizing:border-box}
+.pane{display:flex;flex-direction:column;background:#fff;border:1px solid #e1e4e8;border-radius:10px;overflow:hidden;min-height:0}
+.pane .hd{padding:5px 10px;font-weight:600;border-bottom:1px solid #eef0f2;display:flex;justify-content:space-between;gap:8px}
+.pane .hd span{font-weight:400;color:#6b727c;font-variant-numeric:tabular-nums}
+.pane iframe{flex:1;border:0;width:100%;min-height:0}
+#bar{display:flex;align-items:center;gap:8px;padding:6px 14px;background:#fff;border-top:1px solid #e1e4e8;position:fixed;bottom:0;left:0;right:0;flex-wrap:wrap}
+button,select{font:inherit;padding:4px 10px;border:1px solid #d5d9de;border-radius:8px;background:#fff;cursor:pointer}
+button.on{background:#22262c;color:#fff;border-color:#22262c}
+#scrub{flex:1;min-width:200px} #clock{font-variant-numeric:tabular-nums;min-width:120px}
+.muted{color:#6b727c;font-size:12px} #pinnote{color:#c4620a;font-size:12px}
+</style></head><body>
+<div id="top"><h1 id="title"></h1><span class="badge">SIMULATION</span><span class="badge">SHARED SIM-TIME CURSOR</span>
+  <span class="muted" id="desc"></span></div>
+<div id="panes">
+  <div class="pane"><div class="hd"><div id="lname"></div><span id="lstat"></span></div><iframe id="L"></iframe></div>
+  <div class="pane"><div class="hd"><div id="rname"></div><span id="rstat"></span></div><iframe id="R"></iframe></div>
+</div>
+<div id="bar">
+  <button id="play">▶ Play</button><button id="back">◀ 0.1 s</button><button id="fwd">0.1 s ▶</button>
+  <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+  <input type="range" id="scrub" min="0" max="10" step="0.02" value="0"><span id="clock">t = 0.00 s</span>
+  <select id="ev"><option value="">Jump to event…</option></select>
+  <button id="pin">Pin predictions at t</button><button id="adv">+0.5 s</button><button id="unpin">Unpin</button>
+  <span id="pinnote"></span>
+  <button id="vd" class="on">Drive</button><button id="vf">Field</button>
+  <label class="muted"><input type="checkbox" id="truth"> SIM ground truth (evaluation only)</label>
+</div>
+<script id="cfg" type="application/json">null</script>
+<script>
+// Both panes are the ordinary replay pages in embed mode. This page only sends
+// them the SAME simulation time; each pane looks up its own record at that time,
+// so the clocks stay aligned even when the two rovers take different routes.
+const cfg = JSON.parse(document.getElementById("cfg").textContent);
+const $ = id => document.getElementById(id);
+const panes = { L: $("L"), R: $("R") }, state = { L: null, R: null };
+let T = 0, playing = false, last = null, pinT = null;
+document.title = cfg.title + " — " + cfg.left.label + " vs " + cfg.right.label + " (SIMULATION)";
+$("title").textContent = cfg.title + " · seed " + cfg.seed; $("desc").textContent = cfg.description;
+$("lname").textContent = cfg.left.label + " (baseline)"; $("rname").textContent = cfg.right.label;
+const end = () => Math.max(state.L ? state.L.end : 0, state.R ? state.R.end : 0, cfg.left.end || 0, cfg.right.end || 0, 1);
+const send = (k, m) => { try { panes[k].contentWindow.postMessage(m, "*"); } catch (e) {} };
+const both = m => { send("L", m); send("R", m); };
+function seek(t) { T = Math.max(0, Math.min(end(), t)); $("scrub").value = T; $("clock").textContent = "t = " + T.toFixed(2) + " s"; both({ cmd: "seek", t: T }); }
+panes.L.src = cfg.left.src + "#embed=1&t=0"; panes.R.src = cfg.right.src + "#embed=1&t=0";
+for (const k of ["L", "R"]) panes[k].onload = () => { send(k, { cmd: "hello" }); send(k, { cmd: "seek", t: T }); };
+addEventListener("message", e => {
+  const m = e.data || {}; if (m.type !== "inspector-state") return;
+  const k = e.source === panes.L.contentWindow ? "L" : e.source === panes.R.contentWindow ? "R" : null; if (!k) return;
+  state[k] = m; $("scrub").max = end().toFixed(2);
+  const ended = m.t + 0.03 < T ? ` · run ended at ${m.end.toFixed(2)} s` : "";
+  $(k === "L" ? "lstat" : "rstat").textContent = `record t = ${m.t.toFixed(2)} s · cycle ${m.cycle}${ended}`;
+  Object.assign(window.__compare, { T, L: state.L, R: state.R, pinT });
+});
+const evs = [];
+for (const [side, c] of [["baseline", cfg.left], ["current", cfg.right]])
+  for (const e of c.events || []) evs.push({ ...e, side });
+evs.sort((a, b) => a.t - b.t);
+for (const e of evs) { const o = document.createElement("option"); o.value = e.t; o.textContent = `${e.t.toFixed(2)} s · ${e.side} · ${e.label || e.kind}`; $("ev").appendChild(o); }
+$("ev").onchange = e => { if (e.target.value !== "") { setPlay(false); seek(Number(e.target.value)); } };
+function setPlay(p) { playing = p; $("play").textContent = p ? "❚❚ Pause" : "▶ Play"; last = null; if (p) requestAnimationFrame(tick); }
+function tick(ts) { if (!playing) return; if (last !== null) seek(T + (ts - last) / 1000 * Number($("speed").value)); last = ts; if (T >= end()) return setPlay(false); requestAnimationFrame(tick); }
+$("play").onclick = () => setPlay(!playing);
+$("back").onclick = () => { setPlay(false); seek(T - 0.1); }; $("fwd").onclick = () => { setPlay(false); seek(T + 0.1); };
+$("scrub").oninput = e => { setPlay(false); seek(Number(e.target.value)); };
+$("pin").onclick = () => { setPlay(false); pinT = T; both({ cmd: "pin", t: T }); $("pinnote").textContent = `Pinned the predictions each tracker made at ${T.toFixed(2)} s`; };
+$("adv").onclick = () => { setPlay(false); seek(T + 0.5); };
+$("unpin").onclick = () => { pinT = null; both({ cmd: "unpin" }); $("pinnote").textContent = ""; };
+$("vd").onclick = () => { $("vd").classList.add("on"); $("vf").classList.remove("on"); both({ cmd: "view", v: "drive" }); };
+$("vf").onclick = () => { $("vf").classList.add("on"); $("vd").classList.remove("on"); both({ cmd: "view", v: "field" }); };
+$("truth").onchange = e => both({ cmd: "layer", k: "truth", on: e.target.checked });
+addEventListener("keydown", e => { if (e.key === " ") { e.preventDefault(); setPlay(!playing); } else if (e.key === "ArrowRight") $("fwd").onclick(); else if (e.key === "ArrowLeft") $("back").onclick(); });
+const h = new URLSearchParams(location.hash.slice(1)); if (h.get("t")) setTimeout(() => seek(Number(h.get("t"))), 300);
+window.__compare = { seek, T: 0 };
+</script></body></html>

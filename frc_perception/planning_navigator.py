@@ -112,8 +112,16 @@ class PlanningNavigator:
         self.planner = GridPlanner(
             geometry, cfg.grid_resolution_m, cfg.own_robot_radius_m, cfg.safety_margin_m,
             cfg.wall_margin_extra_m, clock=clock, passable_terrain=frozenset(self.terrain_limits),
+            terrain_speed_mps=self.terrain_limits, cruise_speed_mps=cfg.max_speed_mps,
         )
         self.last_terrain: Optional[Dict[str, Any]] = None
+        #: Unseen-robot look in progress: {"track_id", "facing_since"}.
+        self._look: Optional[Dict[str, Any]] = None
+        #: track_id -> last_seen of robots we already looked for and did not
+        #: find at their last position (not guarded again until re-detected).
+        self._looked: Dict[int, float] = {}
+        #: track_id -> latest last_seen at which it was estimated MOVING.
+        self._last_moving: Dict[int, float] = {}
         self.follower = make_follower(cfg)
         self.drive_profile = cfg.drive_profile
         #: Explicit drive-to-pose goal (routine / taped-goal trial).  When set,
@@ -187,6 +195,7 @@ class PlanningNavigator:
             self.active = None
             if self.crossing is not None:
                 self.crossing.reset()
+            self._look = None
             omega = (
                 self.cfg.search_rotation_radps
                 if self.cfg.allow_search_rotation_when_pose_invalid else 0.0
@@ -202,6 +211,7 @@ class PlanningNavigator:
             self.active = None
             if self.crossing is not None:
                 self.crossing.reset()
+            self._look = None
             return self._emit(decision, DesiredMotion.stopped(f"holding: {self.hold}", "hold"), now)
 
         pose = pose_estimate.pose
@@ -236,14 +246,27 @@ class PlanningNavigator:
         decision["candidates"] = [c.as_dict() for c in candidates]
 
         if selected is None:
-            return self._emit(decision, self._no_target(pose, candidates, obstacles, now), now)
+            motion = self._no_target(pose, candidates, obstacles, now)
+            if (self.cfg.no_route_look and motion.stop_reason == "no_route"
+                    and abs(motion.omega_radps) < 1e-9 and abs(motion.vx_mps) + abs(motion.vy_mps) < 1e-9):
+                look = self._stale_look(pose, robot_tracks, now)
+                decision["no_route_look"] = look
+                if look is not None:
+                    motion = DesiredMotion(
+                        0.0, 0.0, look["omega_radps"],
+                        reason=(f"{motion.reason}; looking toward robot #{look['track_id']} "
+                                f"(remembered at ({look['last_xy'][0]:.1f}, {look['last_xy'][1]:.1f}), "
+                                f"unseen {look['unseen_s']:.1f} s) to see whether it is still there"),
+                        confidence=motion.confidence, field_relative=False, stop_reason="no_route",
+                        stamp=now, drive_profile=self.drive_profile)
+            return self._emit(decision, motion, now)
 
         decision["selected"] = selected.key
         active = self.active
         assert active is not None
         decision["plan"] = self._plan_dict(active)
         face = (selected.x, selected.y) if selected.kind == "fuel_pocket" else None
-        follow = self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
+        follow = self._follow(pose, active, selected, face, obstacles)
         decision["follower"] = _follow_dict(follow)
         crossing_cap: Optional[float] = None
         crossing = None
@@ -279,6 +302,21 @@ class PlanningNavigator:
             arrived.confidence = pose_estimate.quality
             return self._emit(decision, arrived, now)
 
+        guard = self._unseen_guard(pose, follow, robot_tracks, now)
+        decision["unseen_guard"] = guard
+        if guard is not None:
+            # Stop translating (the plan is kept) and turn to look.
+            self._last_cmd = (0.0, 0.0, guard["omega_radps"])
+            look = DesiredMotion(
+                0.0, 0.0, guard["omega_radps"],
+                reason=(f"waiting: robot #{guard['track_id']} out of view {guard['unseen_s']:.1f} s; it could be "
+                        f"within {guard['reach_m']:.2f} m of where it was, on our route; "
+                        + ("turning to look" if guard["omega_radps"] else "looking")),
+                target=(selected.x, selected.y), confidence=pose_estimate.quality, field_relative=False,
+                stop_reason="unseen_robot", stamp=now, plan_id=active.plan_id, drive_profile=self.drive_profile,
+            )
+            return self._emit(decision, look, now)
+
         vx, vy, omega = self._limit(follow, pose, safety_obstacles, dt, crossing_cap)
         if vx is None:
             stop = DesiredMotion.stopped(
@@ -306,6 +344,164 @@ class PlanningNavigator:
             if moving_omega and self.drive_profile == "holonomic":
                 motion.omega_radps = moving_omega
         return self._emit(decision, motion, now)
+
+    def _follow(self, pose, active: ActivePlan, selected: Candidate, face, obstacles) -> FollowCommand:
+        """Follower command; while ESCAPING (inside the clearance margin) aim
+        along the first verified leg only.
+
+        Pure pursuit aims at a look-ahead point further along the path; from
+        a pinned start that cut back toward the obstacle and the stopping
+        check halted us every cycle.  The recorded ``follow.path`` is the
+        path actually consumed.
+        """
+        # Only when genuinely pinned (footprints within 5 cm of touching).
+        # Applied to every intrusion into the margin, it followed long,
+        # loosely-checked first legs past swept predictions (contact in
+        # crossing_scenarios clears/swept).
+        pinned = self.cfg.own_robot_radius_m + 0.05
+        present = [o for o in obstacles if o.kind != "predicted"]
+        if float(self.planner.clearance_at(pose.x, pose.y, present)) < pinned:
+            rest, _ = remaining_path(active.path, pose.x, pose.y)
+            if len(rest) >= 3 and math.hypot(rest[1][0] - pose.x, rest[1][1] - pose.y) > 0.15:
+                leg = [(pose.x, pose.y), tuple(rest[1])]
+                follow = self.follower.command(pose, leg, 0.0, None, None)
+                if follow.phase != "arrived":
+                    if self.drive_profile == "differential":
+                        # A differential rover moves along its HEADING: align
+                        # with the escape leg before translating, or the first
+                        # metre bends back toward what we are escaping from.
+                        err = math.atan2(leg[1][1] - pose.y, leg[1][0] - pose.x) - pose.theta
+                        err = math.atan2(math.sin(err), math.cos(err))
+                        if abs(err) > self.cfg.escape_align_rad:
+                            omega = math.copysign(min(self.cfg.max_omega_radps, max(0.3, 2.0 * abs(err))), err)
+                            return FollowCommand(0.0, 0.0, omega, False, "turn_in_place", follow.remaining_m,
+                                                 err, leg[1], [list(p) for p in leg])
+                    return follow
+        return self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
+
+    def _unseen_guard(self, pose, follow, robot_tracks: Sequence[Track], now: float) -> Optional[Dict[str, Any]]:
+        """Recently-seen robot out of view whose reach meets our next motion.
+
+        Uses only what the tracker reported (last position and when it was
+        last seen); nothing about where the robot really is.
+        """
+        cfg = self.cfg
+        if not cfg.unseen_guard or not follow.path:
+            self._look = None
+            return None
+        by_id = {t.track_id: t for t in robot_tracks}
+        # "Moving" exactly as the crossing check means it: fast enough AND
+        # beyond the estimate's own noise (a parked robot's jitter is not motion).
+        for t in moving_robots(cfg, robot_tracks, now, ignore_age=True):
+            self._last_moving[t.track_id] = max(self._last_moving.get(t.track_id, -math.inf), t.t0)
+        for tid in [k for k in self._last_moving if k not in by_id]:
+            del self._last_moving[tid]
+        for tid in [k for k, seen in self._looked.items() if tid_gone(by_id, k, seen)]:
+            del self._looked[tid]
+        if self._look is not None:
+            # A look in progress continues whatever the follower wants, until
+            # the robot is seen again, forgotten, or we have faced its last
+            # position for long enough to know it is not there.
+            track = by_id.get(self._look["track_id"])
+            unseen = None if track is None else now - track.last_seen
+            if track is None or unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
+                self._look = None
+            else:
+                bearing = _bearing(pose, track.x, track.y)
+                if abs(bearing) <= cfg.unseen_look_half_angle_rad:
+                    if self._look.get("facing_since") is None:
+                        self._look["facing_since"] = now
+                    elif now - self._look["facing_since"] >= 0.5:
+                        self._looked[track.track_id] = track.last_seen
+                        self._look = None
+                        track = None
+                if track is not None:
+                    return self._look_record(track, unseen, bearing, "continuing look")
+        speed = max(math.hypot(*self._last_cmd[:2]), math.hypot(follow.vx, follow.vy))
+        if speed < 1e-3:
+            return None
+        ahead = (speed * speed / (2.0 * cfg.max_decel_mps2) + cfg.stopping_buffer_m
+                 + cfg.max_speed_mps * cfg.unseen_guard_lookahead_s)
+        rest, _ = remaining_path(follow.path, pose.x, pose.y)
+        pts = [(pose.x, pose.y)] + list(rest[1:])
+        samples: List[Point] = []
+        acc = 0.0
+        for a, b in zip(pts, pts[1:]):
+            seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            n = max(1, int(math.ceil(seg / 0.1)))
+            for k in range(1, n + 1):
+                if acc + seg * k / n > ahead:
+                    break
+                samples.append((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n))
+            acc += seg
+            if acc > ahead:
+                break
+        if not samples:
+            return None
+        worst = None
+        for track in robot_tracks:
+            unseen = now - track.last_seen
+            if unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
+                continue
+            if self._looked.get(track.track_id) == track.last_seen:
+                continue  # looked for it already; not at its last position
+            if self._last_moving.get(track.track_id, -math.inf) < track.last_seen - cfg.unseen_guard_recent_motion_s:
+                continue  # last seen parked: ordinary staleness growth only
+            reach = min(cfg.unseen_robot_speed_mps * unseen, cfg.unseen_guard_max_reach_m)
+            keep_out = cfg.opponent_radius_m + reach + cfg.own_robot_radius_m
+            here = math.hypot(pose.x - track.x, pose.y - track.y)
+            dists = [math.hypot(x - track.x, y - track.y) for x, y in samples]
+            nearest = min(dists)
+            if here < keep_out:
+                # Already inside the area it could have reached: only a route
+                # that clearly moves AWAY may continue (never closer, and at
+                # least 0.3 m further by the end of the look-ahead).
+                conflict = nearest < here - 0.02 or dists[-1] < here + 0.3
+            else:
+                conflict = nearest < keep_out
+            if conflict:
+                if worst is None or nearest - keep_out < worst["margin_m"]:
+                    worst = {"track_id": track.track_id, "last_xy": [round(track.x, 3), round(track.y, 3)],
+                             "unseen_s": round(unseen, 3), "reach_m": round(reach, 3),
+                             "margin_m": round(nearest - keep_out, 3), "_xy": (track.x, track.y)}
+        if worst is None:
+            return None
+        track = by_id[worst["track_id"]]
+        self._look = {"track_id": track.track_id, "facing_since": None}
+        rec = self._look_record(track, now - track.last_seen, _bearing(pose, track.x, track.y), "route meets its reach")
+        rec["margin_m"] = worst["margin_m"]
+        return rec
+
+    def _stale_look(self, pose, robot_tracks: Sequence[Track], now: float) -> Optional[Dict[str, Any]]:
+        """While stopped for no_route: turn toward the remembered robot we
+        have not seen for longest (within camera range), so the world
+        model's in-view clearing can confirm or drop it.  Rotation only."""
+        cfg = self.cfg
+        best = None
+        for t in robot_tracks:
+            unseen = now - t.last_seen
+            if unseen < cfg.unseen_guard_after_s:
+                continue
+            if math.hypot(t.x - pose.x, t.y - pose.y) > cfg.no_route_look_range_m:
+                continue
+            bearing = _bearing(pose, t.x, t.y)
+            if abs(bearing) <= cfg.unseen_look_half_angle_rad:
+                continue  # already looking at it
+            if best is None or unseen > best[0]:
+                best = (unseen, t, bearing)
+        if best is None:
+            return None
+        return self._look_record(best[1], best[0], best[2], "no route: checking a remembered blocker")
+
+    def _look_record(self, track, unseen: float, bearing: float, why: str) -> Dict[str, Any]:
+        cfg = self.cfg
+        omega = 0.0
+        if abs(bearing) > cfg.unseen_look_half_angle_rad:
+            omega = math.copysign(min(cfg.max_omega_radps, max(0.3, 2.0 * abs(bearing))), bearing)
+        return {"track_id": track.track_id, "last_xy": [round(track.x, 3), round(track.y, 3)],
+                "unseen_s": round(unseen, 3),
+                "reach_m": round(min(cfg.unseen_robot_speed_mps * unseen, cfg.unseen_guard_max_reach_m), 3),
+                "bearing_rad": round(bearing, 3), "omega_radps": omega, "why": why}
 
     # -- obstacles -----------------------------------------------------------
 
@@ -483,10 +679,33 @@ class PlanningNavigator:
             return False, "no_plan"
         rest, _ = remaining_path(active.path, pose.x, pose.y)
         path = [(pose.x, pose.y)] + rest
-        clearance = self.planner.path_clearance(path, obstacles)
         # Tolerate shrinking into half the margin (predictions jitter) but
         # never toward contact.
         floor = self.cfg.own_robot_radius_m + 0.5 * self.cfg.safety_margin_m
+        # "Pinned" is judged against where robots ARE (observed / stale),
+        # never against predicted copies: in swept mode those routinely
+        # cover our position, and relaxing the check there kept routes that
+        # skim the predictions valid (crossing_scenarios clears/swept).
+        start_clear = float(self.planner.clearance_at(
+            pose.x, pose.y, [o for o in obstacles if o.kind != "predicted"]))
+        while len(path) >= 2 and math.hypot(path[1][0] - path[0][0], path[1][1] - path[0][1]) < 1e-3:
+            path.pop(1)  # the projection onto the path duplicates our position
+        if start_clear < floor and len(path) >= 3:
+            # We are already inside the margin (something stopped or parked
+            # against us).  The ESCAPE LEG only has to keep -- never lose --
+            # the clearance we have (holding it to the normal floor made every
+            # escape plan "obstructed" on the next cycle); everything after
+            # it is held to the normal floor.
+            leg = self.planner.segment_clearance(path[0], path[1], obstacles)
+            if leg < start_clear - 0.02:
+                return False, f"path_obstructed(escape leg {leg:.2f} m)"
+            # The planner's escape leg may end still inside the margin; from
+            # there on the path must not get any closer than that point.
+            leg_end = float(self.planner.clearance_at(path[1][0], path[1][1], obstacles))
+            floor = min(floor, leg_end - 0.02)
+            clearance = self.planner.path_clearance(path[1:], obstacles)
+        else:
+            clearance = self.planner.path_clearance(path, obstacles)
         if clearance < floor:
             return False, f"path_obstructed(clearance {clearance:.2f} m)"
         return True, ""
@@ -569,8 +788,11 @@ class PlanningNavigator:
         if (replan_reason == "periodic" and self.active is not None and valid
                 and self.active.target.key == best.key and best_result is not None):
             rest, _ = remaining_path(self.active.path, pose.x, pose.y)
-            current_left = path_length([(pose.x, pose.y)] + list(rest[1:])) if len(rest) > 1 else 0.0
-            new_len = best_result.length_m
+            # Compared as travel cost (== length on flat floor; slow terrain
+            # weighted by cruise/limit), the same measure A* minimised.
+            current_left = (self.planner.path_cost([(pose.x, pose.y)] + list(rest[1:]))
+                            if len(rest) > 1 else 0.0)
+            new_len = self.planner.path_cost(best_result.path)
             committed = now - self._obstruction_replan_time < cfg.route_commit_after_obstruction_s
             crossing_detour = self.crossing is not None and self.crossing.maneuver == "detour"
             if crossing_detour:
@@ -749,7 +971,18 @@ class PlanningNavigator:
             end = (pose.x + fvx / speed * reach, pose.y + fvy / speed * reach)
             clearance = self.planner.segment_clearance((pose.x, pose.y), end, obstacles)
             start_clear = float(self.planner.clearance_at(pose.x, pose.y, obstacles))
-            if clearance < cfg.own_robot_radius_m and clearance < start_clear - 1e-6:
+            dip_ok = 1e-6
+            if start_clear < self.planner.required_clearance:
+                # Escaping from inside the margin: a path perpendicular to a
+                # robot parked against us dips by millimetres before it opens
+                # up.  Allow a 1 cm transient only if the stop point ends
+                # further away than we are now.
+                probe = max(reach, 0.4)
+                end_clear = float(self.planner.clearance_at(pose.x + fvx / speed * probe,
+                                                            pose.y + fvy / speed * probe, obstacles))
+                if end_clear > start_clear + 0.01:
+                    dip_ok = 0.01
+            if clearance < cfg.own_robot_radius_m and clearance < start_clear - dip_ok:
                 self._last_cmd = (0.0, 0.0, 0.0)
                 return None, None, None
         if terrain is not None and math.hypot(fvx, fvy) > terrain["cap_mps"]:
@@ -804,6 +1037,17 @@ class PlanningNavigator:
             "crossing_mode": self.cfg.crossing_mode,
             "crossing_switches": None if self.crossing is None else self.crossing.switches,
         }
+
+
+def _bearing(pose, x: float, y: float) -> float:
+    b = math.atan2(y - pose.y, x - pose.x) - pose.theta
+    return math.atan2(math.sin(b), math.cos(b))
+
+
+def tid_gone(by_id: Dict[int, Track], tid: int, seen: float) -> bool:
+    """A 'looked' mark ends when the track is gone or has been re-detected."""
+    t = by_id.get(tid)
+    return t is None or t.last_seen != seen
 
 
 def _distance_until(path, start, horizon, hit, step: float = 0.05) -> Optional[float]:

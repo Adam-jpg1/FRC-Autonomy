@@ -44,6 +44,8 @@ Profiles (`--profile` on `run.py` and every script, or `FRC_PROFILE=`):
 | 23 | Robot detection position noise (σ, m) at typical range | `world_model.measurement_noise_robot_m` (0.05 assumed) | park a robot at tape-measured spots 1–5 m away, record 30 s of `Perception/viz` tracks, take the standard deviation | needed | needed |
 | 24 | Reliable robot detection range | `world_model.view_clear_range_m` (5.0 assumed) | walk a robot away until detections drop out | needed | needed |
 | 25 | Timed-crossing planning time on the Jetson | `navigation.planning_deadline_s` | run `crossing_scenarios.py` on the Jetson; read p95 / max and missed deadlines | needed | needed |
+| 26 | How fast another robot can move while out of our view | `navigation.unseen_robot_speed_mps` (1.0 assumed) and `unseen_guard_max_reach_m` (1.2) | an assumption about OTHER robots, not a measurement of ours: practice-field robots vs. FRC robots (> 4 m/s) differ; set it for the venue. Too low = the guard misses; too high = the rover waits more | needed | needed |
+| 27 | Camera horizontal field of view actually delivered | `cameras[].horizontal_fov_deg` (70 assumed) | measure on the real lens at the negotiated resolution; the unseen-robot guard's look angle (`unseen_look_half_angle_rad`, 0.45) must stay inside it | needed | needed |
 
 ## 2. Mono camera: preview and calibration
 

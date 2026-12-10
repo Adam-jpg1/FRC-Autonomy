@@ -121,3 +121,42 @@ Details and measurements: `CROSSING.md`.
   tracks for 6 s. A stale track's growth is capped so it never covers our own
   position.
 
+
+## Stress-suite fixes (after `a5251f2`)
+
+Found with `python -m tools.stress.suite` (see `STRESS_TESTS.md`). Each one
+has a focused test that failed before the fix; the a5251f2 replays are listed
+in `benchmarks/failing_replays.json`.
+
+1. **Slow terrain is costed by travel time.** A cell where the footprint
+   touches a passable terrain zone costs `max_speed / measured limit` times
+   its length, so A* (and the route-switch hysteresis) compare routes by
+   time at cruise speed. Before, a bump with a 0.2 m/s limit looked as cheap
+   as flat floor and was always taken. With no measured limit a bump is
+   still impassable. (`tests/test_terrain.py`)
+2. **Unseen-robot guard** (`navigation.unseen_guard*`, on by default). A
+   robot seen *moving* within 1 s before it left the camera's view may be
+   anywhere within `min(unseen_robot_speed_mps × time unseen, 1.2 m)` of its
+   last position for up to 3 s. If the next second of route would bring
+   our footprint into that area (or, already inside it, not clearly away),
+   translation stops with `stop_reason = "unseen_robot"` and the rover
+   turns in place toward the last known position until it sees the robot
+   again, finds it gone, or the 3 s window ends. Uses only what the tracker
+   reported. A robot last seen parked is not guarded (it keeps the planner's
+   ordinary staleness growth): guarding it made the rover look back at it
+   forever. `unseen_robot_speed_mps` is an assumption about other robots.
+3. **No-route wait looks at the remembered blocker.** Stopped with
+   `no_route`, the rover turns in place toward the remembered robot it has
+   not seen for longest (within 5 m), so the world model's in-view clearing
+   can confirm or drop it. Before, it could face away from a gap that had
+   already opened until the stale track expired.
+4. **Escaping when pinned.** When a robot is parked against our footprint
+   (judged against where robots are, never predicted copies): the A* escape
+   step compares with the clearance we actually have, the escape leg only
+   has to keep that clearance (the rest of the path still meets the normal
+   floor), a differential rover aligns with the escape leg before moving,
+   and the stopping check allows a 1 cm transient only if the stop point is
+   further away. Before, the rover replanned every cycle and never moved.
+
+Display: the inspector shows the guard's reason in the status line; the
+stress replays add event jumps and the pinned-prediction comparison.

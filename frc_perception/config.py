@@ -681,6 +681,36 @@ class NavigationConfig:
     #: An unseen robot's obstacle grows this fast (m/s), bounded below.
     stale_robot_growth_mps: float = 1.0
     max_stale_growth_m: float = 0.6
+    #: Unseen-robot guard.  A robot seen within ``unseen_guard_max_age_s``
+    #: but not for ``unseen_guard_after_s`` may have moved anywhere within
+    #: reach = min(unseen_robot_speed_mps * time unseen, unseen_guard_max_reach_m)
+    #: of its last position.  If the next ``unseen_guard_lookahead_s`` of
+    #: our route (plus stopping distance) would bring our footprint into that
+    #: area AND closer than we are now, translation stops and the robot turns
+    #: to look at the last known position (bounded wait: the memory window).
+    #: ``unseen_robot_speed_mps`` is an ASSUMPTION about other robots, not a
+    #: measurement: FRC robots can exceed 4 m/s; set it for the venue.
+    #: While escaping from inside the clearance margin, a differential rover
+    #: turns in place until within this angle of the escape leg.
+    escape_align_rad: float = 0.12
+    #: While stopped for no_route, turn in place toward the remembered robot
+    #: unseen longest (within this range) so it can be confirmed or cleared.
+    no_route_look: bool = True
+    no_route_look_range_m: float = 5.0
+    unseen_guard: bool = True
+    #: ...only for robots seen MOVING (>= crossing_min_robot_speed_mps)
+    #: within this long before they were last seen.  A robot last seen
+    #: parked keeps the planner's ordinary staleness growth instead: guarding
+    #: it made a rover passing a parked robot look back at it forever.
+    unseen_guard_recent_motion_s: float = 1.0
+    unseen_guard_after_s: float = 0.3
+    unseen_guard_max_age_s: float = 3.0
+    unseen_robot_speed_mps: float = 1.0
+    unseen_guard_max_reach_m: float = 1.2
+    unseen_guard_lookahead_s: float = 1.0
+    #: Stop turning once the last known position is within this angle of our
+    #: heading (inside a 70 degree camera's view with some margin).
+    unseen_look_half_angle_rad: float = 0.45
     #: Hard budgets.  Exceeding either fails the plan with a reason.
     max_plan_time_s: float = 0.020
     max_expansions: int = 40000
