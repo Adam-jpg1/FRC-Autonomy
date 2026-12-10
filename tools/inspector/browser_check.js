@@ -102,9 +102,10 @@ async function openAt(browser, url) {
       const ctx = document.getElementById("scene").getContext("2d"), dpr = devicePixelRatio || 1;
       const route = I.drawnRoute, P = I.P, hits = [], pose = I.pose, end = route[route.length - 1];
       for (let k = 0; k + 1 < route.length; k++) {
-        for (const u of [0.35, 0.5, 0.65]) {
+        for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) {
           const x = route[k][0] + (route[k + 1][0] - route[k][0]) * u, y = route[k][1] + (route[k + 1][1] - route[k][1]) * u;
-          if (Math.hypot(x - pose.x, y - pose.y) < 0.75 || Math.hypot(x - end[0], y - end[1]) < 0.4) continue;
+          // The rover's own 3D body hides the start of the ribbon in perspective.
+          if (Math.hypot(x - pose.x, y - pose.y) < 1.0 || Math.hypot(x - end[0], y - end[1]) < 0.4) continue;
           const q = P.pt(x, y); if (!q || q.x < 5 || q.y < 80 || q.x > innerWidth - 5 || q.y > innerHeight - 140) continue;
           const d = ctx.getImageData(Math.round(q.x * dpr), Math.round(q.y * dpr), 1, 1).data;
           hits.push(d[2] > 150 && d[2] > d[0] + 60);   // route blue (or its chevrons' blue surroundings)

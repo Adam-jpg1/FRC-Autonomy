@@ -96,3 +96,28 @@ Other tables: `VirtualControllerStatus` (requested / published / applied),
     avoided about a second early.
 14. **Live bridge** replays its recent history to a (re)connecting browser.
 
+## Tracker response and timing-aware crossing
+
+Details and measurements: `CROSSING.md`.
+
+- **Velocity estimate** (`world_model.velocity_estimator`, default
+  `"adaptive"`): line / knee / constant-acceleration model selection. After a
+  +2 → −2 m/s reversal, the estimate at +0.20 s is −2.00 m/s (was +0.90).
+  Stationary and steady estimates are unchanged. `"window"` restores the old
+  fit.
+- **Same-camera robot merge radius** 0.65 m (was 0.9 m) stops ID swaps when
+  two robots pass close together. Cross-camera merging is unchanged.
+- **New Track fields** `velocity_span_s`, `maneuver`, `velocity_sigma`
+  (additive).
+- **Timed crossing** (`navigation.crossing_mode`, default `"timed"`): moving
+  robots are compared with our own motion at the same instant. The rover
+  chooses between continue, yield (speed cap), detour and hold, with
+  hysteresis. `"swept"` restores the previous swept-obstacle behaviour.
+  Decision snapshots gain `navigation.crossing` and `crossing_mode`; obstacle
+  kind `"moving"` marks the near-term circles used for the safety check.
+- **Seen-empty clearing:** a robot track whose predicted position is inside
+  an object camera's view but undetected for 0.5 s is dropped.
+- **Rover robot memory:** the `rover_mono` profile keeps out-of-view robot
+  tracks for 6 s. A stale track's growth is capped so it never covers our own
+  position.
+

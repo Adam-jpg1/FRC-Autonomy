@@ -108,7 +108,7 @@
   <select id="speed" class="btn" title="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
   <div id="scrubwrap"><canvas id="ticks"></canvas><input type="range" id="scrub" min="0" max="0" value="0" aria-label="Timeline"></div>
   <select id="evkind" class="btn" title="Event type to jump to">
-    <option value="replan">Replans</option><option value="no_route">No-route stops</option><option value="pose">Pose dropouts</option><option value="stop">Any stop</option>
+    <option value="replan">Replans</option><option value="no_route">No-route stops</option><option value="pose">Pose dropouts</option><option value="stop">Any stop</option><option value="crossing">Crossing decisions</option>
   </select>
   <button class="btn" id="evprev" title="Previous event">◂</button>
   <button class="btn" id="evnext" title="Next event">▸</button>
@@ -244,7 +244,7 @@ function obstructionCause(i) {
   if (!best) return null;
   const t = (s.tracks || []).find(x => x.id === best.o.track_id);
   const sp = t && t.velocity_valid ? Math.hypot(t.vx, t.vy) : 0;
-  return { track: t, kind: best.o.kind, moving: sp > 0.12 || best.o.kind === "predicted", speed: sp };
+  return { track: t, kind: best.o.kind, moving: sp > 0.12, speed: sp };
 }
 /** Was the plan being followed created by an obstruction replan in the last 2.5 s? */
 function recentReroute(i) {
@@ -291,13 +291,22 @@ function describe(i) {
   } else if (m.hard_stop || m.stop_reason) {
     main = "Stopped · " + (m.stop_reason || "hard stop").replace(/_/g, " ");
     if (m.reason) subs.push(short(m.reason));
+  } else if (fol && sel && crossingStatus(s) && crossingStatus(s).main) {
+    const cs = crossingStatus(s); main = cs.main; if (cs.sub) subs.push(cs.sub);
+    subs.push(`to ${targetName(sel)} · ${num(fol.remaining_m, 1)} m`);
   } else if (fol && sel) {
     const d = num(fol.remaining_m, 1);
+    const cs = crossingStatus(s); if (cs && cs.sub) subs.push(cs.sub);
     const verb = sel.kind === "fuel_pocket" ? "Approaching" : "Driving to";
     const now = (n.replan_reason || "").startsWith("path_obstructed");
     const rr = now ? { cause: obstructionCause(i), age: 0 } : recentReroute(i);
+    if (rr && rr.cause && rr.cause.track) {
+      // describe the robot as it is NOW, not as it was when the replan happened
+      const cur = (s.tracks || []).find(x => x.id === rr.cause.track.id);
+      if (cur) rr.cause.moving = cur.velocity_valid && Math.hypot(cur.vx, cur.vy) > 0.12;
+    }
     if (rr) {
-      const what = rr.cause ? (rr.cause.moving ? "robot crossing ahead" : "robot on the route") : "route obstructed";
+      const what = rr.cause ? (rr.cause.moving ? "robot crossing ahead" : "robot stopped on the route") : "route obstructed";
       main = (rr.age > 0.05 ? "Rerouting · " : "Replanning · ") + what;
       subs.push(`${fol.phase === "turn_in_place" ? "turning toward new route to" : verb.toLowerCase()} ${targetName(sel)} · ${d} m`);
     } else if (fol.phase === "turn_in_place") main = `Turning toward ${targetName(sel)} · ${d} m`;
@@ -312,10 +321,10 @@ function describe(i) {
 }
 
 // ---------------------------------------------------------------- events (timeline)
-let EVENTS = { replan: [], no_route: [], pose: [], stop: [] };
+let EVENTS = { replan: [], no_route: [], pose: [], stop: [], crossing: [] };
 function buildEvents() {
-  EVENTS = { replan: [], no_route: [], pose: [], stop: [] };
-  let prevValid = true, prevStop = "";
+  EVENTS = { replan: [], no_route: [], pose: [], stop: [], crossing: [] };
+  let prevValid = true, prevStop = "", prevCross = "none";
   S.snaps.forEach((s, i) => {
     const n = nav(s), m = motionOf(s), rr = n.replan_reason || "";
     if (rr && rr !== "periodic" && rr !== "no_plan") EVENTS.replan.push(i);
@@ -326,6 +335,9 @@ function buildEvents() {
     if (st === "no_route" && prevStop !== "no_route") EVENTS.no_route.push(i);
     if (st && st !== prevStop && !["arrived", "hold"].includes(st)) EVENTS.stop.push(i);
     prevStop = st;
+    const cr = (n.crossing || {}).chosen || "none", crk = cr === "yield" ? cr + (n.crossing.speed_cap_mps ?? "") : cr;
+    if (crk !== prevCross && cr !== "none") EVENTS.crossing.push(i);
+    prevCross = crk;
   });
   drawTicks();
 }
@@ -336,7 +348,7 @@ function drawTicks() {
   const g = tc.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
   const N = Math.max(1, S.snaps.length - 1), pad = 8, w = r.width - 2 * pad;
   const put = (idx, col, h) => { g.fillStyle = col; for (const i of idx) g.fillRect(pad + w * i / N - 1, 12 - h, 2, h); };
-  put(EVENTS.replan, "#2f6fed", 6); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
+  put(EVENTS.crossing, "#7a828c", 4); put(EVENTS.replan, "#2f6fed", 6); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
 }
 
 // ---------------------------------------------------------------- projection
@@ -509,6 +521,7 @@ function render() {
   drawRoute(P, s);
   if (S.layers.inflation || motionOf(s).stop_reason === "no_route") drawInflation(P, s);
   const labels = [];
+  drawCrossing(P, s, labels);
   if (S.layers.rejected || S.layers.scores) drawCandidates(P, s, labels);
   // objects with height, far to near
   const objs = [];
@@ -526,6 +539,7 @@ function render() {
     else if (o.kind === "fuel") drawFuel(P, o.t, labels);
     else if (o.kind === "rover") drawRover(P, s, pose, labels);
   }
+  drawMeasured(P, s, labels);
   if (S.layers.truth && s.sim) drawTruth(P, s, labels);
   drawTargetLabel(P, s, labels);
   // labels last, nearest wins on overlap
@@ -749,7 +763,7 @@ function drawRobotTrack(P, s, t, labels) {
   if (t.observed_x !== undefined && Math.hypot(t.observed_x - t.x, t.observed_y - t.y) > 0.08) {
     fillPoly(groundPoly(P, circlePts(t.observed_x, t.observed_y, 0.06, 10)), "rgba(60,66,76,.65)");  // last measurement
   }
-  drawPrediction(P, t);
+  if (!crossingRobot(s, t.id)) drawPrediction(P, t);
   const sc = P.pt(t.x, t.y, st.seen ? 0.5 : 0.05);
   if (sc) {
     const who = confirmed ? `${t.alliance} ${t.role === "friendly" ? "teammate" : "opponent"}` : "robot · alliance unknown";
@@ -760,6 +774,92 @@ function drawRobotTrack(P, s, t, labels) {
     else if (nav(s).mode === "planner" && !avoided && (s.pose || {}).valid) extra += " · not avoided";
     labels.push({ x: sc.x, y: sc.y, text: who + extra, color: st.seen ? (accent || "#22262c") : "#6b727c", prio: st.seen ? 6 : 3 });
   }
+}
+// ---------------------------------------------------------------- crossing (timing-aware)
+const crossingOf = s => nav(s).crossing || null;
+const chosenOption = c => (c.chosen_index !== null && c.chosen_index !== undefined) ? (c.options || [])[c.chosen_index]
+  : (c.options || []).find(o => o.name === c.chosen);
+const crossingRobot = (s, id) => { const c = crossingOf(s); return c && (c.robots || []).find(r => r.track_id === id); };
+/** The crossing check's own view: each moving robot's measured point, its constant-velocity
+ *  prediction (what the planner compared against), and our predicted position at the SAME instants. */
+function drawCrossing(P, s, labels) {
+  const c = crossingOf(s); if (!c || !(s.pose || {}).valid) return;
+  const chosenOpt = chosenOption(c);
+  for (const r of c.robots || []) {
+    const pr = r.predicted || []; if (pr.length < 2) continue;
+    // dashed predicted path with time ticks
+    ctx.strokeStyle = "rgba(34,38,44,.75)"; ctx.lineWidth = 2.2; ctx.setLineDash([7, 5]); ctx.beginPath();
+    let started = false;
+    for (const q of pr) { const sc = P.pt(q[1], q[2]); if (!sc) continue; if (!started) { ctx.moveTo(sc.x, sc.y); started = true; } else ctx.lineTo(sc.x, sc.y); }
+    ctx.stroke(); ctx.setLineDash([]);
+    for (const q of pr) {
+      if (q[0] === 0 || Math.abs(q[0] * 2 - Math.round(q[0] * 2)) > 1e-6) continue;   // ticks every 0.5 s
+      fillPoly(groundPoly(P, circlePts(q[1], q[2], 0.045, 10)), "#22262c");
+      if (Math.abs(q[0] - Math.round(q[0])) < 1e-6) {
+        const sc = P.pt(q[1], q[2]); if (sc) labels.push({ x: sc.x + 22, y: sc.y + 30, text: `+${q[0].toFixed(0)} s`, color: "#3d434c", prio: 4, small: true });
+      }
+    }
+    const e = pr[pr.length - 1], b = pr[pr.length - 2], at = frameAt(e[1], e[2], Math.atan2(e[2] - b[2], e[1] - b[1]));
+    fillPoly(groundPoly(P, [at(0.16, 0), at(-0.02, 0.10), at(-0.02, -0.10)]), "#22262c");
+  }
+  // our predicted position at the same instants (blue ticks on the route)
+  for (const q of c.own_predicted || []) {
+    if (q[0] === 0 || Math.abs(q[0] * 2 - Math.round(q[0] * 2)) > 1e-6) continue;
+    fillPoly(groundPoly(P, circlePts(q[1], q[2], 0.05, 10)), "#ffffff", C.routeEdge, 2);
+  }
+  // the closest same-instant pair for the chosen option
+  if (chosenOpt && chosenOpt.robot_id !== null && chosenOpt.at_t_s !== null && chosenOpt.at_t_s <= (c.own_predicted || []).slice(-1).concat([[0]])[0][0] + 1e-6) {
+    const r = (c.robots || []).find(x => x.track_id === chosenOpt.robot_id), own = c.own_predicted || [];
+    const near = (arr, tt) => arr.reduce((a, q) => Math.abs(q[0] - tt) < Math.abs(a[0] - tt) ? q : a, arr[0]);
+    if (r && own.length && r.predicted && r.predicted.length) {
+      const qa = near(own, chosenOpt.at_t_s), qb = near(r.predicted, chosenOpt.at_t_s);
+      const sg = groundLine(P, [qa[1], qa[2]], [qb[1], qb[2]]);
+      if (sg) {
+        ctx.strokeStyle = "rgba(47,111,237,.85)"; ctx.lineWidth = 1.5; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(sg[0].x, sg[0].y); ctx.lineTo(sg[1].x, sg[1].y); ctx.stroke(); ctx.setLineDash([]);
+        labels.push({ x: (sg[0].x + sg[1].x) / 2, y: (sg[0].y + sg[1].y) / 2 + 26, text: `closest at +${num(chosenOpt.at_t_s, 1)} s · ${num(chosenOpt.min_clearance_m, 2)} m apart`, color: "#1f56c9", prio: 5 });
+      }
+    }
+  }
+}
+/** Drawn after the bodies so it is never hidden: the latest camera measurement each robot track is based on. */
+function drawMeasured(P, s, labels) {
+  if (!(s.pose || {}).valid) return;
+  for (const t of s.tracks || []) {
+    if (t.kind !== "robot" || t.observed_x === undefined) continue;
+    const sc = P.pt(t.observed_x, t.observed_y, 0.5); if (!sc) continue;
+    const top = P.pt(t.observed_x, t.observed_y, 0.0);
+    ctx.strokeStyle = "#22262c"; ctx.lineWidth = 1.5;
+    if (top) { ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(sc.x, sc.y); ctx.stroke(); }
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(sc.x, sc.y, 6, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#22262c"; ctx.beginPath(); ctx.arc(sc.x, sc.y, 2.5, 0, 7); ctx.fill();
+  }
+}
+/** Status text for the crossing decision, or null when it did not change what the rover does. */
+function crossingStatus(s) {
+  const c = crossingOf(s); if (!c || !c.chosen || c.chosen === "none") return null;
+  const opt = chosenOption(c) || {};
+  const rid = (c.options || []).map(o => o.robot_id).find(x => x !== null && x !== undefined);
+  const who = rid !== undefined ? `robot #${rid}` : "robot";
+  if (c.chosen === "yield") return { main: `Yielding · ${who} crossing ahead`, sub: `speed cap ${num(c.speed_cap_mps, 2)} m/s` };
+  if (c.chosen === "hold") return { main: `Holding · waiting for ${who} to pass`, sub: "translation stopped by the crossing check" };
+  if (c.chosen === "detour") return { main: `Detouring · around ${who}`, sub: opt.min_clearance_m !== undefined ? `predicted clearance ${num(opt.min_clearance_m, 2)} m` : "" };
+  if (c.chosen === "continue" && (c.robots || []).length) return { main: null, sub: `continuing clears ${who} by ${num(opt.min_clearance_m, 2)} m` };
+  return null;
+}
+function crossingDetails(s) {
+  const c = crossingOf(s);
+  if (!c) return `<div class="q">Crossing check</div><p class="muted">${nav(s).crossing_mode === "swept" ? "swept mode: moving robots are avoided as swept obstacles; no timing comparison" : "not evaluated this cycle"}</p>`;
+  const o = [`<div class="q">Crossing check · ${esc(c.mode)} · horizon ${num(c.horizon_s, 1)} s</div>`];
+  o.push(`<div class="kv"><div>Chosen</div><div><b>${esc(c.chosen)}</b> (${esc(c.transition || "")}, previous ${esc(c.previous || "–")})${c.speed_cap_mps !== null && c.speed_cap_mps !== undefined ? ` · speed cap ${num(c.speed_cap_mps, 2)} m/s` : ""}</div>
+    <div>Why</div><div>${esc(c.why || "")}${(chosenOption(c) || {}).feasible === false && c.transition === "kept" ? " <span class='muted'>(kept: still within the keep slack, so the maneuver does not flicker)</span>" : ""}</div><div>Switches so far</div><div>${c.switches ?? "–"}</div></div>`);
+  if ((c.robots || []).length) o.push(`<table><tr><th>moving robot</th><th>estimate x, y (m)</th><th>velocity</th><th>estimate age</th></tr>` + c.robots.map(r =>
+    `<tr><td>#${r.track_id}${r.maneuver ? " <span class='warn'>maneuvering</span>" : ""}</td><td class="mono">${num(r.x, 2)}, ${num(r.y, 2)}</td><td class="mono">${num(r.vx, 2)}, ${num(r.vy, 2)} m/s (${num(r.speed_mps, 2)})</td><td>${fmt(r.estimate_age_s, 2, " s")}</td></tr>`).join("") + `</table>`);
+  else o.push(`<p class="muted">No robot moving fast enough to need a timing check. Parked robots are planner obstacles.</p>`);
+  if ((c.options || []).length) o.push(`<table><tr><th>option</th><th>feasible</th><th>margin</th><th>clearance @ time</th><th>time to goal</th><th>stopped</th></tr>` + c.options.map(op =>
+    `<tr${op === chosenOption(c) ? " style='font-weight:600'" : ""}><td>${esc(op.name)}${op.speed_cap_mps !== null ? ` <span class="muted">${num(op.speed_cap_mps, 2)} m/s × ${num(op.cap_for_s, 1)} s</span>` : ""}</td><td>${op.feasible ? "<span class='ok'>yes</span>" : "<span class='warn'>no</span>"}</td><td>${fmt(op.min_margin_m, 2, " m")}</td><td>${fmt(op.min_clearance_m, 2, " m")}${op.at_t_s !== null ? ` @ +${num(op.at_t_s, 1)} s` : ""}${op.robot_id !== null ? ` <span class="muted">#${op.robot_id}</span>` : ""}</td><td>${fmt(op.time_to_goal_s, 1, " s")}</td><td>${fmt(op.stopped_s, 1, " s")}</td></tr>`).join("") + `</table>`);
+  o.push(`<p class="muted">Robots are predicted at constant velocity with uncertainty that grows with time; our motion follows the exact follower path with the configured acceleration, braking and turn limits. Margin = clearance − required separation at the same instant.</p>`);
+  return o.join("");
 }
 function drawTruth(P, s, labels) {
   const sim = s.sim, r = sim.robot_radius_m || 0.35;
@@ -870,6 +970,11 @@ function legend() {
     `<i style="background:${C.robotTop}"></i>robot (round: heading unknown)`,
     `<i style="background:${C.fuel}"></i>fuel${D.fuelAssumed ? " (size assumed)" : ""}`,
     `<i style="background:${C.structSide}"></i>mapped structure`];
+  const sn = S.snaps[S.index];
+  if (sn && crossingOf(sn) && (crossingOf(sn).robots || []).length)
+    parts.push(`<i style="background:repeating-linear-gradient(90deg,#22262c 0 4px,transparent 4px 7px)"></i>robot predicted (ticks 0.5 s)`,
+               `<i style="background:#fff;border:2px solid #22262c;border-radius:50%"></i>measured`,
+               `<i style="background:#fff;border:2px solid ${C.routeEdge};border-radius:50%"></i>us at the same instants`);
   if (S.layers.unseen) parts.push(`<i style="background:repeating-linear-gradient(135deg,#c7ccd2 0 1px,transparent 1px 4px)"></i>not in camera view`);
   let tail = ` · drive: <b>${esc(D.drive)}</b>`;
   if (g && !g.verified) tail += ` · <span class="warn">map ${esc(g.id)} unverified${g.synthetic ? " (synthetic)" : ""}</span>`;
@@ -919,6 +1024,7 @@ function details(i) {
   o.push(rej.length ? `<table><tr><th>candidate</th><th>desirability</th><th>reason</th></tr>` +
     rej.map(c2 => `<tr><td>${esc(c2.key)}</td><td>${fmt(c2.desirability, 3)}</td><td>${esc(c2.rejected || "lower score")}</td></tr>`).join("") + `</table>` : `<p class="muted">No alternatives this cycle.</p>`);
   if ((n.obstacles || []).length) o.push(`<div class="kv"><div>Planner obstacles</div><div>${n.obstacles.length} circles from ${[...new Set(n.obstacles.map(x => "track #" + x.track_id))].join(", ")} (${[...new Set(n.obstacles.map(x => x.kind))].join(", ")})</div></div>`);
+  o.push(crossingDetails(s));
   // 4. command chain
   o.push(`<div class="q">4 · Requested → published → acknowledged → measured</div>`);
   const ackCls = a.status === "acknowledged" ? "ok" : a.status === "stale" ? "bad" : a.status === "none" ? "warn" : "";

@@ -34,6 +34,7 @@ import itertools
 import logging
 import math
 from collections import deque
+from dataclasses import dataclass
 from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .alliance import is_obstacle, kind_for_class, role_for_hint
@@ -53,6 +54,7 @@ def merge_observations(
     observations: Sequence[FieldObservation],
     merge_distance_game_piece_m: float,
     merge_distance_robot_m: float,
+    merge_distance_robot_same_camera_m: Optional[float] = None,
 ) -> List[FieldObservation]:
     """Collapse observations of the same physical object into one.
 
@@ -66,6 +68,12 @@ def merge_observations(
     the merged confidence is the MAXIMUM rather than the sum: seeing the
     same ball twice does not make it more certainly a ball, it just gives
     a better position.
+
+    ``merge_distance_robot_same_camera_m`` (None = same as the cross-camera
+    radius) applies to two ROBOT detections from the SAME camera.  One camera
+    can see two bumper faces of one robot, which this still merges, but two
+    robots driving past each other are about one bumper width (0.8-0.9 m)
+    apart centre to centre and must stay two objects.
     """
     remaining = list(observations)
     merged: List[FieldObservation] = []
@@ -86,7 +94,8 @@ def merge_observations(
                     continue
                 if any(
                     math.hypot(candidate.x_field_m - member.x_field_m,
-                               candidate.y_field_m - member.y_field_m) <= radius
+                               candidate.y_field_m - member.y_field_m)
+                    <= _pair_radius(candidate, member, radius, merge_distance_robot_same_camera_m)
                     for member in group
                 ):
                     group.append(candidate)
@@ -94,6 +103,14 @@ def merge_observations(
                     changed = True
         merged.append(_combine(group))
     return merged
+
+
+def _pair_radius(a: FieldObservation, b: FieldObservation, radius: float,
+                 same_camera_robot: Optional[float]) -> float:
+    if (same_camera_robot is not None and _kind(a) == "robot"
+            and set(a.camera_id.split("+")) & set(b.camera_id.split("+"))):
+        return min(radius, same_camera_robot)
+    return radius
 
 
 def _kind(observation: FieldObservation) -> str:
@@ -175,6 +192,180 @@ def fit_velocity(
     return (vx, vy, True)
 
 
+def _line_fit(samples: Sequence[Tuple[float, float, float]]):
+    """Least-squares lines x(t), y(t).  Returns (vx, vy, x_end, y_end, residuals)
+    with the fitted position at the NEWEST sample time, or None if degenerate."""
+    n = len(samples)
+    mean_t = sum(s[0] for s in samples) / n
+    den = sum((s[0] - mean_t) ** 2 for s in samples)
+    if den <= 1e-12:
+        return None
+    mean_x = sum(s[1] for s in samples) / n
+    mean_y = sum(s[2] for s in samples) / n
+    vx = sum((s[0] - mean_t) * (s[1] - mean_x) for s in samples) / den
+    vy = sum((s[0] - mean_t) * (s[2] - mean_y) for s in samples) / den
+    residuals = [
+        (s[1] - (mean_x + vx * (s[0] - mean_t)), s[2] - (mean_y + vy * (s[0] - mean_t)))
+        for s in samples
+    ]
+    t_end = samples[-1][0]
+    return vx, vy, mean_x + vx * (t_end - mean_t), mean_y + vy * (t_end - mean_t), residuals
+
+
+@dataclass
+class VelocityFit:
+    vx: float = 0.0
+    vy: float = 0.0
+    valid: bool = False
+    #: Time span of the samples actually used.
+    span_s: float = 0.0
+    samples_used: int = 0
+    #: The full window was inconsistent and a shorter, newer one was used.
+    maneuver: bool = False
+    #: Fitted (lag-free) position at the newest sample; None if not valid.
+    x: Optional[float] = None
+    y: Optional[float] = None
+    #: Per-axis residual variance of the model that was used (a noise
+    #: sample for the online noise estimate); None if too few samples.
+    residual_var: Optional[float] = None
+    #: 1-sigma uncertainty of each velocity component (m/s), from the noise
+    #: level and the time spread of the samples used.
+    sigma_v: float = math.inf
+
+
+def _solve3(m, v):
+    """Solve a 3x3 linear system (Cramer); None if singular."""
+    def det(a):
+        return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+                - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+                + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+    d = det(m)
+    if abs(d) < 1e-15:
+        return None
+    out = []
+    for col in range(3):
+        a = [list(row) for row in m]
+        for r in range(3):
+            a[r][col] = v[r]
+        out.append(det(a) / d)
+    return out
+
+
+def _knee_fit(samples, k: int):
+    """Continuous two-segment fit with the velocity change at sample ``k``.
+
+    Model per axis: p(t) = a + b (t - tk) + c max(0, t - tk).  Returns
+    (rss, vx_after, vy_after, x_end, y_end) or None.
+    """
+    tk = samples[k][0]
+    rows = [(1.0, s[0] - tk, max(0.0, s[0] - tk)) for s in samples]
+    m = [[sum(r[i] * r[j] for r in rows) for j in range(3)] for i in range(3)]
+    coeffs = []
+    for axis in (1, 2):
+        v = [sum(r[i] * s[axis] for r, s in zip(rows, samples)) for i in range(3)]
+        c = _solve3(m, v)
+        if c is None:
+            return None
+        coeffs.append(c)
+    rss = 0.0
+    for r, s in zip(rows, samples):
+        for axis, c in zip((1, 2), coeffs):
+            e = s[axis] - (c[0] + c[1] * r[1] + c[2] * r[2])
+            rss += e * e
+    t_end = samples[-1][0] - tk
+    (ax, bx, cx), (ay, by, cy) = coeffs
+    return rss, bx + cx, by + cy, ax + (bx + cx) * t_end, ay + (by + cy) * t_end
+
+
+def _quad_fit(samples):
+    """Constant-acceleration fit per axis.  Returns (rss, vx_end, vy_end, x_end, y_end)."""
+    t_end = samples[-1][0]
+    rows = [(1.0, s[0] - t_end, (s[0] - t_end) ** 2) for s in samples]
+    m = [[sum(r[i] * r[j] for r in rows) for j in range(3)] for i in range(3)]
+    coeffs = []
+    for axis in (1, 2):
+        c = _solve3(m, [sum(r[i] * s[axis] for r, s in zip(rows, samples)) for i in range(3)])
+        if c is None:
+            return None
+        coeffs.append(c)
+    rss = sum((s[axis] - (c[0] + c[1] * r[1] + c[2] * r[2])) ** 2
+              for r, s in zip(rows, samples) for axis, c in zip((1, 2), coeffs))
+    # Evaluated at the NEWEST sample (t - t_end = 0): velocity = b, position = a.
+    return rss, coeffs[0][1], coeffs[1][1], coeffs[0][0], coeffs[1][0]
+
+
+def fit_velocity_adaptive(
+    samples: Sequence[Tuple[float, float, float]],
+    min_samples: int,
+    min_span_s: float,
+    max_speed_mps: float,
+    noise_m: float,
+    threshold: float = 16.0,
+    min_after: int = 2,
+) -> VelocityFit:
+    """Velocity that follows a brake or reversal instead of averaging over it.
+
+    Two models are fitted to the raw samples in the window:
+
+    1. one constant velocity (a straight line per axis),
+    2. a velocity CHANGE at one of the sample times (a continuous bent
+       line; every sample time with at least ``min_after`` newer samples is
+       tried and the best kept) -- a sudden brake, reversal or collision,
+    3. constant acceleration (a parabola) -- a gradual brake or speed-up.
+
+    If model 2 or 3 reduces the squared residual by more than ``threshold``
+    times the measurement variance ``noise_m**2``, the robot maneuvered and
+    the reported velocity is the better of the two models' velocity at the
+    newest sample.  Otherwise the
+    straight-line fit over the whole window is used, exactly as for a
+    parked or steadily moving robot.  ``threshold`` 16 is a false-alarm
+    rate around 1e-3 per update for correctly-set ``noise_m``.
+
+    The returned position is the fitted value at the newest sample: it has
+    no smoothing lag.
+    """
+    fit = VelocityFit()
+    need = max(min_samples, 2)
+    if len(samples) < need:
+        return fit
+    span = samples[-1][0] - samples[0][0]
+    if span < min_span_s or span <= 0.0:
+        return fit
+    line = _line_fit(samples)
+    if line is None:
+        return fit
+    vx, vy, x_end, y_end, residuals = line
+    rss1 = sum(rx * rx + ry * ry for rx, ry in residuals)
+    used, maneuver = len(samples), False
+    n = len(samples)
+    rss_used, params = rss1, 2
+    sigma2 = max(noise_m, 1e-4) ** 2
+    if rss1 / sigma2 > threshold and len(samples) >= 2 + min_after:
+        best = None
+        for k in range(1, len(samples) - min_after):
+            knee = _knee_fit(samples, k)
+            if knee is not None and (best is None or knee[0] < best[1][0]):
+                best = (k, knee)
+        quad = _quad_fit(samples) if len(samples) >= 4 else None
+        if quad is not None and (best is None or quad[0] < best[1][0]):
+            best = (0, quad)
+        if best is not None and (rss1 - best[1][0]) / sigma2 > threshold:
+            k, (rss_used, vx, vy, x_end, y_end) = best
+            used, maneuver, params = len(samples) - k, True, 3
+    speed = math.hypot(vx, vy)
+    if not math.isfinite(speed) or speed > max_speed_mps:
+        return fit
+    first = samples[len(samples) - used][0]
+    residual_var = rss_used / (2.0 * (n - params)) if n - params >= 4 else None
+    used_samples = samples[len(samples) - used:]
+    mean_t = sum(s_[0] for s_ in used_samples) / used
+    spread = sum((s_[0] - mean_t) ** 2 for s_ in used_samples)
+    var = max(sigma2, residual_var or 0.0)
+    sigma_v = math.sqrt(var / spread) if spread > 1e-12 else math.inf
+    return VelocityFit(vx, vy, True, samples[-1][0] - first, used, maneuver, x_end, y_end,
+                       residual_var, sigma_v)
+
+
 # ---------------------------------------------------------------------------
 # The world model
 # ---------------------------------------------------------------------------
@@ -198,6 +389,13 @@ class WorldModel:
         self.cfg = cfg
         self.field_map = field_map
         self._states: Dict[int, _TrackState] = {}
+        #: Online estimate of per-axis observation noise VARIANCE for robots,
+        #: from the residuals of the best-fitting motion model.  Only ever
+        #: RAISES the noise used by the maneuver test above the configured
+        #: value: a camera noisier than configured must not turn noise into
+        #: phantom maneuvers.
+        self._robot_noise_var: Optional[float] = None
+        self._robot_noise_n = 0
         self._next_id = itertools.count(1)
         #: Our alliance.  None == never told (legacy callers): a robot's role
         #: then follows its latest observation, as in v1.
@@ -297,6 +495,15 @@ class WorldModel:
             return TrackFreshness.AGING
         return TrackFreshness.EXPIRED
 
+    @property
+    def robot_noise_m(self) -> float:
+        """Noise used by the robot maneuver test: configured, or the online
+        estimate if that is larger."""
+        configured = self.cfg.measurement_noise_robot_m
+        if self._robot_noise_var is None:
+            return configured
+        return max(configured, math.sqrt(self._robot_noise_var))
+
     # -- update ------------------------------------------------------------
 
     def update(self, observations: Sequence[FieldObservation], now: float) -> None:
@@ -309,6 +516,7 @@ class WorldModel:
             self._filter_to_field(self._drop_late(observations)),
             self.cfg.merge_distance_game_piece_m,
             self.cfg.merge_distance_robot_m,
+            self.cfg.merge_distance_robot_same_camera_m,
         )
         assignments, unmatched = self._associate(merged, now)
 
@@ -475,13 +683,40 @@ class WorldModel:
         while state.samples and state.samples[0][0] < cutoff:
             state.samples.popleft()
 
-        vx, vy, valid = fit_velocity(
-            list(state.samples),
-            self.cfg.velocity_min_samples,
-            self.cfg.velocity_min_span_s,
-            self._max_speed(track.role),
+        cfg = self.cfg
+        if cfg.velocity_estimator == "window":
+            vx, vy, valid = fit_velocity(
+                list(state.samples), cfg.velocity_min_samples, cfg.velocity_min_span_s,
+                self._max_speed(track.role),
+            )
+            track.vx, track.vy, track.velocity_valid = vx, vy, valid
+            track.velocity_span_s = (state.samples[-1][0] - state.samples[0][0]) if valid else 0.0
+            track.maneuver = False
+            return
+        if track.role is ObjectRole.GAME_PIECE:
+            noise = cfg.measurement_noise_game_piece_m
+        else:
+            noise = self.robot_noise_m
+        fit = fit_velocity_adaptive(
+            list(state.samples), cfg.velocity_min_samples, cfg.velocity_min_span_s,
+            self._max_speed(track.role), noise, cfg.maneuver_threshold,
         )
-        track.vx, track.vy, track.velocity_valid = vx, vy, valid
+        track.vx, track.vy, track.velocity_valid = fit.vx, fit.vy, fit.valid
+        track.velocity_span_s, track.maneuver = fit.span_s, fit.maneuver
+        track.velocity_sigma = fit.sigma_v if fit.valid else math.inf
+        if track.kind == "robot" and fit.residual_var is not None:
+            # Slow EWMA (~100 updates); a few-sample fit over-fits, so
+            # correct the best-of-models selection bias upward a little.
+            sample = 1.15 * fit.residual_var
+            self._robot_noise_n += 1
+            gain = max(0.01, 1.0 / self._robot_noise_n)  # running mean, then EWMA
+            prev = self._robot_noise_var
+            self._robot_noise_var = sample if prev is None else prev + gain * (sample - prev)
+        if fit.valid and track.kind == "robot":
+            # The fitted line at the newest sample is the position estimate:
+            # it has no smoothing lag, so predictions start from where the
+            # robot IS, not where the EMA thinks it was.
+            track.x, track.y = fit.x, fit.y
 
     def _add_vote(self, track: Track, observation: FieldObservation) -> None:
         if track.kind != "robot":
@@ -520,6 +755,33 @@ class WorldModel:
             return 0.0
         return max(0.0, track.confidence * (1.0 - staleness / expire_limit))
 
+    def clear_seen_empty(self, views: Sequence[Tuple[float, float, float, float]], now: float) -> List[int]:
+        """Delete robot tracks whose predicted position is in view but unseen.
+
+        ``views``: (camera x, camera y, heading, horizontal FOV) in field
+        coordinates for every camera that produced a frame this cycle.
+        Returns the deleted track IDs.
+        """
+        cfg = self.cfg
+        if cfg.clear_in_view_after_s is None or not views:
+            return []
+        margin = math.radians(cfg.view_clear_edge_margin_deg)
+        deleted = []
+        for track_id, state in list(self._states.items()):
+            track = state.track
+            if track.kind != "robot" or now - track.last_seen < cfg.clear_in_view_after_s:
+                continue
+            px, py = track.predict(now, cfg.max_prediction_horizon_s)
+            for cx, cy, heading, hfov in views:
+                rng = math.hypot(px - cx, py - cy)
+                bearing = abs(math.atan2(math.sin(math.atan2(py - cy, px - cx) - heading),
+                                         math.cos(math.atan2(py - cy, px - cx) - heading)))
+                if 0.5 <= rng <= cfg.view_clear_range_m and bearing <= hfov / 2.0 - margin:
+                    del self._states[track_id]
+                    deleted.append(track_id)
+                    break
+        return deleted
+
     def _expire(self, now: float) -> None:
         expired = [
             track_id
@@ -540,4 +802,4 @@ class WorldModel:
         self._states.clear()
 
 
-__all__ = ["WorldModel", "fit_velocity", "merge_observations"]
+__all__ = ["VelocityFit", "WorldModel", "fit_velocity", "fit_velocity_adaptive", "merge_observations"]

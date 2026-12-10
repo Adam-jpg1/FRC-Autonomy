@@ -467,6 +467,14 @@ class Track:
     last_frame: Tuple[str, int] = ("", -1)
     #: Observations dropped because they were older than ``last_seen``.
     late_observations: int = 0
+    #: Time span of the samples the velocity was fitted over (seconds).  A
+    #: short span right after a long one means a maneuver was detected.
+    velocity_span_s: float = 0.0
+    #: True when the adaptive estimator cut the history because the older
+    #: samples no longer fit one straight line (braking, reversing, turning).
+    maneuver: bool = False
+    #: 1-sigma uncertainty of each velocity component, m/s (inf = unknown).
+    velocity_sigma: float = math.inf
 
     def staleness(self, now: float) -> float:
         return now - self.last_seen

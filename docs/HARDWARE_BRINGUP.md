@@ -41,6 +41,9 @@ Profiles (`--profile` on `run.py` and every script, or `FRC_PROFILE=`):
 | 20 | Possession sensor and mechanism bindings | `MechanismConfig` | real sensor key + buttons; actuation stays OFF until both exist | needed to score | needed to score |
 | 21 | Verified field geometry before autonomous driving | `verified: true` in the field JSON (after measuring), or `navigation.allow_unverified_geometry` for simulation only | until then the final command is forced to zero with `geometry_unverified` / `no_field_geometry`; read-only views still work | needed | needed |
 | 22 | Ramp / bump crossing speed | `navigation.terrain_crossing_speed_mps = {"bump": <m/s>}` plus a `terrain` zone in the field JSON | drive the rover over the bump at increasing speed on a tether; record the highest safe speed. **No value = impassable** (the planner routes around or reports `no_route`) | if the area has one | needed (REBUILT bumps) |
+| 23 | Robot detection position noise (σ, m) at typical range | `world_model.measurement_noise_robot_m` (0.05 assumed) | park a robot at tape-measured spots 1–5 m away, record 30 s of `Perception/viz` tracks, take the standard deviation | needed | needed |
+| 24 | Reliable robot detection range | `world_model.view_clear_range_m` (5.0 assumed) | walk a robot away until detections drop out | needed | needed |
+| 25 | Timed-crossing planning time on the Jetson | `navigation.planning_deadline_s` | run `crossing_scenarios.py` on the Jetson; read p95 / max and missed deadlines | needed | needed |
 
 ## 2. Mono camera: preview and calibration
 

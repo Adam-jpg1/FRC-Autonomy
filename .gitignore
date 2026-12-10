@@ -36,3 +36,6 @@ dataset/
 
 # Offline demo output
 demo_output/
+
+# Crossing scenario output
+crossing_output/

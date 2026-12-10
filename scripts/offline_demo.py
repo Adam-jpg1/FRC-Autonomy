@@ -367,7 +367,11 @@ def check(result: dict) -> list:
         if not plan or plan["plan_id"] in seen_plans:
             continue
         seen_plans.add(plan["plan_id"])
-        obstacles = [CircleObstacle(o["x"], o["y"], o["radius_m"]) for o in s["navigation"]["obstacles"]]
+        # "moving" circles are robots the timing-aware crossing check handles
+        # at the SAME instant (navigation.crossing_mode "timed"); the route
+        # is deliberately not inflated around where they are now.
+        obstacles = [CircleObstacle(o["x"], o["y"], o["radius_m"]) for o in s["navigation"]["obstacles"]
+                     if o.get("kind") != "moving"]
         path = [tuple(p) for p in plan["path"]]
         clear = min(planner.segment_clearance(a, b, obstacles) for a, b in zip(path, path[1:])) \
             if len(path) > 1 else math.inf

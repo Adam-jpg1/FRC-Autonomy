@@ -488,6 +488,12 @@ class WorldModelConfig:
     #: distance are treated as one object (cross-camera de-duplication).
     merge_distance_game_piece_m: float = 0.40
     merge_distance_robot_m: float = 0.90
+    #: Two ROBOT detections from the SAME camera merge only within this
+    #: distance (two bumper faces of one robot).  Two robots passing each
+    #: other are ~0.8-0.9 m apart centre to centre; merging them at 0.90 made
+    #: two robots one track.  UNVERIFIED DEFAULT: check against footage of
+    #: one robot seen corner-on (two bumper boxes) at your mounting height.
+    merge_distance_robot_same_camera_m: float = 0.65
 
     #: Gate for associating an observation with an existing track.
     gate_game_piece_m: float = 0.60
@@ -505,6 +511,24 @@ class WorldModelConfig:
     velocity_min_span_s: float = 0.15
     max_speed_game_piece_mps: float = 6.0
     max_speed_robot_mps: float = 6.0
+    #: "adaptive" (default): a straight-line fit over the window UNLESS a
+    #: line that bends at one sample (a velocity change) explains the samples
+    #: significantly better, judged against the measurement noise below; then
+    #: the velocity after the bend is used.  Steady motion keeps the full
+    #: low-noise window; a brake or reversal is followed within a few samples.
+    #: "window": the previous fixed-window fit, kept for comparison.
+    velocity_estimator: str = "adaptive"
+    #: 1-sigma position noise of ONE field observation, per axis, metres.
+    #: UNVERIFIED DEFAULT -- measure it: park a robot, record its track for
+    #: 10 s at the ranges you care about, take the per-axis standard
+    #: deviation.  Too small => the estimator treats noise as maneuvers and
+    #: velocity gets noisier; too large => it reacts to maneuvers later.
+    measurement_noise_robot_m: float = 0.05
+    measurement_noise_game_piece_m: float = 0.05
+    #: Required drop in squared residual (in units of noise variance) before
+    #: a velocity change is accepted.  Higher = fewer false maneuvers on a
+    #: steady robot, later reaction to a real one.
+    maneuver_threshold: float = 16.0
 
     # -- Aging -------------------------------------------------------------
     #: An observation must be seen this many times before it is reported.
@@ -515,6 +539,18 @@ class WorldModelConfig:
     #: Track is deleted above this staleness.
     expire_timeout_game_piece_s: float = 2.0
     expire_timeout_robot_s: float = 1.5
+    #: "Seen empty": a ROBOT track whose predicted position is clearly inside
+    #: a camera's view (bearing at least ``view_clear_edge_margin_deg`` inside
+    #: the edge, range below ``view_clear_range_m``) and that camera produced
+    #: a frame, but no detection has matched it for this long, is deleted.
+    #: Out of every view, it lives for ``expire_timeout_robot_s``.  Lets a
+    #: narrow-camera robot remember a robot it has turned away from, without
+    #: keeping ghosts in space it can see.  None disables.
+    clear_in_view_after_s: Optional[float] = 0.5
+    #: Range out to which the detector reliably sees a robot.  UNVERIFIED
+    #: DEFAULT: measure the detection range of a bumper with your camera.
+    view_clear_range_m: float = 5.0
+    view_clear_edge_margin_deg: float = 5.0
     #: Confidence decays linearly to zero across the expire timeout.
     #: Tracks below this confidence are not reported to navigation.
     min_report_confidence: float = 0.15
@@ -683,6 +719,48 @@ class NavigationConfig:
     diff_turn_in_place_rad: float = math.radians(35.0)
     #: Keep this much free distance ahead beyond the stopping distance.
     stopping_buffer_m: float = 0.15
+
+    # -- Timing-aware crossing (see crossing.py) ------------------------------
+    #: "timed" (default): a MOVING robot is checked against our predicted
+    #: position at the SAME future instants; we continue, slow briefly,
+    #: detour or hold.  "swept": the previous behaviour, kept for comparison
+    #: -- the robot's predicted positions become static circles the route
+    #: must avoid, whenever we would get there.
+    crossing_mode: str = "timed"
+    #: Robots slower than this are stationary obstacles for the route planner.
+    crossing_min_robot_speed_mps: float = 0.20
+    #: ...and so are robots whose speed is within this many standard
+    #: deviations of zero (a far, parked robot's range noise looks like motion).
+    crossing_speed_sigmas: float = 2.5
+    #: After a yield or hold, continuing must be clear by this much MORE than
+    #: the margin before we resume (deadband against flip-flopping).
+    crossing_resume_margin_m: float = 0.15
+    #: The CURRENT maneuver stays chosen while its margin is above minus this
+    #: (still clear of contact by margin - slack), so estimate noise near the
+    #: threshold does not flip the decision every cycle.
+    crossing_keep_slack_m: float = 0.10
+    #: A robot estimate older than this is not extrapolated; the planner
+    #: treats it as a (growing) stale obstacle instead.
+    crossing_max_track_age_s: float = 1.0
+    #: How far ahead both motions are compared, and the step.
+    crossing_horizon_s: float = 4.0
+    crossing_dt_s: float = 0.05
+    #: Required edge-to-edge distance at the closest instant (on top of both
+    #: footprints).  Defaults to the planner's safety margin.
+    crossing_margin_m: float = 0.35
+    #: The other robot's position uncertainty grows this fast with
+    #: prediction time (doubled while its track reports a maneuver), capped.
+    crossing_uncertainty_mps: float = 0.10
+    crossing_max_uncertainty_m: float = 0.30
+    #: Yield options: speed caps (fractions of max_speed_mps) and durations;
+    #: the shortest clear duration of each cap is considered.
+    crossing_yield_speed_fractions: Tuple[float, ...] = (0.5, 0.25, 0.0)
+    crossing_yield_durations_s: Tuple[float, ...] = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)
+    #: Option cost = estimated time to the end of the route + these.
+    crossing_stop_penalty: float = 0.5      # per second spent stopped
+    crossing_detour_penalty_s: float = 0.75  # a new route has its own risks
+    #: Seconds of predicted motion recorded for the display.
+    crossing_display_s: float = 2.0
 
 
 # ===========================================================================
@@ -972,6 +1050,11 @@ def _profile_rover_mono() -> AppConfig:
     # time.  Stationary fuel is remembered longer.  TUNE on the real rover.
     cfg.world_model.expire_timeout_game_piece_s = 6.0
     cfg.navigation.target_memory_s = 6.0
+    # The same for ROBOTS: turning to drive around a robot takes it out of a
+    # 70-degree view; forgetting it after 1.5 s made the rover turn back into
+    # it.  A robot seen-empty in view is still cleared after 0.5 s
+    # (world_model.clear_in_view_after_s).  TUNE on the real rover.
+    cfg.world_model.expire_timeout_robot_s = 6.0
     return cfg
 
 

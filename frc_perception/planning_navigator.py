@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .config import NavigationConfig
+from .crossing import CrossingEvaluator, moving_robots
 from .field_geometry import FieldGeometry, NamedPose
 from .follower import FollowCommand, make_follower, stopping_speed
 from .geometry import wrap_angle
@@ -139,6 +140,12 @@ class PlanningNavigator:
         self.replans: Dict[str, int] = {}
         self.last_route_hysteresis: Optional[Dict[str, Any]] = None
         self._obstruction_replan_time = -math.inf
+        #: Timing-aware crossing (crossing_mode "timed"); None == "swept".
+        if cfg.crossing_mode not in ("timed", "swept"):
+            raise ValueError(f"navigation.crossing_mode must be 'timed' or 'swept', got {cfg.crossing_mode!r}")
+        self.crossing: Optional[CrossingEvaluator] = (
+            CrossingEvaluator(cfg) if cfg.crossing_mode == "timed" else None)
+        self._robot_tracks: Sequence[Track] = ()
 
     # -- goal control --------------------------------------------------------
 
@@ -178,6 +185,8 @@ class PlanningNavigator:
         # ---- RULE 1: no valid pose => no translation. Stays first. ----
         if not pose_estimate.valid:
             self.active = None
+            if self.crossing is not None:
+                self.crossing.reset()
             omega = (
                 self.cfg.search_rotation_radps
                 if self.cfg.allow_search_rotation_when_pose_invalid else 0.0
@@ -191,11 +200,22 @@ class PlanningNavigator:
 
         if self.hold:
             self.active = None
+            if self.crossing is not None:
+                self.crossing.reset()
             return self._emit(decision, DesiredMotion.stopped(f"holding: {self.hold}", "hold"), now)
 
         pose = pose_estimate.pose
-        obstacles = self.obstacles(robot_tracks, now)
-        decision["obstacles"] = [o.__dict__ for o in obstacles]
+        self._robot_tracks = robot_tracks
+        timed = self.crossing is not None
+        # In "timed" mode a MOVING robot is not a static wall for the route
+        # planner: the crossing check compares positions at the same instant.
+        obstacles = self.obstacles(robot_tracks, now, exclude_moving=timed, own=(pose.x, pose.y))
+        # The last-resort stopping-distance check still sees every robot
+        # where it is now.
+        moving_now = self.moving_now(robot_tracks, now) if timed else []
+        safety_obstacles = list(obstacles) + moving_now
+        decision["obstacles"] = [o.__dict__ for o in obstacles + moving_now]
+        decision["crossing_mode"] = self.cfg.crossing_mode
 
         candidates = self._candidates(pose, fuel_tracks)
         self._remember_target(candidates, now)
@@ -225,6 +245,31 @@ class PlanningNavigator:
         face = (selected.x, selected.y) if selected.kind == "fuel_pocket" else None
         follow = self.follower.command(pose, active.path, selected.tolerance_m, selected.final_heading, face)
         decision["follower"] = _follow_dict(follow)
+        crossing_cap: Optional[float] = None
+        crossing = None
+        if self.crossing is not None and follow.phase != "arrived":
+            crossing = self.crossing.evaluate(
+                pose, follow.path or active.path, math.hypot(*self._last_cmd[:2]), robot_tracks, now,
+                lambda: self._detour_path(pose, selected, obstacles, robot_tracks, now))
+            decision["crossing"] = crossing.record
+            if crossing.action == "detour" and crossing.detour_path:
+                if True:  # a NEW detour route (the evaluator only returns one then)
+                    # Adopt the detour as THE plan: the follower, the record and
+                    # the display all use this exact path from now on.
+                    result = PlanResult(True, list(crossing.detour_path), reason="crossing_detour",
+                                        length_m=path_length(crossing.detour_path))
+                    self.active = ActivePlan(self._next_plan_id, selected, list(crossing.detour_path), now, result)
+                    self._next_plan_id += 1
+                    self._last_plan_time = now
+                    self.replans["crossing_detour"] = self.replans.get("crossing_detour", 0) + 1
+                    decision["replan_reason"] = "crossing_detour"
+                    active = self.active
+                    decision["plan"] = self._plan_dict(active)
+                    follow = self.follower.command(pose, active.path, selected.tolerance_m,
+                                                   selected.final_heading, face)
+                    decision["follower"] = _follow_dict(follow)
+            elif crossing.action in ("yield", "hold"):
+                crossing_cap = crossing.speed_cap_mps
 
         if follow.phase == "arrived":
             arrived = DesiredMotion.stopped(f"arrived at {selected.kind} {selected.key}", "arrived")
@@ -234,7 +279,7 @@ class PlanningNavigator:
             arrived.confidence = pose_estimate.quality
             return self._emit(decision, arrived, now)
 
-        vx, vy, omega = self._limit(follow, pose, obstacles, dt)
+        vx, vy, omega = self._limit(follow, pose, safety_obstacles, dt, crossing_cap)
         if vx is None:
             stop = DesiredMotion.stopped(
                 "obstacle inside stopping distance; stopping and replanning", "imminent_collision")
@@ -249,6 +294,8 @@ class PlanningNavigator:
                   f"{self.drive_profile}]")
         if replan_reason:
             reason += f" (replanned: {replan_reason})"
+        if crossing is not None and crossing.action in ("yield", "hold", "detour"):
+            reason += f" [crossing: {crossing.action} -- {crossing.reason}]"
         motion = DesiredMotion(
             vx, vy, omega, reason=reason, target=(selected.x, selected.y),
             confidence=pose_estimate.quality, field_relative=follow.field_relative,
@@ -262,15 +309,36 @@ class PlanningNavigator:
 
     # -- obstacles -----------------------------------------------------------
 
-    def obstacles(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
-        """Every robot, grown for staleness and swept along its prediction."""
+    def obstacles(self, robot_tracks: Sequence[Track], now: float,
+                  exclude_moving: bool = False, own: Optional[Point] = None) -> List[CircleObstacle]:
+        """Every robot, grown for staleness and swept along its prediction.
+
+        ``exclude_moving``: leave out robots the timing-aware crossing check
+        handles (moving, fresh estimate) -- see :mod:`crossing`.
+
+        ``own``: our position.  Staleness growth ("it may have moved") is
+        capped so the circle never grows into the clearance we need where we
+        stand: a robot that had moved into us would be in contact, not
+        hidden.  Without the cap, a robot that left a narrow camera's view
+        while we turned to drive around it grew until every route was
+        ``start_in_collision`` or ``path_obstructed`` at our own position.
+        """
         cfg = self.cfg
         circles: List[CircleObstacle] = []
+        skip = {r.track_id for r in moving_robots(cfg, robot_tracks, now)} if exclude_moving else set()
         for track in robot_tracks:
+            if track.track_id in skip:
+                continue
             staleness = max(0.0, now - track.last_seen)
             growth = min(staleness * cfg.stale_robot_growth_mps, cfg.max_stale_growth_m)
-            radius = cfg.opponent_radius_m + growth
             x, y = track.x, track.y
+            if own is not None and growth > 0.0:
+                # Never grow into the clearance we need where we stand now:
+                # otherwise our own position "obstructs" every route.
+                room = (math.hypot(own[0] - x, own[1] - y) - cfg.opponent_radius_m
+                        - cfg.own_robot_radius_m - cfg.safety_margin_m)
+                growth = max(0.0, min(growth, room))
+            radius = cfg.opponent_radius_m + growth
             kind = "stale" if growth > 0.05 else "observed"
             if track.velocity_valid:
                 # Bring the track to the present (bounded), then sweep forward.
@@ -283,6 +351,26 @@ class PlanningNavigator:
                     circles.append(CircleObstacle(
                         x + track.vx * t, y + track.vy * t, radius, track.track_id, "predicted"))
         return circles
+
+    def moving_now(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
+        """Moving robots at their current estimated position (no sweep)."""
+        out = []
+        for r in moving_robots(self.cfg, robot_tracks, now):
+            x, y = r.at(now)
+            out.append(CircleObstacle(x, y, r.radius_m, r.track_id, "moving"))
+        return out
+
+    def _detour_path(self, pose, target, obstacles, robot_tracks, now) -> Optional[List[Point]]:
+        """A route that avoids the moving robots' swept positions (the old,
+        time-unaware rule) -- a candidate the crossing check then times."""
+        swept = list(obstacles) + [o for o in self.obstacles(robot_tracks, now)
+                                   if o.track_id in {r.track_id for r in moving_robots(self.cfg, robot_tracks, now)}]
+        result = self.planner.plan((pose.x, pose.y), (target.x, target.y), swept,
+                                   goal_tolerance_m=target.tolerance_m, max_expansions=self.cfg.max_expansions,
+                                   deadline_s=self.cfg.max_plan_time_s)
+        self.plans_total += 1
+        self.plan_times_s.append(result.plan_time_s)
+        return list(result.path) if result.ok else None
 
     # -- candidates ----------------------------------------------------------
 
@@ -484,13 +572,17 @@ class PlanningNavigator:
             current_left = path_length([(pose.x, pose.y)] + list(rest[1:])) if len(rest) > 1 else 0.0
             new_len = best_result.length_m
             committed = now - self._obstruction_replan_time < cfg.route_commit_after_obstruction_s
+            crossing_detour = self.crossing is not None and self.crossing.maneuver == "detour"
+            if crossing_detour:
+                committed = True
             if committed or new_len > current_left - cfg.route_switch_margin_m:
                 # The current route is still clear and the new one is not
                 # clearly shorter: keep following the same path (same plan id).
                 self.last_route_hysteresis = {
                     "kept_plan_id": self.active.plan_id, "current_left_m": round(current_left, 3),
                     "candidate_m": round(new_len, 3), "margin_m": cfg.route_switch_margin_m,
-                    "why": ("committed after obstruction" if committed else "new route not clearly shorter"),
+                    "why": ("keeping the crossing detour while the robot is still moving" if crossing_detour
+                            else "committed after obstruction" if committed else "new route not clearly shorter"),
                 }
                 best.selected = True
                 for c in candidates:
@@ -507,6 +599,8 @@ class PlanningNavigator:
             self._target_seen = now
         self.active = ActivePlan(self._next_plan_id, best, list(best_result.path), now, best_result)
         self._next_plan_id += 1
+        if self.crossing is not None and self.crossing.maneuver == "detour":
+            self.crossing.maneuver = "continue"  # a new route replaces the detour
         if replan_reason.startswith("path_obstructed"):
             self._obstruction_replan_time = now
         return best, replan_reason
@@ -607,10 +701,21 @@ class PlanningNavigator:
                 best = info
         return best
 
-    def _limit(self, follow: FollowCommand, pose, obstacles, dt: float):
-        """Acceleration + stopping-distance limits.  (None, ...) == stop now."""
+    def _limit(self, follow: FollowCommand, pose, obstacles, dt: float,
+               speed_cap: Optional[float] = None):
+        """Acceleration + stopping-distance limits.  (None, ...) == stop now.
+
+        ``speed_cap`` (crossing yield/hold) is reached at the braking limit,
+        like any other slowdown, so the command matches what the crossing
+        check assumed.
+        """
         cfg = self.cfg
         vx, vy, omega = follow.vx, follow.vy, follow.omega
+        if speed_cap is not None:
+            speed = math.hypot(vx, vy)
+            if speed > speed_cap:
+                k = speed_cap / speed if speed > 1e-9 else 0.0
+                vx, vy = vx * k, vy * k
         terrain = self.terrain_cap(pose, follow.path, math.hypot(*self._last_cmd[:2]))
         self.last_terrain = terrain
         if terrain is not None:
@@ -696,6 +801,8 @@ class PlanningNavigator:
             "cycle_plan_ms_max": times[-1] * 1000.0 if times else None,
             "deadline_s": self.cfg.planning_deadline_s, "deadline_misses": self.deadline_misses,
             "replans": dict(self.replans),
+            "crossing_mode": self.cfg.crossing_mode,
+            "crossing_switches": None if self.crossing is None else self.crossing.switches,
         }
 
 

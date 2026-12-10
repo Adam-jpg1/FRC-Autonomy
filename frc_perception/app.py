@@ -163,6 +163,9 @@ class PerceptionApp:
         self.repeated_tag_frames = 0
         self._last_tag_frame: Dict[str, Any] = {}
         self._last_frames: Dict[str, Any] = {}
+        self._viewed_cameras: set = set()
+        #: Robot tracks deleted because their position was in view but empty.
+        self.cleared_seen_empty = 0
         self.last_feedback: Optional[Dict[str, Any]] = None
         self.last_motion: Optional[DesiredMotion] = None
         #: Optional, evaluation-only ground truth supplied by a simulator.
@@ -325,6 +328,8 @@ class PerceptionApp:
         robot_observations = self._stage(
             "ranging", lambda: self._range_results(inference_results, moment), []
         ) or []
+        # Cameras that actually looked this cycle ("seen empty" clearing).
+        self._viewed_cameras = {r.camera_id for r in inference_results}
         self._update_detector_stats()
 
         self._stage(
@@ -564,6 +569,20 @@ class PerceptionApp:
                 projected_with_pose=(pose.x, pose.y, pose.theta),
             ))
         self.world.update(field_observations, now)
+        pose = pose_estimate.pose
+        views = []
+        for cam in self.cfg.cameras:
+            if not cam.enabled or not getattr(cam, "use_for_objects", True):
+                continue
+            if cam.name not in getattr(self, "_viewed_cameras", set()) and not self.synthetic_observations:
+                continue
+            if cam.yaw_deg is None:
+                continue  # unmeasured mount: we do not know where it looks
+            yaw = math.radians(cam.yaw_deg)
+            cx = pose.x + cam.mount_x_m * math.cos(pose.theta) - cam.mount_y_m * math.sin(pose.theta)
+            cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
+            views.append((cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg)))
+        self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now))
 
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.

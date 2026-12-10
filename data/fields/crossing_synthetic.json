@@ -1,0 +1,18 @@
+{
+  "schema": "frc-field-geometry/1",
+  "id": "crossing-synthetic-v1",
+  "name": "SYNTHETIC open practice area for the crossing scenarios (offline testing only)",
+  "synthetic": true,
+  "verified": false,
+  "source": {
+    "origin": "Made up for scripts/crossing_scenarios.py: an empty 8 x 5 m area so a robot can cross the rover's lane completely. NOT a measurement of any real room or field.",
+    "replace_with": "Tape-measure your practice area (docs/FIELD_DATA.md)."
+  },
+  "field": {"length_m": 8.0, "width_m": 5.0},
+  "obstacles": [],
+  "poses": {
+    "start": {"x": 0.8, "y": 2.5, "theta_deg": 0.0, "tolerance_m": 0.15},
+    "goal": {"x": 7.2, "y": 2.5, "theta_deg": 0.0, "tolerance_m": 0.15}
+  },
+  "todo": ["Every number here is synthetic."]
+}
