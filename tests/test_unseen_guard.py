@@ -344,3 +344,33 @@ def test_obstacle_inside_stopping_distance_still_hard_stops_with_the_risk_guard(
     m = n.plan(est(4.12, 2.2, 0.0, 0.02), [], [robot(4.9, 2.2, last_seen=0.02, vx=0.0)], 0.02)
     assert math.hypot(m.vx_mps, m.vy_mps) < 1e-9, m
     assert m.stop_reason in ("imminent_collision", "no_route", "crossing_hold"), m
+
+
+def test_a_look_that_ends_without_a_detection_still_counts_for_that_place():
+    # Stress-suite finding (degraded:all, final seed 302 of the shove/lost-robot
+    # round): with detections dropped, the rover faced a parked robot's spot for
+    # the full 0.5 s without re-detecting it, so the look ended WITHOUT recording
+    # the place.  The robot then came back under a NEW track id, dropped out of
+    # view again, and the rover looked again: nine looks and a timeout.
+    # A completed look is now remembered by place as well as by id.
+    n, cfg = nav()
+    state = {"looks_done": 0, "was_looking": False, "tid": 1, "seen": -0.5, "redetect_until": None}
+    n_pose = [(4.1, 2.2, 0.0)]
+
+    def robots(t):
+        looking = n._look is not None
+        if state["was_looking"] and not looking:
+            # the look finished with NO detection (dropped frames); the robot
+            # is re-detected a moment later under a new id, then lost again
+            state["looks_done"] += 1
+            state["tid"] += 1
+            state["redetect_until"] = t + 0.3
+        state["was_looking"] = looking
+        if state["redetect_until"] is not None and t <= state["redetect_until"]:
+            state["seen"] = t
+        tr = robot(5.2, 1.5, last_seen=state["seen"], vx=0.0)
+        tr.track_id = state["tid"]
+        return [tr]
+    rec = drive_until(n, robots, 5.0, pose_out=n_pose)
+    episodes = sum(1 for a, b in zip(rec, rec[1:]) if b[6] == "unseen_robot" and a[6] != "unseen_robot")
+    assert episodes == 1, episodes

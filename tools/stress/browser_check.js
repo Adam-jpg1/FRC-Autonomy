@@ -93,8 +93,10 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
   }
 
   // ---------------------------------------------------------------- compare page: shared clock
-  const cmp = results_json.gallery.find(c => c.compare && c.case === "three_futures:reverses") || results_json.gallery.find(c => c.compare);
-  await page.goto("file://" + cmp.compare);
+  // vs a5251f2 when that baseline ran this round, else vs the previous commit (B)
+  const cmpOf = c => c.compare || c.compare_prev;
+  const cmp = results_json.gallery.find(c => cmpOf(c) && c.case === "three_futures:reverses") || results_json.gallery.find(c => cmpOf(c));
+  await page.goto("file://" + cmpOf(cmp));
   await page.waitForFunction(() => window.__compare && window.__compare.L && window.__compare.R, null, { timeout: 20000 });
   const align = [];
   for (const t of [1.0, 4.0, 7.5, 12.0]) {
@@ -119,7 +121,7 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
   // ---------------------------------------------------------------- "Why are we still stopped?"
   const focus = results_json.focus || [];
   const trap = focus.find(f => f.case === "trap:top_opens");
-  // C's replay of the same 3.9 s restart (B's 5d1924c records do not carry the stopping envelope)
+  // this checkout's replay of the trap restart (its records carry the stopping envelope)
   const trapB = (results_json.gallery.find(c => c.case === "trap:top_opens") || { runs: {} }).runs["current"];
   if (trapB && trapB.replay) {
     const why = (trapB.events || []).filter(e => e.kind === "why_stopped" && e.why && e.why.open_t !== null);
@@ -158,7 +160,11 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
       jumps: [...document.querySelectorAll("#ev option")].map(o => o.textContent).filter(t => t.startsWith("★")),
       names: [document.getElementById("lname").textContent, document.getElementById("rname").textContent] }));
     check("before/after: both panes at the same simulation time", Math.abs(st.L - 5.0) < 0.021 && Math.abs(st.R - 5.0) < 0.021, st);
-    check("before/after: labelled before (B) / after (C) with a 'first different decision' jump", /before/.test(st.names[0]) && /after/.test(st.names[1]) && st.jumps.some(j => /first different decision/.test(j)), st);
+    // a 'first different decision' jump exists exactly when B and C diverge in this case
+    const diverges = sl.b_vs_c_first_diff_t !== null && sl.b_vs_c_first_diff_t !== undefined;
+    check("before/after: labelled before (B) / after (C); 'first different decision' jump present iff B and C diverge",
+          /before/.test(st.names[0]) && /after/.test(st.names[1]) && st.jumps.some(j => /first different decision/.test(j)) === diverges,
+          Object.assign({ diverges }, st));
     const wp = [];
     for (const f of page.frames().filter(f => f !== page.mainFrame()))
       wp.push(await f.evaluate(() => !!(window.__inspector && document.getElementById("whypanel").classList.contains("on"))));
@@ -184,7 +190,54 @@ const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); 
         ["physical outcome", "observability", "planner response"].every(k => gs.heads.includes(k)), gs.heads);
   check("gallery: hesitation study + paired-by-seed table + 'every pair where C is worse'",
         /Hesitation study/.test(gs.text) && /Paired by case and seed/.test(gs.text) && /Every pair where C is worse/.test(gs.text));
-  check("gallery: isolation check reports B == C with only the lost-robot response switched back", /identical cycle for cycle/.test(gs.text));
+  if (results_json.isolation)
+    check("gallery: isolation check reports B == C with only the lost-robot response switched back", /identical cycle for cycle/.test(gs.text));
+
+  // ---------------------------------------------------------------- shove recovery: Field view, three outlines, event jumps
+  const shove = (results_json.gallery.find(c => c.case === "shove:skid_large") || { runs: {} }).runs["current"];
+  if (shove && shove.replay) {
+    await page.goto("file://" + shove.replay + "#view=field");
+    await ready();
+    const ev = await page.evaluate(() => [...document.querySelectorAll("#evkind option")].map(o => o.value));
+    const need = ["shove", "first_tag_evidence", "recovery_entry", "correction_accepted", "new_route", "resumed_drive"];
+    check("shove: every recovery milestone is a jump target", need.every(k => ev.includes(k)), need.filter(k => !ev.includes(k)));
+    const at = {};
+    for (const k of need) {
+      at[k] = await page.evaluate(k => {
+        const I = window.__inspector, sel = document.getElementById("evkind");
+        sel.value = k; I.go ? I.go(0) : I.seekTime(0); document.getElementById("evnext").click();
+        const s = I.S.snaps[I.S.index], p = s.pose || {}, rec = p.recovery || {};
+        const ax = (s.command || {}).published || (s.command || {}).axes || null;
+        return { i: I.S.index, t: I.timeAt(I.S.index), view: I.S.view, poses: I.S.layers.poses, state: rec.state || null,
+                 odo: !!rec.odometry_only, truth: !!(s.sim && s.sim.rover), ax };
+      }, k);
+    }
+    check("shove: jumping to a milestone stays in Field view and turns the pose outlines on",
+          need.every(k => at[k].view === "field" && at[k].poses), need.map(k => [k, at[k].view, at[k].poses]));
+    const order = need.map(k => at[k].t);
+    check("shove: milestones in causal order (shove <= evidence <= recovery <= accepted <= new route <= resumed)",
+          order.every((t, j) => t !== null && (j === 0 || t >= order[j - 1] - 1e-9)), order);
+    check("shove: the record at recovery entry carries the odometry-only pose and the labelled SIM truth",
+          at.recovery_entry.state === "recovering" && at.recovery_entry.odo && at.recovery_entry.truth, at.recovery_entry);
+    // every record while recovering publishes zero translation
+    const rec = await page.evaluate(() => {
+      const bad = [];
+      let n = 0;
+      for (const s of window.__inspector.S.snaps) {
+        const r = ((s.pose || {}).recovery || {}).state;
+        if (r !== "recovering") continue;
+        n++;
+        const pub = ((s.command || {}).published) || {};
+        const v = [pub.left_x, pub.left_y].map(x => Math.abs(x || 0));
+        if (v.some(x => x > 1e-9)) bad.push([s.cycle, pub]);
+      }
+      return { n, bad: bad.slice(0, 3) };
+    });
+    check("shove: published translation axes are zero in every recovering record", rec.n > 0 && rec.bad.length === 0, rec);
+    await page.evaluate(() => { const sel = document.getElementById("evkind"); sel.value = "correction_accepted"; window.__inspector.seekTime(0); document.getElementById("evnext").click(); });
+    await page.waitForTimeout(200);
+    if (shots) await page.screenshot({ path: path.join(shots, "shove_field_correction.png") });
+  } else check("shove: shove:skid_large replay exists", false);
 
   check("no JavaScript errors on any page", errors.length === 0, errors.slice(0, 3));
   await browser.close();

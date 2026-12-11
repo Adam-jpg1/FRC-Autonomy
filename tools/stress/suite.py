@@ -224,14 +224,19 @@ def paired(evs: List[Dict[str, Any]]) -> Dict[str, Any]:
     rows = []
     for case, seed, split in keys:
         m = {k: paired_metrics(by.get((impl, case, seed))) for k, impl in ABC.items()}
-        if any(v is None for v in m.values()):
+        if m["B"] is None or m["C"] is None:
             continue
+        # A (a5251f2) is optional: a round that compares only against B still pairs.
         rows.append({"case": case, "seed": seed, "split": split, **m,
-                     "C_worse_than_B": worse(m["B"], m["C"]), "C_worse_than_A": worse(m["A"], m["C"]),
+                     "C_worse_than_B": worse(m["B"], m["C"]),
+                     "C_worse_than_A": worse(m["A"], m["C"]) if m["A"] else None,
                      "C_better_than_B": worse(m["C"], m["B"])})
     def summ(sel):
         out = {"pairs": len(sel)}
         for k in ("A", "B", "C"):
+            if any(r[k] is None for r in sel):
+                out[k] = None
+                continue
             ts = [r[k]["time_to_score_s"] for r in sel if r[k]["time_to_score_s"] is not None]
             out[k] = {"contacts": sum(r[k]["contacts"] or 0 for r in sel),
                       "runs_with_contact": sum(1 for r in sel if r[k]["contacts"]),
@@ -247,11 +252,11 @@ def paired(evs: List[Dict[str, Any]]) -> Dict[str, Any]:
                 if r["B"]["time_to_score_s"] is not None and r["C"]["time_to_score_s"] is not None]
         out["C_minus_B_time_to_score_s"] = {"samples": len(both), "median": _r(median([c - b for b, c in both])) if both else None}
         both = [(r["A"]["time_to_score_s"], r["C"]["time_to_score_s"]) for r in sel
-                if r["A"]["time_to_score_s"] is not None and r["C"]["time_to_score_s"] is not None]
+                if r["A"] and r["A"]["time_to_score_s"] is not None and r["C"]["time_to_score_s"] is not None]
         out["C_minus_A_time_to_score_s"] = {"samples": len(both), "median": _r(median([c - b for b, c in both])) if both else None}
         out["C_worse_than_B"] = sum(1 for r in sel if r["C_worse_than_B"])
         out["C_better_than_B"] = sum(1 for r in sel if r["C_better_than_B"])
-        out["C_worse_than_A"] = sum(1 for r in sel if r["C_worse_than_A"])
+        out["C_worse_than_A"] = sum(1 for r in sel if r["C_worse_than_A"]) if out.get("A") else None
         return out
     splits = sorted({r["split"] for r in rows})
     return {"rows": rows, "summary": {sp: summ([r for r in rows if r["split"] == sp]) for sp in splits},
@@ -533,6 +538,9 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
     for sp, a in (pr.get("summary") or {}).items():
         for k in ("A", "B", "C"):
             x = a[k]
+            if x is None:
+                prow.append(f"<tr><td>{E(sp)}</td><td>{k} {E(ABC[k])}</td><td colspan=9 class=muted>not run this round</td></tr>")
+                continue
             prow.append(f"<tr><td>{E(sp)}</td><td>{k} {E(ABC[k])}</td><td>{a['pairs']}</td><td>{x['contacts']} ({x['runs_with_contact']} runs)</td>"
                         f"<td>{x['timeouts']}</td><td>{_fmt(x['median_time_to_score_s'])} <span class=muted>n={x['score_time_samples']}</span></td>"
                         f"<td>{x['looks']} / {x['unnecessary_looks']}</td><td>{_fmt(x['stopped_after_feasible_s'], 1)}</td>"
@@ -540,9 +548,9 @@ def gallery_page(out: str, results: Dict[str, Any]) -> str:
         prow.append(f"<tr><td colspan=11 class=muted>{E(sp)}: C − B time to score median {_fmt(a['C_minus_B_time_to_score_s']['median'])} s "
                     f"(n={a['C_minus_B_time_to_score_s']['samples']}); C − A {_fmt(a['C_minus_A_time_to_score_s']['median'])} s "
                     f"(n={a['C_minus_A_time_to_score_s']['samples']}); C worse than B in {a['C_worse_than_B']} pairs, better in {a['C_better_than_B']}; "
-                    f"C worse than A in {a['C_worse_than_A']}</td></tr>")
+                    f"C worse than A in {_fmt(a['C_worse_than_A']) if a.get('A') else 'not run'}</td></tr>")
     wrows = "".join(f"<tr><td>{E(r['split'])}</td><td>{E(r['case'])}</td><td>{r['seed']}</td><td class=bad>{E('; '.join(r['C_worse_than_B']) or '–')}</td>"
-                    f"<td class=bad>{E('; '.join(r['C_worse_than_A']) or '–')}</td></tr>"
+                    f"<td class=bad>{E('; '.join(r['C_worse_than_A'] or []) or '–')}</td></tr>"
                     for r in pr.get("rows", []) if r["C_worse_than_B"] or r["C_worse_than_A"])
     summ = results["summary"]
     rows = []
@@ -592,13 +600,13 @@ Generated {E(meta['generated'])} on {E(meta['platform'])} · current = {E(meta['
 <h2>Start here</h2><div class=hls>{''.join(hl)}</div>
 <h2>Gallery (seed {SC.REGRESSION_SEEDS[0]})</h2><div class=grid>{''.join(cards)}</div>
 <h2>Hesitation study: A = {E(BASE)}, B = {E(PREV)}, C = current</h2>
-<div class=note>Same actor scripts and seeds. B and C differ only in how the rover responds to a robot it has lost sight of
-(stop-and-look in B; risk to our own maneuver in C); a run of C with that one setting switched back (stop_look@current)
-reproduces B cycle for cycle. Each cell: min clearance · time to score · stop-to-look maneuvers (unnecessary in hindsight) ·
+<div class=note>Same actor scripts and seeds. B is the commit this round started from; C is this checkout, which changes
+shove recovery, the response to lost and parked robots, and traffic checks while turning or holding (docs/CHANGES.md).
+B and C therefore differ in more than one behaviour. Each cell: min clearance · time to score · stop-to-look maneuvers (unnecessary in hindsight) ·
 time still stopped after a route was physically open (hindsight).</div>
 <table class=wide><tr><th>case</th><th>A</th><th>B</th><th>C</th><th></th></tr>{''.join(fsec)}</table>
-<div class=note>Isolation check (B vs C with only the lost-robot response switched back), {len((results.get('isolation') or {}).get('rows', []))} runs:
-{'<b class=ok>identical cycle for cycle</b>' if (results.get('isolation') or {}).get('all_identical') else '<b class=bad>NOT identical: see results.json isolation</b>'}</div>
+{"" if not results.get('isolation') else f"""<div class=note>Isolation check (5d1924c vs this checkout with only the lost-robot response switched back), {len(results['isolation'].get('rows', []))} runs:
+{'<b class=ok>identical cycle for cycle</b>' if results['isolation'].get('all_identical') else '<b class=bad>NOT identical: see results.json isolation</b>'}</div>"""}
 <h2>Paired by case and seed (A / B / C)</h2>
 <div class=note>{E(str((pr.get('definitions') or {}).get('worse', '')))}. Unnecessary look: {E(str((pr.get('definitions') or {}).get('unnecessary look', '')))}.
 Final seeds {SC.FINAL_SEEDS} are reserved and appear here only when the suite is run with --final.</div>

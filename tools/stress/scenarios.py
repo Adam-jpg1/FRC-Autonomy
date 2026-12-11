@@ -24,9 +24,11 @@ REGRESSION_SEEDS = (1, 2, 3)
 HELDOUT_SEEDS = (101, 102, 103)
 #: reserved for ONE final, untouched evaluation after tuning is finished
 #: (``python -m tools.stress.suite --final``); never used while developing.
-#: 201-203 were consumed by the 0993e0c round; these are fresh.
-FINAL_SEEDS = (301, 302, 303)
-USED_FINAL_SEEDS = (201, 202, 203)
+#: 201-203 were consumed by the 0993e0c round; 301-303 by the shove/lost-robot
+#: round (a look-loop bug was found and fixed on seed 302 after they were run).
+#: These are fresh.
+FINAL_SEEDS = (401, 402, 403)
+USED_FINAL_SEEDS = (201, 202, 203, 301, 302, 303)
 
 
 @dataclass

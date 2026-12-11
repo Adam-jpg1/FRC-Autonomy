@@ -241,7 +241,11 @@ stress replays add event jumps and the pinned-prediction comparison.
 * A robot last seen PARKED is guarded as starting from rest
   (`unseen_guard_parked`). One look that finds it still parked releases it
   for `unseen_guard_parked_recheck_s` (6 s). This is matched by PLACE, so a
-  re-detection under a new track id does not restart the look loop.
+  re-detection under a new track id does not restart the look loop. The
+  place is remembered however the look ends: re-detected, faced for 0.5 s
+  with no detection, or aged out. Before that fix, dropped detections caused
+  nine looks and a timeout (`degraded:all` seed 302, preserved in
+  `benchmarks/failing_replays.json`).
   **Changed requirement:** `test_a_robot_last_seen_parked_does_not_trigger_repeated_looks`
   now allows one look and forbids repeats. Previously, parked robots were
   ignored, and `parked_lost:toward` hit a robot that drove into our lane

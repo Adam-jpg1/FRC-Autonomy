@@ -598,6 +598,7 @@ class PlanningNavigator:
                 # loop restarted with ids 2, 3, 4 for the same parked robot).
                 self._parked_ok[track.track_id] = (track.x, track.y, now)
             if track is None or unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
+                self._remember_look_place(now)
                 self._look = None
             else:
                 bearing = _bearing(pose, track.x, track.y)
@@ -606,6 +607,7 @@ class PlanningNavigator:
                         self._look["facing_since"] = now
                     elif now - self._look["facing_since"] >= 0.5:
                         self._looked[track.track_id] = track.last_seen
+                        self._remember_look_place(now)
                         self._look = None
                         track = None
                 if track is not None:
@@ -713,6 +715,18 @@ class PlanningNavigator:
                         f"stopping envelope within {worst_info['worst_margin_m']:.2f} m of where it could be; "
                         "no clear detour"))
         return rec
+
+    def _remember_look_place(self, now: float) -> None:
+        """A look just ended, however it ended (re-detected, faced the spot
+        for 0.5 s without a detection, or the track aged out).  Remember the
+        PLACE: the robot can come back under a new track id after dropped
+        detections, and looking again there would loop (stress degraded:all,
+        final seed 302 of the shove/lost-robot round: nine looks and a
+        timeout).  A robot that comes back MOVING is still guarded: kind
+        "moving" is checked before this memory."""
+        look = self._look or {}
+        if look.get("xy") is not None:
+            self._parked_ok[("looked", look.get("track_id"))] = (look["xy"][0], look["xy"][1], now)
 
     def _looked_parked_here(self, track, now: float) -> bool:
         """Did a look within ``unseen_guard_parked_recheck_s`` find a parked

@@ -161,5 +161,31 @@
    "behaviour_fingerprint_sha256": "1983aef91a6efc037c9c3ec4cbd805c1d445c25b46bb139aa94fcca21506ffa8",
    "regenerate": "python -m tools.stress.suite --case 'occlusion_v1:sep=0.65,angle=90,rel=0.6,turn=1,r=0.35,scale=1' --seed 1 --impl 'current@5d1924c' --open"
   }
+ ],
+ "found_on_ae0b231": [
+  {
+   "bug": "look_loop_new_track_id",
+   "case": "degraded:all",
+   "seed": 302,
+   "implementation": "commit ae0b231 (this round's checkpoint)",
+   "what": "With dropped detections, a parked robot came back under a new track id after each look. A look that ended without re-detecting it (faced the spot for 0.5 s, or the track aged out) recorded only the old id, not the place, so the next loss started a new look: nine looks from 7.4 s to 25.9 s and a timeout. Found on a FINAL seed, so seeds 301-303 are spent and the untouched check moved to 401-403.",
+   "focused_test": "tests/test_unseen_guard.py::test_a_look_that_ends_without_a_detection_still_counts_for_that_place",
+   "metrics_at_ae0b231": {
+    "outcome": "timeout",
+    "contacts": 0,
+    "min_clearance_m": 0.751,
+    "looks": 9
+   },
+   "metrics_after_fix": {
+    "outcome": "done",
+    "contacts": 0,
+    "min_clearance_m": 0.726,
+    "done_at_s": 21.78
+   },
+   "behaviour_fingerprint_sha256": "2848c28886a2a71d6aa899f2e686d0b50eb0757c36193b3f6876e1381a96fe23",
+   "regenerate": "git worktree add ../frc-ae0b231 ae0b231 && STRESS_PREV_ROOT=../frc-ae0b231 python -m tools.stress.suite --case 'degraded:all' --seed 302 --impl 'current@0993e0c' --out stress_output/failing_replays/look_loop_new_track_id --open",
+   "regenerate_note": "STRESS_PREV_ROOT points the 'current@0993e0c' slot at the ae0b231 worktree; the label in the replay then reads current@0993e0c.",
+   "local_copy": "stress_output/failing_replays/look_loop_new_track_id/runs/current_0993e0c/degraded_all@s302/replay.html"
+  }
  ]
 }

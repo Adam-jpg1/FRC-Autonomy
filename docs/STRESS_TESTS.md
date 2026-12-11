@@ -30,6 +30,9 @@ published, or even acknowledged, command is not evidence that a rover moved.
 | plus behaviour/geometry sweeps | `python -m tools.stress.suite --full` |
 | rerun one exact case and open its replay | `python -m tools.stress.suite --case 'three_futures:reverses' --seed 1 --open` |
 | the same case on the a5251f2 baseline | add `--impl 'timed@a5251f2'` (or `'swept@a5251f2'`) |
+| the same case on the previous commit | add `--impl 'current@0993e0c'` |
+| this round's comparison (B vs C, all seeds) | `python -m tools.stress.suite --impls current,current@0993e0c --full --final` |
+| real-clock planning-time pass (this machine, not the Jetson) | `python -m tools.stress.suite --timing --no-open` |
 | record the baseline (once, before changing behaviour) | `python -m tools.stress.suite --record-baseline` |
 | re-score recorded baseline runs with the current evaluator | `python -m tools.stress.suite --reevaluate-baseline` |
 | the final, untouched seeds (once, after tuning) | `python -m tools.stress.suite --final --out stress_output_final` |
@@ -44,8 +47,9 @@ next to the checkout (`../frc-baseline-a5251f2`, created automatically).
 |---|---|---|
 | `swept@a5251f2` | commit a5251f2 | `crossing_mode = "swept"` (pre-a5251f2 behaviour) |
 | `timed@a5251f2` | commit a5251f2 | timed (the reviewed baseline) |
-| `current@5d1924c` (B) | commit 5d1924c | timed + stop-and-look for lost robots |
-| `current` (C) | this checkout | timed + risk-conditional response to lost robots |
+| `current@5d1924c` | commit 5d1924c | timed + stop-and-look for lost robots (B of the hesitation round) |
+| `current@0993e0c` (B, this round) | commit 0993e0c | timed + risk-conditional response to lost robots |
+| `current` (C) | this checkout | adds shove recovery, one look per parked lost robot, reachable viewpoints, hold/turn traffic guard |
 | `stop_look@current` | this checkout with `unseen_guard_policy = "stop_look"` | isolation check only |
 
 All three get identical actor scripts and identical counter-based noise
@@ -61,8 +65,13 @@ point of a closed-loop comparison.
   separately. (The 5d1924c held-out results were visible before this round of
   tuning; they are kept and reported, but the final seeds below are the
   untouched check.)
-* Final seeds `201, 202, 203`: reserved; run once, after tuning, with
-  `--final`. Never used while developing.
+* Final seeds: reserved; run once, after tuning, with `--final`. Never used
+  while developing. `201–203` were spent in the 0993e0c round. `301–303`
+  were spent in the shove/lost-robot round: running them exposed a look loop
+  (`degraded:all` seed 302, a timeout), which was then fixed, so they no
+  longer count as untouched. The current untouched seeds are `401–403`.
+* Disclosure: `crowded_fuel:geom` held-out seed 101 was used as a tuning
+  target in the shove/lost-robot round, because the request named it.
 * Sweeps: `crowded_fuel:geom` (fuel and actor positions jittered by seed),
   the occlusion grid (separation 0.6/0.65/0.7/0.8/0.9/1.1 m around the
   0.65 m same-camera merge threshold × crossing angle × relative speed ×
