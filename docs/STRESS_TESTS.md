@@ -182,7 +182,133 @@ crossing code. Changing those cannot change how they are judged.
 All numbers: SIMULATION on synthetic maps with synthetic detections, x86_64
 container (4 CPUs, Python 3.13). Decisions run on frozen clocks (see
 "Determinism" below), so these results do not depend on machine load.
-Previous results (5d1924c and earlier) are in the git history of this file.
+Older results are in the git history of this file.
+
+### This round: 0993e0c (B) → current (C)
+
+Shove recovery, one look per parked lost robot (remembered by place),
+reachable viewpoints, and the hold/turn traffic guard. 690 runs per
+implementation: 34 gallery cases on regression seeds 1–3, held-out seeds
+101–103 and fresh final seeds 401–403, plus 64 sweep cases on seeds 1–3 and
+101–103. B and C get identical actor scripts and seeded noise, and each rover
+sees only what its own camera can see. B and C differ in several behaviours,
+so this is a before/after comparison, not an isolation test.
+
+Reproduce: `python -m tools.stress.suite --impls current,current@0993e0c --full --final`
+
+| split | pairs | impl | runs w/ contact (contacts) | timeouts | median time to score (n) | looks / unnecessary (hindsight) | stopped after route open (s) | worst clearance (m) | deadline misses |
+|---|---|---|---|---|---|---|---|---|---|
+| regression | 102 | B | 17 (17) | 1 | 11.0 (101) | 21 / 13 | 46.4 | -0.695 | 106 |
+| regression | 102 | C | 11 (11) | 0 | 11.7 (102) | 43 / 36 | 17.92 | -0.673 | 327 |
+| regression | | C vs B | C worse in 29 pairs, better in 20; median C − B time to score 0.0 s (n=101) | | | | | | |
+| heldout | 102 | B | 17 (17) | 0 | 10.8 (102) | 16 / 9 | 61.12 | -0.695 | 68 |
+| heldout | 102 | C | 12 (12) | 0 | 11.4 (102) | 24 / 20 | 23.94 | -0.672 | 383 |
+| heldout | | C vs B | C worse in 25 pairs, better in 24; median C − B time to score 0.0 s (n=102) | | | | | | |
+| final | 102 | B | 17 (17) | 0 | 10.74 (102) | 20 / 13 | 56.32 | -0.695 | 73 |
+| final | 102 | C | 11 (11) | 0 | 11.15 (102) | 31 / 31 | 26.14 | -0.617 | 420 |
+| final | | C vs B | C worse in 31 pairs, better in 17; median C − B time to score 0.0 s (n=102) | | | | | | |
+| sweeps | 384 | B | 2 (2) | 0 | 7.7 (384) | 20 / 12 | 126.86 | -0.457 | 64 |
+| sweeps | 384 | C | 1 (1) | 1 | 7.7 (383) | 21 / 15 | 138.98 | -0.527 | 96 |
+| sweeps | | C vs B | C worse in 31 pairs, better in 11; median C − B time to score 0.0 s (n=383) | | | | | | |
+
+"Unnecessary" looks are judged in hindsight against the TRUE robot motion: a
+look counts as unnecessary if continuing would have kept 0.10 m. The metric
+overcounts against C. In `parked_lost:toward`, every look is classed
+unnecessary, yet B, which never looked, hit the robot on all 9 seeds.
+"Deadline misses" in this table are planning cycles over the 20 ms budget
+while 4 simulations share 4 CPUs. See the real-clock pass below.
+
+**Per case (regression + held-out + final seeds, 9 runs each):**
+
+| case | seeds | B contacts | C contacts | B worst clr | C worst clr | B median score (s) | C median score (s) | C looks | C worse/better pairs |
+|---|---|---|---|---|---|---|---|---|---|
+| blind_side:lost_never_reacquired | 9 | 9 | 9 | -0.673 | -0.673 | 10.7 | 10.7 | 0 | 0/0 |
+| blind_side:never_seen_passes | 9 | 0 | 0 | 2.334 | 2.334 | 10.0 | 10.0 | 0 | 0/0 |
+| blind_side:reacquired | 9 | 2 | 2 | -0.566 | -0.566 | 12.6 | 12.6 | 0 | 0/0 |
+| blind_side:side_entry | 9 | 0 | 0 | 0.61 | 0.61 | 11.6 | 11.6 | 0 | 0/0 |
+| blind_side:side_unavoidable | 9 | 9 | 9 | -0.258 | -0.258 | 10.0 | 10.0 | 0 | 0/0 |
+| crowded_fuel:base | 9 | 1 | 1 | -0.18 | -0.181 | 20.5 | 23.9 | 18 | 7/7 |
+| degraded:all | 9 | 0 | 0 | 0.509 | 0.457 | 16.7 | 16.8 | 10 | 4/1 |
+| occlusion:sep=0.65,angle=0,rel=0,turn=0,r=0.35,scale=1 | 9 | 0 | 0 | 1.634 | 1.633 | 4.0 | 4.0 | 0 | 1/0 |
+| occlusion:sep=0.8,angle=90,rel=0.6,turn=1,r=0.35,scale=1 | 9 | 0 | 0 | 1.036 | 1.036 | 8.5 | 8.6 | 0 | 0/0 |
+| occlusion:stationary_turn | 9 | 0 | 0 | 1.603 | 1.603 | 5.5 | 5.5 | 0 | 1/0 |
+| parked_lost:away | 9 | 0 | 0 | 1.337 | 1.363 | 8.8 | 11.8 | 8 | 9/0 |
+| parked_lost:stays | 9 | 0 | 0 | 0.727 | 0.775 | 8.6 | 11.7 | 8 | 9/0 |
+| parked_lost:toward | 9 | 9 | 0 | -0.507 | 0.191 | 8.6 | 13.6 | 23 | 9/9 |
+| shove:bad_frames | 9 | 0 | 0 | None | None | 4.7 | 4.7 | 0 | 0/0 |
+| shove:misplaced_tag | 9 | 0 | 0 | None | None | 6.1 | 6.2 | 0 | 3/0 |
+| shove:no_tags | 9 | 0 | 0 | None | None | 4.7 | 4.7 | 0 | 0/0 |
+| shove:rotate | 9 | 0 | 0 | None | None | 6.9 | 7.1 | 0 | 1/0 |
+| shove:skid_large | 9 | 0 | 0 | None | None | 4.7 | 8.1 | 0 | 8/1 |
+| shove:skid_reacquire | 9 | 0 | 0 | None | None | 10.9 | 8.8 | 0 | 0/7 |
+| shove:skid_visible | 9 | 0 | 0 | None | None | 5.6 | 6.3 | 0 | 8/0 |
+| shove:small | 9 | 0 | 0 | None | None | 4.7 | 4.7 | 0 | 0/0 |
+| sporadic:base | 9 | 2 | 1 | -0.691 | -0.078 | 14.5 | 14.5 | 8 | 3/4 |
+| terrain:limit=0.2 | 9 | 0 | 0 | None | None | 16.1 | 16.1 | 0 | 0/0 |
+| terrain:limit=0.6 | 9 | 0 | 0 | None | None | 13.6 | 13.6 | 0 | 0/0 |
+| terrain:limit=unset | 9 | 0 | 0 | None | None | 16.1 | 16.1 | 0 | 0/0 |
+| three_futures:brakes | 9 | 0 | 0 | 0.667 | 0.521 | 15.7 | 17.6 | 10 | 5/0 |
+| three_futures:clears | 9 | 0 | 0 | 0.7 | 0.7 | 12.3 | 12.3 | 0 | 0/0 |
+| three_futures:reverses | 9 | 1 | 1 | -0.007 | -0.009 | 18.6 | 17.7 | 7 | 3/5 |
+| trap:bottom_opens | 9 | 0 | 0 | 1.202 | 0.748 | 20.4 | 20.3 | 0 | 0/1 |
+| trap:top_opens | 9 | 0 | 0 | 0.577 | 0.923 | 31.8 | 27.8 | 1 | 1/8 |
+| turn_traffic:approach | 9 | 9 | 2 | -0.242 | -0.527 | 11.0 | 20.7 | 1 | 9/9 |
+| turn_traffic:finish_turn | 9 | 0 | 0 | 0.713 | 0.713 | 11.0 | 11.0 | 0 | 0/0 |
+| turn_traffic:unavoidable | 9 | 9 | 9 | -0.695 | -0.454 | 13.8 | 8.8 | 0 | 0/9 |
+| wait:slow_leader | 9 | 0 | 0 | 1.215 | 1.178 | 18.0 | 18.9 | 4 | 4/0 |
+
+**What got better**
+
+* Shove: `shove:skid_large` reaches the goal on all 9 seeds, with final
+  error at most 0.02 m. B "finishes" at 4.7 s on 8 seeds while 2.25 m from
+  the goal: its fused pose never accepted the correct tags. B's shorter time
+  to score there is a false arrival, not an advantage.
+* `parked_lost:toward`: B hit the robot on 9/9 seeds; C on 0/9 (worst
+  clearance 0.19 m).
+* `turn_traffic:approach`: contacts on 9/9 seeds for B, 2/9 for C.
+* `trap:top_opens`: B restarts 4.5 s after the gap physically opens on 8 of 9
+  seeds, waiting for track memory, with evidence 3.9 s after opening. C
+  restarts within 0.2 s of the opening, or earlier from a timed crossing,
+  with no contact.
+* Contacts overall: regression 17 → 11, held-out 17 → 12, final 17 → 11,
+  sweeps 2 → 1.
+* Time still stopped after a route was physically open: regression
+  46.4 → 17.9 s, held-out 61.1 → 23.9 s, final 56.3 → 26.1 s.
+
+**What got worse (kept visible)**
+
+* `turn_traffic:approach` still has 2 contacts in C: held-out seed 102
+  (−0.53 m, B −0.14 m) and final seed 403 (−0.15 m, B −0.11 m). The rover
+  starts toward its goal while the robot is still closing. C takes ~20.7 s to
+  score there against B's 11.0 s, because it now holds instead of driving
+  through.
+* `sporadic:far_close` sweep seed 103: a new contact in C (−0.53 m, B
+  +0.10 m). The erratic robot struck the rover while it was moving.
+* One sweep timeout in C:
+  `occlusion:sep=0.6,angle=90,rel=0.6,turn=0` seed 3.
+* Stop-to-look costs time: `parked_lost:stays` / `away` +3 s per run
+  (one look each); `three_futures:brakes` 15.7 → 17.6 s; `crowded_fuel:base`
+  20.5 → 23.9 s median; `wait:slow_leader` 18.0 → 18.9 s.
+* Shove scenarios score later because the rover stops while recovering:
+  `skid_visible` 5.6 → 6.3 s, `skid_large` 4.7 → 8.1 s (see above).
+* `shove:misplaced_tag`: one false reset per seed (9/9, 0.81 m error). This
+  is the documented limitation: repeated sightings of one misplaced tag agree
+  with each other. See docs/SHOVE_RECOVERY.md.
+* Simulated deadline misses rose (regression 106 → 327 of ~72,000 cycles),
+  because the guard evaluates more trajectories per cycle.
+
+**The previous final seeds (301–303).** They were run once, before the
+look-loop fix, on commit ae0b231. Against B they showed `degraded:all` seed
+302 timing out (nine looks) and new `sporadic:base` contacts on seeds 302 and
+303. The loop is fixed and preserved in `benchmarks/failing_replays.json`.
+These seeds are spent and are not part of the tables above.
+
+**Real-clock planning time** (`python -m tools.stress.suite --timing`; this
+container, 2 workers, gallery cases, seed 1; NOT a Jetson): 1,935 planning
+cycles, 11 over the 20 ms budget (trap:top_opens 5, terrain:limit=unset 4,
+wait:slow_leader 2), worst cycle 29.9 ms. Jetson timing is unverified.
+
+### Previous round: a5251f2 / 5d1924c / hesitation fixes
 
 Implementations: **A** = `timed@a5251f2`, **B** = `current@5d1924c`,
 **C** = current (risk-conditional response to a lost robot). Identical actor
@@ -307,29 +433,28 @@ reproduce bit-for-bit. Deadline misses counted with 4 runs in parallel on
 this container (not the Jetson): A 112 / B 418 / C 160 on regression seeds;
 these include CPU contention.
 
-### Three replays to open first
+### Replays to open first (this round)
 
 ```bash
-python -m tools.stress.suite --full
+python -m tools.stress.suite
 ```
 
-That generates everything (about 25 minutes on 4 CPUs), then opens
-`stress_output/index.html`. The three links below are files it writes.
+This builds the gallery (about 5 minutes on 4 CPUs; add `--full --final` for
+every seed) and opens `stress_output/index.html`. The files below are written
+by that command.
 
-1. **Most revealing success:
-   `stress_output/compare/wait_slow_leader@s1_before_after.html`.** Before (B)
-   and after (C) on one shared clock. Jump to "★ first different decision".
-   B stops to look back at a robot driving away, gets pulled behind it, and
-   hits it 20 s later. C keeps moving and finishes with 1.2 m clearance. The
-   "Why are we still stopped?" box is on.
-2. **Worst remaining failure:
-   `stress_output/compare/crowded_fuel_geom@s101_before_after.html`.** A new
-   contact in C: a robot last seen parked starts moving out of view, and the
-   rover, no longer stopping, drives into it (above).
-3. **Waiting was correct:
-   `stress_output/runs/current/three_futures_reverses@s1/replay.html#t=8.3`.**
-   The robot reverses into the lane out of view. Here C does stop and look:
-   continuing would have closed to -0.17 m with the true motion. Pause, press
-   "Pin prediction", then "+0.5 s".
+1. **Shove, watch this first:**
+   `stress_output/runs/current/shove_skid_large@s1/replay.html#view=field`.
+   Pick "Shove (simulation)" in the event list and step through to "First
+   resumed drive command". The Field view shows three labelled outlines:
+   CORRECTED (published pose), ODOMETRY ONLY, and SIM TRUTH (evaluation
+   only). The comparison with 0993e0c, which arrives 2.25 m off, is
+   `stress_output/compare/shove_skid_large@s1_before_after.html`.
+2. **Lost parked robot that drives toward our lane:**
+   `stress_output/compare/parked_lost_toward@s1_before_after.html`. B hits it;
+   C looks once and gives way.
+3. **Worst remaining failure:** `turn_traffic:approach` held-out seed 102.
+   It is not in the gallery (seed 1 only), so regenerate it:
+   `python -m tools.stress.suite --case 'turn_traffic:approach' --seed 102 --open`.
 
-Screenshots: `docs/img/stress/`.
+Screenshots: `docs/img/stress/`, including `shove_field_correction.png`.

@@ -87,7 +87,23 @@ Seed 1, current code.
 | `shove:no_tags` (4 s without tags) | no reset | | | 0.0 | 0 |
 | `shove:misplaced_tag` | **1 false reset, 0.8 m error** (the limitation above) | | | 0.0 | 1 |
 
-The full table for every seed is in the gallery (`python -m tools.stress.suite`, shove cards).
+Across all 9 seeds per case (regression 1–3, held-out 101–103, final
+401–403), measured from the first usable tag frame:
+
+| case | recovery time median / max | peak position error | final error (max) | max published axis while recovering | false resets |
+|---|---|---|---|---|---|
+| `skid_large` | 0.15 / 0.15 s | 2.26 m | 0.02 m | 0.0 | 0 |
+| `skid_visible` | 0.35 / 0.51 s | 0.83 m | 0.04 m | 0.0 | 0 |
+| `skid_reacquire` | 0.15 / 0.15 s | 1.29 m | 0.02 m | 0.0 | 0 |
+| `rotate` | 0.35 / 0.51 s | 0.79 m | 0.02 m | 0.0 | 0 |
+| `small` | no recovery needed | 0.20 m | 0.03 m | 0.0 | 0 |
+| `bad_frames` | no reset | 0.11 m | 0.01 m | 0.0 | 0 |
+| `no_tags` | no reset | 0.11 m | 0.03 m | 0.0 | 0 |
+| `misplaced_tag` | **false reset on 9/9 seeds** | 0.86 m | 0.81 m | 0.0 | 9 |
+
+Peak heading error was at most 3.0° in every case. The full table is in the
+gallery (`python -m tools.stress.suite`, shove cards) and in
+docs/STRESS_TESTS.md.
 
 ## Tuning on the real rover
 
