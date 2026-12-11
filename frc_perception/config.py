@@ -592,6 +592,10 @@ class WorldModelConfig:
     #: DEFAULT: measure the detection range of a bumper with your camera.
     view_clear_range_m: float = 5.0
     view_clear_edge_margin_deg: float = 5.0
+    #: A track moving faster than this (m/s) is not cleared "seen empty" once
+    #: it has been unseen longer than ``max_prediction_horizon_s``: past the
+    #: horizon its predicted position no longer follows it.
+    view_clear_moving_mps: float = 0.2
     #: Confidence decays linearly to zero across the expire timeout.
     #: Tracks below this confidence are not reported to navigation.
     min_report_confidence: float = 0.15
@@ -744,6 +748,25 @@ class NavigationConfig:
     #: parked keeps the planner's ordinary staleness growth instead: guarding
     #: it made a rover passing a parked robot look back at it forever.
     unseen_guard_recent_motion_s: float = 1.0
+    #: Also guard robots with an UNKNOWN velocity (seen too briefly to fit
+    #: one) under the "risk" policy: it may already be moving at up to v_max,
+    #: reach v_max * tau, bounded by unseen_guard_max_reach_m.  False restores
+    #: 0993e0c (only robots seen moving are guarded).
+    unseen_guard_unknown: bool = True
+    #: Robots last seen PARKED (velocity measured ~0): reach from rest,
+    #: 0.5 * a * tau^2 (<= v_max * tau).  With the assumed acceleration a
+    #: parked robot near the route reaches the cap within a second or two of
+    #: leaving view, so the usual response is ONE look (see
+    #: ``unseen_guard_parked_recheck_s``); a robot that moved while unseen is
+    #: then handled as a moving one.  False: parked robots keep only the
+    #: planner's ordinary staleness growth (0993e0c behaviour).
+    unseen_guard_parked: bool = True
+    #: After a stop-to-look finds a parked robot still parked where it was,
+    #: do not look at it again for this long (s) while its estimate stays
+    #: within 0.25 m of that spot.  This is an ACCEPTED risk: if it starts
+    #: moving while out of view in that window we only respond once it is
+    #: seen again (or the hold guard sees it coming).
+    unseen_guard_parked_recheck_s: float = 6.0
     unseen_guard_after_s: float = 0.3
     unseen_guard_max_age_s: float = 3.0
     unseen_robot_speed_mps: float = 1.0
@@ -842,6 +865,54 @@ class NavigationConfig:
     #: Required edge-to-edge distance at the closest instant (on top of both
     #: footprints).  Defaults to the planner's safety margin.
     crossing_margin_m: float = 0.35
+    #: Hold / turn-in-place traffic guard.  While our command has no
+    #: translation (holding, turning in place, stopped to look, no route,
+    #: searching, arrived), each VISIBLE moving robot's predicted path
+    #: (constant velocity, its footprint growing by
+    #: ``hold_guard_growth_mps``) is compared with our footprint for
+    #: ``hold_guard_horizon_s``.  If holding (or finishing the turn: our
+    #: footprint is a circle, so turning does not change it) keeps less than
+    #: ``hold_guard_margin_m`` edge to edge, short escape moves (forward /
+    #: back on a differential drive, eight directions on a holonomic one, at
+    #: ``hold_guard_speed_frac`` of max speed, at most ``hold_guard_max_m``,
+    #: checked against walls, structures and every other robot) are compared
+    #: and the one that keeps the most clearance is taken if it improves on
+    #: holding by ``hold_guard_min_gain_m``.  Otherwise we hold and the record
+    #: says contact may be unavoidable from what we can see.
+    hold_guard: bool = True
+    hold_guard_horizon_s: float = 2.0
+    hold_guard_margin_m: float = 0.15
+    hold_guard_growth_mps: float = 0.15
+    hold_guard_speed_frac: float = 0.6
+    hold_guard_max_m: float = 1.0
+    hold_guard_min_gain_m: float = 0.10
+    #: The guard also checks SLOW motion (at most this speed, m/s): the
+    #: follower creeping back toward its route is compared with the escape
+    #: options exactly like a hold.  Faster motion is the crossing check's job.
+    hold_guard_apply_below_mps: float = 0.40
+    #: When even holding would end in contact, escape at full speed rather than
+    #: ``hold_guard_speed_frac``.
+    hold_guard_escape_full_speed: bool = True
+    #: Keep an escape move at least this long (s) unless it becomes infeasible,
+    #: so it does not alternate with the follower every cycle.
+    hold_guard_commit_s: float = 0.6
+    #: Reachable viewpoint.  When there is no route only because of a robot
+    #: track we can no longer see (its last position blocks a gap), compare
+    #: WAITING for the track to expire with DRIVING to a nearby spot from
+    #: which a camera can actually observe that position -- within
+    #: ``viewpoint_range_m``, at least ``viewpoint_edge_margin_deg`` inside
+    #: the field of view, line of sight clear of mapped structures and other
+    #: robots -- so the "seen empty" rule (world_model.clear_in_view_after_s)
+    #: can clear it.  The viewpoint must be reachable by a planned route; the
+    #: usual stopping-distance limits apply while driving there.  The track
+    #: lifetime is NOT changed.  ``viewpoint_range_m`` must stay below
+    #: world_model.view_clear_range_m (validated at startup).  UNVERIFIED:
+    #: both ranges depend on the real detector's range.
+    viewpoint_search: bool = True
+    viewpoint_range_m: float = 4.5
+    viewpoint_edge_margin_deg: float = 8.0
+    viewpoint_min_gain_s: float = 1.0
+    viewpoint_max_candidates: int = 6
     #: The other robot's position uncertainty grows this fast with
     #: prediction time (doubled while its track reports a maneuver), capped.
     crossing_uncertainty_mps: float = 0.10

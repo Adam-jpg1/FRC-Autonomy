@@ -38,6 +38,11 @@ Columns:
   VALID     the pose-validity gate; navigation translates only when true
   d_trans   translation disagreement, tag vs fused, meters
   d_head    heading disagreement, tag vs fused, degrees
+  RECOVERY  shove recovery: tracking | suspect | recovering (drive is
+            inhibited while recovering).  Every accepted correction prints
+            a "POSE RESET" line with how far the pose moved and from which
+            tags; afterwards FUSED must STAY at the new place as odometry
+            keeps updating (docs/SHOVE_RECOVERY.md, garage test).
 """
 
 from __future__ import annotations
@@ -63,7 +68,7 @@ HEADER = (
     f"{'ODOM x':>8} {'y':>7} {'deg':>7} | "
     f"{'TAG x':>8} {'y':>7} {'deg':>7} | "
     f"{'FUSED x':>8} {'y':>7} {'deg':>7} | "
-    f"{'VALID':>6} {'src':>22} {'d_trans':>8} {'d_head':>7} {'tags':>5}  ids"
+    f"{'VALID':>6} {'src':>22} {'d_trans':>8} {'d_head':>7} {'tags':>5} {'RECOVERY':>10}  ids"
 )
 
 
@@ -124,6 +129,7 @@ def main() -> int:
     row = 0
     print("\n" + HEADER)
     print("-" * len(HEADER))
+    seen_epoch = estimator.recovery.pose_epoch
 
     try:
         while True:
@@ -151,6 +157,14 @@ def main() -> int:
             if tag_estimate is not None:
                 estimator.add_tag_estimate(tag_estimate, now)
             fused = estimator.update(now)
+            rec = estimator.recovery
+            if rec.pose_epoch != seen_epoch:
+                seen_epoch = rec.pose_epoch
+                r = rec.last_reset or {}
+                print(f"  POSE RESET #{rec.resets}: moved {r.get('moved_m')} m, turned "
+                      f"{math.degrees(r.get('turned_rad') or 0.0):.1f} deg -> "
+                      f"x={r.get('to', [None])[0]} y={r.get('to', [None, None])[1]} "
+                      f"from {r.get('frames')} frame(s) of tag(s) {r.get('tags')}")
 
             if now - last_print >= period:
                 last_print = now
@@ -183,8 +197,10 @@ def main() -> int:
                     f"{'YES' if fused.valid else 'NO':>6} {fused.source.value:>22} "
                     f"{fused.translation_disagreement_m:8.3f} "
                     f"{math.degrees(fused.heading_disagreement_rad):7.2f} "
-                    f"{len(observations):5d}  {ids}"
+                    f"{len(observations):5d} {rec.state:>10}  {ids}"
                 )
+                if rec.state != "tracking" and rec.reason:
+                    print(f"        recovery: {rec.reason}")
                 if not fused.valid and fused.invalid_reason:
                     print(f"        reason: {fused.invalid_reason}")
                 if localizer.rejections:

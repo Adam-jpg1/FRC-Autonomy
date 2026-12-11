@@ -93,7 +93,8 @@ def job(args: Tuple) -> Dict[str, Any]:
     its own frc_perception), then evaluate with THIS checkout's evaluator."""
     impl, case, seed, out, reuse = args[:5]
     substeps = args[5] if len(args) > 5 else 1
-    d = run_dir(out, impl, case, seed) + ("" if substeps == 1 else f"_sub{substeps}")
+    wallclock = bool(args[6]) if len(args) > 6 else False
+    d = run_dir(out, impl, case, seed) + ("" if substeps == 1 else f"_sub{substeps}") + ("_wall" if wallclock else "")
     spec = IMPLS[impl]
     if reuse and os.path.exists(os.path.join(d, "raw.json")):
         cmd = None  # re-score the existing run instead of simulating it again
@@ -110,6 +111,8 @@ def job(args: Tuple) -> Dict[str, Any]:
             cmd += ["--set", f"{k}={json.dumps(v)}"]
         if substeps != 1:
             cmd += ["--substeps", str(substeps)]
+        if wallclock:
+            cmd += ["--wallclock-planning"]
         p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if cmd is not None and p.returncode != 0:
         return {"case": case, "seed": seed, "impl": impl, "outcome": "crashed", "error": p.stderr[-2000:], "dir": d,
@@ -670,7 +673,8 @@ def terrain_svg(evs: Dict[str, Dict[str, Any]]) -> str:
 
 
 # ---------------------------------------------------------------------------- main flows
-FOCUS = ["wait:slow_leader", "trap:top_opens", "trap:bottom_opens", "three_futures:reverses", "three_futures:clears"]
+FOCUS = ["shove:skid_large", "trap:top_opens", "turn_traffic:approach", "parked_lost:toward", "parked_lost:stays",
+         "wait:slow_leader", "trap:bottom_opens", "three_futures:reverses", "three_futures:clears"]
 
 
 def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool = False,
@@ -711,10 +715,12 @@ def gallery_flow(out: str, impls: List[str], jobs: int, full: bool, reuse: bool 
         sc = SC.build(case, gseed)
         g = {"case": case, "seed": gseed, "family": sc.family, "title": sc.title, "description": sc.description, "runs": {}}
         extra: Dict[str, List[Dict[str, Any]]] = {}
-        if sc.family == "three_futures":
+        futures = {"three_futures": ("clears", "brakes", "reverses"),
+                   "parked_lost": ("stays", "toward", "away")}.get(sc.family)
+        if futures:
             g["divergence"] = {}
-            for other in ("clears", "brakes", "reverses"):
-                oc = f"three_futures:{other}"
+            for other in futures:
+                oc = f"{sc.family}:{other}"
                 if oc == case or ("current", oc, gseed) not in by:
                     continue
                 d = divergence(by[("current", case, gseed)], by[("current", oc, gseed)])
@@ -873,6 +879,9 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=SC.REGRESSION_SEEDS[0])
     ap.add_argument("--impl", default="current")
     ap.add_argument("--record-baseline", action="store_true")
+    ap.add_argument("--timing", action="store_true",
+                    help="separate REAL-CLOCK planning pass (this checkout, gallery cases, regression seed 1): "
+                         "planning time and deadline misses on THIS machine -- not the Jetson")
     ap.add_argument("--reevaluate-baseline", action="store_true",
                     help="re-score the recorded a5251f2 runs (raw.json kept under OUT/baseline_record) with "
                          "this checkout's evaluator; the runs themselves are not repeated")
@@ -890,6 +899,9 @@ def main() -> int:
         print("replay:", ev["replay"])
         if a.open and ev["replay"]:
             webbrowser.open("file://" + os.path.abspath(ev["replay"]))
+        return 0
+    if a.timing:
+        timing_pass(a.out, a.jobs)
         return 0
     if a.reevaluate_baseline:
         # The dedicated --record-baseline runs if present; otherwise the identical a5251f2 runs a
@@ -918,6 +930,43 @@ def main() -> int:
     if not a.no_open:
         webbrowser.open("file://" + os.path.join(os.path.abspath(a.out), "index.html"))
     return 0
+
+
+def timing_pass(out: str, jobs: int) -> Dict[str, Any]:
+    """Planning time measured with the REAL clock (the decision runs on
+    frozen clocks are deterministic and say nothing about speed).  Runs one
+    at a time per worker; the numbers are for this machine, not a Jetson."""
+    import platform
+    cases = [c for c, _ in SC.gallery_cases()]
+    jobs = max(1, min(jobs, 2))   # fewer workers: less CPU contention in the measurement
+    with ProcessPoolExecutor(jobs) as ex:
+        evs = list(ex.map(job, [("current", c, SC.REGRESSION_SEEDS[0], os.path.join(out, "timing"), False, 1, True)
+                                for c in cases]))
+    rows, all_ms, misses, cycles = [], [], 0, 0
+    for e in evs:
+        if e.get("outcome") == "crashed":
+            rows.append({"case": e["case"], "crashed": True})
+            continue
+        raw = json.load(open(os.path.join(e["dir"], "raw.json")))
+        p = raw.get("planning") or {}
+        rows.append({"case": e["case"], "p50_ms": p.get("cycle_plan_ms_p50"), "p95_ms": p.get("cycle_plan_ms_p95"),
+                     "max_ms": p.get("cycle_plan_ms_max"), "planning_cycles": p.get("planning_cycles"),
+                     "deadline_misses": p.get("deadline_misses"), "deadline_s": p.get("deadline_s")})
+        misses += p.get("deadline_misses") or 0
+        cycles += p.get("planning_cycles") or 0
+        if p.get("cycle_plan_ms_max") is not None:
+            all_ms.append(p["cycle_plan_ms_max"])
+    res = {"label": "REAL-CLOCK planning pass on the machine that ran this suite (NOT a Jetson; UNVERIFIED for "
+                    "the robot)", "platform": {"machine": platform.machine(), "cpus": os.cpu_count(),
+                                                "python": platform.python_version(), "workers": jobs},
+           "seed": SC.REGRESSION_SEEDS[0], "cases": rows, "planning_cycles": cycles, "deadline_misses": misses,
+           "worst_cycle_ms": max(all_ms) if all_ms else None}
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "timing.json"), "w", encoding="utf-8") as fh:
+        json.dump(res, fh, indent=1)
+    print(f"timing: {cycles} planning cycles, {misses} deadline misses, worst {res['worst_cycle_ms']} ms "
+          f"({res['platform']}) -> {os.path.join(out, 'timing.json')}")
+    return res
 
 
 def _reeval(raw_path: str) -> Dict[str, Any]:

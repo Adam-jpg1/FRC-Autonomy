@@ -213,3 +213,79 @@ stress replays add event jumps and the pinned-prediction comparison.
   `side_unavoidable`. The original `reenter` manifest and the original
   occlusion geometry (`occlusion_v1:…`) are kept, unchanged, as preserved
   failing replays (`benchmarks/failing_replays.json`).
+
+## Shove recovery, lost robots, traffic while turning (after `0993e0c`)
+
+**Localization** (`docs/SHOVE_RECOVERY.md`).
+* New recovery state machine in `PoseEstimator`: tracking → suspect →
+  recovering → accepted / ambiguous. While recovering, the pose is INVALID
+  and the final command is zero on every axis (`localization_recovery`).
+  Evidence is fresh, distinct, timestamped tag frames compared at their
+  capture times; each frame counts once. One known tag needs 4 frames;
+  independent tags corroborate with 2.
+* On acceptance, the odometry-to-field correction is replaced. The estimator
+  is its only owner, so later roboRIO odometry does not snap the pose back.
+  Then the pose epoch increments, tracks observed under the wrong pose are
+  re-projected (older samples dropped), and the route is invalidated and
+  replanned.
+* Additive telemetry: `pose.recovery` (state, reason, first evidence,
+  evidence frames and tags, resets, last reset), `pose.pose_epoch`, and
+  `TagObservation.frame_key`.
+* `recovery_enabled = False` restores the 0993e0c gate, which rejects a
+  correct tag fix after a shove of more than 2 m. Four old localization tests
+  are pinned to that setting.
+
+**Lost robots.**
+* A robot seen too briefly for a velocity ("unknown") is guarded: it may
+  already be moving at up to `unseen_robot_speed_mps`.
+* A robot last seen PARKED is guarded as starting from rest
+  (`unseen_guard_parked`). One look that finds it still parked releases it
+  for `unseen_guard_parked_recheck_s` (6 s). This is matched by PLACE, so a
+  re-detection under a new track id does not restart the look loop.
+  **Changed requirement:** `test_a_robot_last_seen_parked_does_not_trigger_repeated_looks`
+  now allows one look and forbids repeats. Previously, parked robots were
+  ignored, and `parked_lost:toward` hit a robot that drove into our lane
+  while out of view.
+* The in-place search spin turns toward the robot being looked for. Before,
+  a fixed direction undid the look (crowded_fuel:geom seed 101).
+
+**Traffic while turning or holding** (`hold_guard`). When our motion is a
+hold, a turn in place or a slow move (≤ `hold_guard_apply_below_mps`), the
+guard predicts robot traffic for `hold_guard_horizon_s`. It compares
+"as commanded" with short escape moves (differential: forward or reverse
+after the smallest turn; small heading errors are corrected while driving)
+and picks one only if it gains ≥ `hold_guard_min_gain_m`. It escapes at full
+speed when holding would end in contact, and keeps the chosen escape while it
+remains the best (`hold_guard_commit_s`). A re-detected robot keeps its last
+confident velocity for 1.5 s. Safety inhibits (pose invalid, recovery,
+geometry, disabled, stale) are never overridden.
+
+**World model.**
+* "Seen empty" no longer clears a robot behind a mapped structure or another
+  robot (line of sight from the navigator).
+* "Seen empty" no longer clears a MOVING robot once it has been unseen longer
+  than the prediction horizon: its predicted point stops at the cap while it
+  keeps driving. This was deleting a robot driving at us just outside the
+  view (turn_traffic:approach seed 2).
+
+**Reachable viewpoint** (`viewpoint_search`). When the only thing blocking
+every route is a robot track we can no longer see, the rover compares waiting
+for that track to expire with driving to a reachable spot from which a camera
+can observe the disputed position: within `viewpoint_range_m`, inside the
+field of view, line of sight clear. The track lifetime is unchanged. Records:
+`navigation.viewpoint` (options, times, chosen).
+
+**Benchmark.**
+* New families:
+  * `shove:*` (8 cases)
+  * `parked_lost:{stays,toward,away}`, paired futures with identical openings
+  * `turn_traffic:{finish_turn,approach,unavoidable}`, including two controls
+* The unavoidable control passes only when the time from first visibility to
+  contact is shorter than the fastest possible escape.
+* The trap metrics report the restart delay from the physical opening and,
+  separately, from the first cycle at which the tracks the rover held allowed
+  a route.
+* New CLI: `--timing` (a separate real-clock planning pass). Final seeds are
+  now 301–303; 201–203 were used in the 0993e0c round.
+* `tools/inspector/browser_check.js` samples the route ribbon more densely,
+  because the "same instant" rings sit on it.

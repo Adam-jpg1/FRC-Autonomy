@@ -102,7 +102,8 @@ async function openAt(browser, url) {
       const ctx = document.getElementById("scene").getContext("2d"), dpr = devicePixelRatio || 1;
       const route = I.drawnRoute, P = I.P, hits = [], pose = I.pose, end = route[route.length - 1];
       for (let k = 0; k + 1 < route.length; k++) {
-        for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+        // Dense samples: the white "us at the same instants" rings sit ON the ribbon.
+        for (const u of [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85]) {
           const x = route[k][0] + (route[k + 1][0] - route[k][0]) * u, y = route[k][1] + (route[k + 1][1] - route[k][1]) * u;
           // The rover's own 3D body hides the start of the ribbon in perspective.
           if (Math.hypot(x - pose.x, y - pose.y) < 1.0 || Math.hypot(x - end[0], y - end[1]) < 0.4) continue;

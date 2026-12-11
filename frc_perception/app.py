@@ -136,6 +136,14 @@ class PerceptionApp:
             logger.info("field geometry: %s", self.geometry.label)
         self.navigator = build_navigator(
             cfg.navigation, self.geometry, FieldBounds.from_field_map(self.field_map))
+        if hasattr(self.navigator, "set_cameras"):
+            # The navigator's viewpoint search needs to know what the cameras
+            # can see (mount, yaw, FOV) and how long a lost robot is kept.
+            self.navigator.set_cameras(
+                [(c.mount_x_m, c.mount_y_m, math.radians(c.yaw_deg), math.radians(c.horizontal_fov_deg))
+                 for c in cfg.cameras if c.enabled and getattr(c, "use_for_objects", True)
+                 and c.yaw_deg is not None],
+                cfg.world_model.expire_timeout_robot_s, cfg.world_model.clear_in_view_after_s)
         self.controller = VirtualController(cfg.controller)
         self.nt: NTBackend = nt if nt is not None else NetworkTablesIO(cfg.networktables)
         self.detector.mono_cameras = {cam.name for cam in cfg.cameras if cam.is_mono}
@@ -596,7 +604,8 @@ class PerceptionApp:
             cx = pose.x + cam.mount_x_m * math.cos(pose.theta) - cam.mount_y_m * math.sin(pose.theta)
             cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
             views.append((cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg)))
-        self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now))
+        occluded = getattr(self.navigator, "line_of_sight_blocked", None)
+        self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now, occluded))
 
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.

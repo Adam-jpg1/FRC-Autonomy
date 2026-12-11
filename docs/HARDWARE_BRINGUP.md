@@ -49,6 +49,11 @@ Profiles (`--profile` on `run.py` and every script, or `FRC_PROFILE=`):
 | 28 | How hard another robot can accelerate (and reverse) while out of our view | `navigation.unseen_robot_accel_mps2` (3.0 assumed) | an assumption about OTHER robots: from match video or a tethered test of a practice robot, take the largest speed change per second. Sets how fast a lost robot's plausible area grows in the risk policy | needed | needed |
 | 29 | Our command-to-motion latency | `navigation.unseen_guard_latency_s` (0.10 assumed) | log the Jetson publish time of a stick step and the first encoder change on the rover (receiver feedback + odometry); take the p95 | needed | needed |
 | 30 | Our braking deceleration (already row "acceleration and braking") used for the stopping envelope | `navigation.max_decel_mps2` | measured stopping distance from the speed cap; the "Why are we still stopped?" overlay and the risk policy both use it | needed | needed |
+| 31 | Practice AprilTag size and surveyed pose | `localization.apriltag.tag_size_m`; a practice tag layout JSON (`field_layout_path`) | caliper on the printed square; tape measure x, y, z and facing in the practice frame. A mis-surveyed tag cannot be told from a shove (`docs/SHOVE_RECOVERY.md`) | needed | from the official layout |
+| 32 | Tag pose noise at 1, 2, 3 m and normal odometry drift | `localization.recovery_agree_m/_rad`, `recovery_trigger_m/_rad`, `recovery_max_tag_distance_m` | garage test in `docs/SHOVE_RECOVERY.md` (drive disabled): 30 s parked per range, one lap for drift | needed | needed |
+| 33 | Shove recovery accepted on the real rover | -- | garage test: slide A → B with drive disabled; FUSED must move to B and stay there for 30 s | needed | needed |
+| 34 | Range at which an EMPTY spot is reliably seen empty | `world_model.view_clear_range_m` (5.0 assumed) and `navigation.viewpoint_range_m` (4.5, must stay below it) | park a robot at 3, 4, 5, 6 m: the farthest range with no missed detections over 30 s. The reachable-viewpoint option drives to within this range to check a gap | needed | needed |
+| 35 | Accepting the parked-robot residual risk | `navigation.unseen_guard_parked`, `unseen_guard_parked_recheck_s` (6 s) | a policy choice, not a measurement: after one look finds a parked robot still parked, the rover does not look again for 6 s; if it starts moving while out of view in that window, the rover reacts only when it sees it | decide | decide |
 
 ## 2. Mono camera: preview and calibration
 
@@ -119,3 +124,16 @@ explicit uncertainty of one frame period plus `max_receive_latency_s`.
    both the odometry-reported error and the tape-measured error. **Only the
    tape-measured number shows where the rover went.**
 6. Replay it: `python -m tools.inspector.build logs/goal_trials/<run> -o trial.html`
+
+## 6. Shove-recovery garage test (drive disabled)
+
+One measured practice tag and two taped floor marks, A and B. Slide the rover
+from A to B by hand with the drive output disabled, and check that the
+estimate moves to B and stays there across later odometry updates:
+
+```bash
+python scripts/verify_localization.py --profile rover_mono
+```
+
+The full procedure, pass criteria and the measurements to supply are in
+`docs/SHOVE_RECOVERY.md`.

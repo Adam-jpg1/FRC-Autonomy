@@ -36,8 +36,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+
 from .config import NavigationConfig
-from .crossing import CrossingEvaluator, moving_robots
+from .crossing import CrossingEvaluator, MovingRobot, moving_robots
 from .field_geometry import FieldGeometry, NamedPose
 from .follower import FollowCommand, make_follower, stopping_speed
 from .geometry import wrap_angle
@@ -203,6 +205,9 @@ class PlanningNavigator:
     ) -> DesiredMotion:
         dt = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
         self._last_time = now
+        self._hold_ctx = None
+        if not hasattr(self, "_hold_commit"):
+            self._hold_commit = None
         decision: Dict[str, Any] = {
             "mode": "planner", "drive_profile": self.drive_profile,
             "goal": None if self.goal is None else self.goal.as_dict(),
@@ -249,6 +254,7 @@ class PlanningNavigator:
 
         pose = pose_estimate.pose
         self._robot_tracks = robot_tracks
+        self._hold_ctx = (pose, robot_tracks, now)
         timed = self.crossing is not None
         # In "timed" mode a MOVING robot is not a static wall for the route
         # planner: the crossing check compares positions at the same instant.
@@ -533,7 +539,7 @@ class PlanningNavigator:
         if worst is None:
             return None
         track = by_id[worst["track_id"]]
-        self._look = {"track_id": track.track_id, "facing_since": None}
+        self._look = {"track_id": track.track_id, "facing_since": None, "xy": (track.x, track.y)}
         rec = self._look_record(track, now - track.last_seen, _bearing(pose, track.x, track.y), "route meets its reach")
         rec["margin_m"] = worst["margin_m"]
         return rec
@@ -568,11 +574,29 @@ class PlanningNavigator:
             del self._last_moving[tid]
         for tid in [k for k, seen in self._looked.items() if tid_gone(by_id, k, seen)]:
             del self._looked[tid]
+        if not hasattr(self, "_parked_ok"):
+            self._parked_ok = {}
         if self._look is not None:
             # A stop-and-look in progress continues until the robot is seen,
             # forgotten, or its plausible area is clear of our stopping envelope.
             track = by_id.get(self._look["track_id"])
+            if track is None and self._look.get("xy") is not None:
+                # Re-detected under a NEW id at the spot we were looking at.
+                lx, ly = self._look["xy"]
+                near = [t for t in robot_tracks if math.hypot(t.x - lx, t.y - ly) <= 0.5
+                        and now - t.last_seen < cfg.unseen_guard_after_s and not self._is_moving(t, now)]
+                if near:
+                    self._parked_ok[near[0].track_id] = (near[0].x, near[0].y, now)
             unseen = None if track is None else now - track.last_seen
+            if track is not None and unseen < cfg.unseen_guard_after_s and not self._is_moving(track, now):
+                # Looked, and it is still parked where it was: go.  Without
+                # this, a robot parked beside the lane drops out of view as we
+                # turn back to the route and we look again, forever
+                # (stress parked_lost:stays).
+                # Keyed by PLACE as well as id: a robot re-detected after a gap
+                # can come back with a new track id (crossing "brakes": the look
+                # loop restarted with ids 2, 3, 4 for the same parked robot).
+                self._parked_ok[track.track_id] = (track.x, track.y, now)
             if track is None or unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
                 self._look = None
             else:
@@ -590,14 +614,26 @@ class PlanningNavigator:
                     return rec
 
         cands = []
+        self._lost_kind = {}
         for track in robot_tracks:
             unseen = now - track.last_seen
             if unseen < cfg.unseen_guard_after_s or unseen > cfg.unseen_guard_max_age_s:
                 continue
             if self._looked.get(track.track_id) == track.last_seen:
                 continue
-            if self._last_moving.get(track.track_id, -math.inf) < track.last_seen - cfg.unseen_guard_recent_motion_s:
+            if self._last_moving.get(track.track_id, -math.inf) >= track.last_seen - cfg.unseen_guard_recent_motion_s:
+                kind = "moving"
+            elif self._looked_parked_here(track, now):
+                continue  # just looked: a parked robot is still there (accepted residual risk)
+            elif not track.velocity_valid:
+                if not cfg.unseen_guard_unknown:
+                    continue
+                kind = "unknown"
+            elif cfg.unseen_guard_parked:
+                kind = "parked"
+            else:
                 continue
+            self._lost_kind[track.track_id] = kind
             cands.append(track)
         if not cands:
             return None
@@ -671,16 +707,34 @@ class PlanningNavigator:
                            why=f"route around where it could be keeps {det['margin']:.2f} m",
                            envelope=det.get("envelope"))
                 return rec
-        self._look = {"track_id": track.track_id, "facing_since": None}
+        self._look = {"track_id": track.track_id, "facing_since": None, "xy": (track.x, track.y)}
         rec.update(action="stop_look",
                    why=(f"even {cfg.max_speed_mps * min(cfg.unseen_guard_speed_fractions):.2f} m/s would bring our "
                         f"stopping envelope within {worst_info['worst_margin_m']:.2f} m of where it could be; "
                         "no clear detour"))
         return rec
 
+    def _looked_parked_here(self, track, now: float) -> bool:
+        """Did a look within ``unseen_guard_parked_recheck_s`` find a parked
+        robot at (about) this track's position?  Any track id."""
+        if not self.cfg.unseen_guard_parked:
+            return False
+        win = self.cfg.unseen_guard_parked_recheck_s
+        self._parked_ok = {k: v for k, v in self._parked_ok.items() if now - v[2] <= win}
+        return any(math.hypot(track.x - x, track.y - y) <= 0.25 for x, y, _ in self._parked_ok.values())
+
+    def _is_moving(self, track, now: float) -> bool:
+        return any(r.track_id == track.track_id for r in moving_robots(self.cfg, [track], now, ignore_age=True))
+
     def _lost_disc(self, track, tau: float) -> Tuple[float, float, float]:
         cfg = self.cfg
-        vx, vy = (track.vx, track.vy) if track.velocity_valid else (0.0, 0.0)
+        kind = getattr(self, "_lost_kind", {}).get(track.track_id, "moving")
+        if kind == "unknown":
+            # Seen too briefly for a velocity: it may already be moving at up
+            # to the assumed top speed, in any direction.
+            dev = min(cfg.unseen_robot_speed_mps * tau, cfg.unseen_guard_max_reach_m)
+            return track.x, track.y, cfg.opponent_radius_m + dev
+        vx, vy = (track.vx, track.vy) if (track.velocity_valid and kind == "moving") else (0.0, 0.0)
         v0 = math.hypot(vx, vy)
         dev = min(0.5 * cfg.unseen_robot_accel_mps2 * tau * tau, (cfg.unseen_robot_speed_mps + v0) * tau,
                   cfg.unseen_guard_max_reach_m)
@@ -836,6 +890,7 @@ class PlanningNavigator:
             omega = math.copysign(min(cfg.max_omega_radps, max(0.3, 2.0 * abs(bearing))), bearing)
         return {"track_id": track.track_id, "last_xy": [round(track.x, 3), round(track.y, 3)],
                 "unseen_s": round(unseen, 3),
+                "last_seen_as": getattr(self, "_lost_kind", {}).get(track.track_id, "moving"),
                 "reach_m": round(min(cfg.unseen_robot_speed_mps * unseen, cfg.unseen_guard_max_reach_m), 3),
                 "bearing_rad": round(bearing, 3), "omega_radps": omega, "why": why}
 
@@ -1172,6 +1227,9 @@ class PlanningNavigator:
         reasons = sorted({c.rejected for c in candidates if c.rejected})
         if self.goal is not None:
             why = reasons[0] if reasons else "unknown"
+            vp = self._viewpoint_motion(pose, candidates, obstacles, now)
+            if vp is not None:
+                return vp
             return DesiredMotion.stopped(f"no route to goal {self.goal.name}: {why}", "no_route")
 
         point = cfg.search_point_field
@@ -1203,6 +1261,13 @@ class PlanningNavigator:
             reasons.append(f"search_point:{result.reason}")
 
         detail = f" ({', '.join(reasons)})" if reasons else ""
+        if any(r.startswith("no_route") for r in reasons):
+            vp = self._viewpoint_motion(pose, candidates, obstacles, now)
+            if vp is not None:
+                return vp
+        stationary_omega, toward = self._search_direction(pose, stationary_omega, now)
+        if toward:
+            detail += f" (turning toward lost robot #{toward})"
         if any(r.startswith("no_route") or r.startswith("search_point") for r in reasons):
             # There WAS something to go for and no way to reach it.
             if stationary_omega:
@@ -1218,6 +1283,180 @@ class PlanningNavigator:
                                  stop_reason="searching_in_place", stamp=now, drive_profile=self.drive_profile)
         return DesiredMotion.stopped(f"no fuel known; holding (stationary search rotation disabled){detail}",
                                      "idle_no_target")
+
+    # -- reachable viewpoint -----------------------------------------------------
+
+    def set_cameras(self, cams, track_expiry_s: float, seen_empty_after_s: Optional[float]) -> None:
+        """``cams``: (mount x, mount y, yaw, horizontal FOV) per object camera."""
+        self._cams = list(cams)
+        self._track_expiry_s = track_expiry_s
+        self._seen_empty_after_s = seen_empty_after_s
+
+    def line_of_sight_blocked(self, ax: float, ay: float, bx: float, by: float,
+                              track_id: Optional[int] = None) -> bool:
+        """Does a mapped structure or another robot block the view a->b?"""
+        n = max(2, int(math.hypot(bx - ax, by - ay) / 0.05))
+        xs = np.linspace(ax, bx, n)[1:-1]
+        ys = np.linspace(ay, by, n)[1:-1]
+        if len(xs) and float(np.min(self.planner.geometry.static_distance(xs, ys))) < 0.0:
+            return True
+        ctx = getattr(self, "_hold_ctx", None)
+        for t in (ctx[1] if ctx else ()):
+            if t.track_id == track_id:
+                continue
+            # A robot within 0.5 m of the target is the target's neighbour, not a screen.
+            if math.hypot(t.x - bx, t.y - by) < 0.5:
+                continue
+            if len(xs) and float(np.min(np.hypot(xs - t.x, ys - t.y))) < self.cfg.opponent_radius_m * 0.8:
+                return True
+        return False
+
+    def _can_observe(self, x: float, y: float, heading: float, px: float, py: float, tid) -> bool:
+        cfg = self.cfg
+        for mx, my, yaw, hfov in getattr(self, "_cams", ()) or [(0.0, 0.0, 0.0, math.radians(70.0))]:
+            cx = x + mx * math.cos(heading) - my * math.sin(heading)
+            cy = y + mx * math.sin(heading) + my * math.cos(heading)
+            rng = math.hypot(px - cx, py - cy)
+            b = abs(wrap_angle(math.atan2(py - cy, px - cx) - heading - yaw))
+            if 0.5 <= rng <= cfg.viewpoint_range_m and b <= hfov / 2 - math.radians(cfg.viewpoint_edge_margin_deg) \
+                    and not self.line_of_sight_blocked(cx, cy, px, py, tid):
+                return True
+        return False
+
+    def _viewpoint_motion(self, pose, candidates, obstacles, now) -> Optional[DesiredMotion]:
+        """No route: is it only a robot we cannot see any more?  Then compare
+        waiting for its track to expire with driving somewhere we can look."""
+        cfg = self.cfg
+        ctx = getattr(self, "_hold_ctx", None)
+        expiry = getattr(self, "_track_expiry_s", None)
+        if not cfg.viewpoint_search or ctx is None or expiry is None or self._seen_empty_after_s is None:
+            self._vp = None
+            return None
+        tracks = ctx[1]
+        decision = self.last_decision
+        if self.goal is not None:
+            target = Candidate("goal", "goal", self.goal.x, self.goal.y, tolerance_m=self.goal.tolerance_m)
+        else:
+            blocked = [c for c in candidates if c.rejected.startswith("no_route")]
+            if not blocked:
+                return None
+            target = max(blocked, key=lambda c: c.desirability)
+        stale = [t for t in tracks if now - t.last_seen >= self._seen_empty_after_s]
+        rec: Dict[str, Any] = {"target": target.key, "options": [], "chosen": "wait"}
+        decision["viewpoint"] = rec
+        started = self.clock()
+        disputed = None
+        for t in sorted(stale, key=lambda t: math.hypot(t.x - pose.x, t.y - pose.y))[:3]:
+            without = [o for o in obstacles if o.track_id != t.track_id]
+            r = self.planner.plan((pose.x, pose.y), (target.x, target.y), without,
+                                  goal_tolerance_m=target.tolerance_m, max_expansions=cfg.max_expansions,
+                                  deadline_s=cfg.max_plan_time_s)
+            self.plans_total += 1
+            if r.ok:
+                disputed = (t, r)
+                break
+        if disputed is None:
+            rec["why"] = "no route even without the robots we cannot see: nothing to check"
+            self._vp = None
+            return None
+        track, opened = disputed
+        unseen = now - track.last_seen
+        wait_s = max(0.0, expiry - unseen)
+        rec.update(track_id=track.track_id, last_xy=[round(track.x, 3), round(track.y, 3)],
+                   unseen_s=round(unseen, 2), opened_route_m=round(opened.length_m, 2))
+        rec["options"].append({"name": "wait for its track to expire", "time_s": round(wait_s, 2)})
+        rec["options"].append({"name": "another route", "time_s": None, "why": "none: every route is blocked"})
+        if self._can_observe(pose.x, pose.y, pose.theta, track.x, track.y, track.track_id):
+            rec.update(chosen="look from here",
+                       why="its last position is in view from here; it clears if it stays unseen")
+            decision["planning_ms"] += (self.clock() - started) * 1000.0
+            return DesiredMotion.stopped(f"no route; checking robot #{track.track_id}'s last position (in view)",
+                                         "no_route")
+        v = cfg.max_speed_mps * 0.7
+        w = max(0.3, cfg.max_omega_radps * 0.8)
+        cands = []
+        prev = getattr(self, "_vp", None)
+        for radius in (cfg.viewpoint_range_m - 0.4, cfg.viewpoint_range_m - 1.4, 2.0):
+            for k in range(24):
+                a = k * math.pi / 12
+                x, y = track.x + radius * math.cos(a), track.y + radius * math.sin(a)
+                if not (0.0 < x < self.planner.geometry.length_m and 0.0 < y < self.planner.geometry.width_m):
+                    continue
+                face = math.atan2(track.y - y, track.x - x)
+                if float(self.planner.clearance_at(x, y, obstacles)) < cfg.own_robot_radius_m + cfg.safety_margin_m:
+                    continue
+                if not self._can_observe(x, y, face, track.x, track.y, track.track_id):
+                    continue
+                cands.append((math.hypot(x - pose.x, y - pose.y), x, y, face))
+        cands.sort()
+        if prev is not None and prev[0] == track.track_id:
+            cands.insert(0, (0.0, prev[1], prev[2], prev[3]))
+        best = None
+        for _, x, y, face in cands[:cfg.viewpoint_max_candidates]:
+            r = self.planner.plan((pose.x, pose.y), (x, y), obstacles, goal_tolerance_m=0.15,
+                                  max_expansions=cfg.max_expansions, deadline_s=cfg.max_plan_time_s)
+            self.plans_total += 1
+            if not r.ok:
+                continue
+            last = r.path[-2] if len(r.path) >= 2 else (pose.x, pose.y)
+            arrive = math.atan2(y - last[1], x - last[0]) if len(r.path) >= 2 else pose.theta
+            turns = abs(wrap_angle(arrive - pose.theta)) + abs(wrap_angle(face - arrive))
+            t_go = r.length_m / v + turns / w + self._seen_empty_after_s
+            if best is None or t_go < best[0]:
+                best = (t_go, x, y, face, r)
+        decision["planning_ms"] += (self.clock() - started) * 1000.0
+        if best is None:
+            rec["options"].append({"name": "drive to a viewpoint", "time_s": None,
+                                   "why": "no reachable spot sees its last position"})
+            rec["why"] = "waiting: no reachable viewpoint"
+            self._vp = None
+            return None
+        t_go, x, y, face, r = best
+        rec["options"].append({"name": "drive to a viewpoint", "time_s": round(t_go, 2),
+                               "xy": [round(x, 2), round(y, 2)], "heading_deg": round(math.degrees(face))})
+        if t_go + cfg.viewpoint_min_gain_s > wait_s and not (prev and prev[0] == track.track_id):
+            rec["why"] = f"waiting ({wait_s:.1f} s) is no slower than looking ({t_go:.1f} s)"
+            self._vp = None
+            return None
+        self._vp = (track.track_id, x, y, face)
+        rec.update(chosen="drive to a viewpoint",
+                   why=(f"robot #{track.track_id} was last seen {unseen:.1f} s ago in the only gap; its track "
+                        f"expires in {wait_s:.1f} s, looking from ({x:.1f}, {y:.1f}) takes about {t_go:.1f} s"))
+        c = Candidate("viewpoint", "viewpoint", x, y, tolerance_m=0.15, final_heading=face)
+        self.active = ActivePlan(self._next_plan_id, c, list(r.path), now, r)
+        self._next_plan_id += 1
+        self._last_plan_time = now
+        decision["plan"] = self._plan_dict(self.active)
+        follow = self.follower.command(pose, self.active.path, c.tolerance_m, face)
+        decision["follower"] = _follow_dict(follow)
+        vx, vy, omega = self._limit(follow, pose, obstacles, 0.0)
+        if vx is None:
+            return DesiredMotion.stopped("viewpoint move blocked inside stopping distance", "imminent_collision")
+        return DesiredMotion(vx, vy, omega,
+                             reason=f"no route; driving to a viewpoint to check robot #{track.track_id}'s last "
+                                    f"position ({unseen:.1f} s unseen)",
+                             target=(x, y), confidence=0.0, field_relative=follow.field_relative,
+                             stamp=now, plan_id=self.active.plan_id, drive_profile=self.drive_profile,
+                             stop_reason="viewpoint")
+
+    def _search_direction(self, pose, omega: float, now: float) -> Tuple[float, Optional[int]]:
+        """Spin toward a robot we are looking for, never away from it.
+
+        A fixed search direction undid a stop-to-look turn on the next cycle
+        that had no route (crowded_fuel:geom seed 101).  The look target is a
+        tracker estimate, nothing more.
+        """
+        if not omega or self._look is None:
+            return omega, None
+        ctx = getattr(self, "_hold_ctx", None)
+        tracks = ctx[1] if ctx else ()
+        track = next((t for t in tracks if t.track_id == self._look["track_id"]), None)
+        if track is None:
+            return omega, None
+        bearing = _bearing(pose, track.x, track.y)
+        if abs(bearing) <= self.cfg.unseen_look_half_angle_rad:
+            return omega, None
+        return math.copysign(abs(omega), bearing), track.track_id
 
     # -- limits ----------------------------------------------------------------
 
@@ -1332,7 +1571,170 @@ class PlanningNavigator:
         rvx = fvx * math.cos(pose.theta) + fvy * math.sin(pose.theta)
         return rvx, 0.0, omega
 
+    #: Escape moves within this heading error drive while correcting the heading;
+    #: larger ones turn in place first (differential drive).
+    TURN_FIRST_RAD = 0.5
+    HOLD_GUARD_SKIP = ("hold", "pose_invalid", "no_field", "localization_recovery", "geometry_unverified",
+                       "disabled", "stale_command")
+
+    def _hold_guard(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
+        """While not translating, keep clear of traffic that is coming at us."""
+        cfg = self.cfg
+        ctx = getattr(self, "_hold_ctx", None)
+        # A planner-side "no translation" (no route, searching in place) still
+        # gets the guard; safety inhibits (pose, recovery, geometry) never do.
+        speed_now = math.hypot(motion.vx_mps, motion.vy_mps)
+        committed = (getattr(self, "_hold_commit", None) is not None
+                     and now - self._hold_commit[1] <= cfg.hold_guard_commit_s)
+        if (not cfg.hold_guard or ctx is None
+                or (speed_now > cfg.hold_guard_apply_below_mps and not committed)
+                or (motion.stop_reason or "") in self.HOLD_GUARD_SKIP):
+            self._hold_commit = None
+            return motion
+        pose, tracks, _ = ctx
+        # Robots seen moving, including ones that left the view: their last
+        # velocity still predicts where they are going (uncertainty grows).
+        robots = [r for r in moving_robots(cfg, tracks, now, ignore_age=True)
+                  if now - r.t0 <= cfg.unseen_guard_max_age_s]
+        # A robot just re-detected after a gap has no confident velocity yet
+        # (the tracker refuses to fit one across the gap).  Until it has, assume it
+        # still moves as it did when we last had a velocity for it
+        # (turn_traffic:approach seed 2: the guard dropped a robot driving at
+        # us the moment it came back into view).
+        last_v = getattr(self, "_guard_last_v", {})
+        seen_ids = {r.track_id for r in robots}
+        for r in robots:
+            last_v[r.track_id] = (r.vx, r.vy, now)
+        for t in tracks:
+            lv = last_v.get(t.track_id)
+            # (Also while its new velocity is still too uncertain to count as
+            # "moving": right after a re-detection the fit is only a few frames.)
+            if t.track_id in seen_ids or lv is None or now - lv[2] > 1.5:
+                continue
+            robots.append(MovingRobot(t.track_id, t.x, t.y, lv[0], lv[1], t.last_seen,
+                                      cfg.opponent_radius_m, True))
+        live = {t.track_id for t in tracks}
+        self._guard_last_v = {k: v for k, v in last_v.items() if k in live and now - v[2] <= 3.0}
+        if not robots:
+            self._hold_commit = None
+            return motion
+        own = cfg.own_robot_radius_m
+        H, step = cfg.hold_guard_horizon_s, 0.05
+        n = int(H / step) + 1
+
+        def robot_at(r, t):
+            age = max(0.0, now - r.t0)
+            return r.x + r.vx * (age + t), r.y + r.vy * (age + t), r.radius_m + cfg.hold_guard_growth_mps * (age + t)
+
+        def clearance(path_fn) -> Tuple[float, float]:
+            worst, when = math.inf, 0.0
+            for i in range(n):
+                t = i * step
+                x, y = path_fn(t)
+                for r in robots:
+                    rx, ry, rr = robot_at(r, t)
+                    c = math.hypot(x - rx, y - ry) - own - rr
+                    if c < worst:
+                        worst, when = c, t
+            return worst, when
+
+        if speed_now > 0.05:
+            # The command as given, held for the horizon (field frame).
+            if motion.field_relative:
+                fvx, fvy = motion.vx_mps, motion.vy_mps
+            else:
+                c_, s_ = math.cos(pose.theta), math.sin(pose.theta)
+                fvx, fvy = c_ * motion.vx_mps - s_ * motion.vy_mps, s_ * motion.vx_mps + c_ * motion.vy_mps
+            cap = cfg.hold_guard_max_m / max(speed_now, 1e-6)
+            here_name = "as commanded (slow)"
+            here_fn = lambda t: (pose.x + fvx * min(t, cap), pose.y + fvy * min(t, cap))  # noqa: E731
+        else:
+            here_name = "hold" if abs(motion.omega_radps) < 1e-6 else "finish turn"
+            here_fn = lambda t: (pose.x, pose.y)  # noqa: E731
+        hold_c, hold_t = clearance(here_fn)
+        record: Dict[str, Any] = {"robots": [r.track_id for r in robots], "horizon_s": H,
+                                  "hold_clearance_m": round(hold_c, 3), "hold_closest_t": round(hold_t, 2),
+                                  "options": [{"name": here_name, "clearance_m": round(hold_c, 3)}],
+                                  "action": here_name}
+        decision["hold_guard"] = record
+        if hold_c >= cfg.hold_guard_margin_m:
+            record["why"] = f"{here_name} keeps {hold_c:.2f} m from the predicted traffic"
+            self._hold_commit = None
+            return motion
+        v = cfg.max_speed_mps * (1.0 if (hold_c < 0 and cfg.hold_guard_escape_full_speed)
+                                 else cfg.hold_guard_speed_frac)
+        a = max(1e-3, cfg.max_accel_mps2)
+        diff = self.drive_profile == "differential"
+        w = max(0.3, cfg.max_omega_radps * 0.8)
+        static_obs = self.obstacles([t for t in tracks if t.track_id not in {r.track_id for r in robots}], now)
+        best = kept = None
+        commit = getattr(self, "_hold_commit", None)
+        if commit is not None and now - commit[1] > cfg.hold_guard_commit_s:
+            commit = None
+        for k in range(8):
+            ang = k * math.pi / 4
+            ux, uy = math.cos(ang), math.sin(ang)
+            sign, turn, t_turn, face = 1.0, 0.0, 0.0, ang
+            if diff:
+                # A differential rover drives along its heading: forward or in
+                # reverse, whichever needs the smaller turn first.
+                err_f = wrap_angle(ang - pose.theta)
+                err_b = wrap_angle(ang + math.pi - pose.theta)
+                sign, err = (1.0, err_f) if abs(err_f) <= abs(err_b) else (-1.0, err_b)
+                turn, face = err, wrap_angle(pose.theta + err)
+                t_turn = abs(err) / w if abs(err) > self.TURN_FIRST_RAD else 0.0
+
+            def along(t, ux=ux, uy=uy, t_turn=t_turn):
+                t = max(0.0, t - t_turn)
+                ta = v / a
+                d = 0.5 * a * t * t if t < ta else 0.5 * a * ta * ta + v * (t - ta)
+                d = min(d, cfg.hold_guard_max_m)
+                return pose.x + ux * d, pose.y + uy * d
+            name = f"{'forward' if sign > 0 else 'reverse'} toward {int(round(math.degrees(ang))) % 360} deg" \
+                if diff else f"move {int(round(math.degrees(ang))) % 360} deg"
+            if diff and abs(turn) > self.TURN_FIRST_RAD:
+                name += f" (turn {math.degrees(turn):+.0f} deg first)"
+            end = along(H + t_turn)
+            static_c = self.planner.segment_clearance((pose.x, pose.y), end, static_obs) - own
+            c, _ = clearance(along)
+            ok = static_c >= cfg.safety_margin_m * 0.5
+            record["options"].append({"name": name, "clearance_m": round(c, 3),
+                                      "static_clearance_m": round(static_c, 3), "feasible": ok})
+            if ok and (best is None or c > best[1]):
+                best = (name, c, ux, uy, sign, turn, face)
+            if ok and commit is not None and k == commit[0]:
+                kept = (name, c, ux, uy, sign, turn, face)
+        if kept is not None and best is not None and best[1] - kept[1] < cfg.hold_guard_min_gain_m \
+                and kept[1] >= hold_c:
+            best = kept  # keep the escape we chose unless another is clearly better
+            record["kept_previous"] = True
+        if best is not None and best[1] >= hold_c + cfg.hold_guard_min_gain_m \
+                or (kept is not None and best is kept):
+            name, c, ux, uy, sign, turn, face = best
+            # (Re)start the commitment every cycle we make room: it lapses
+            # only hold_guard_commit_s after the guard stops choosing a move.
+            self._hold_commit = (int(round(math.atan2(uy, ux) / (math.pi / 4))) % 8, now)
+            record.update(action=name, why=(f"holding would leave {hold_c:.2f} m to robot traffic in {hold_t:.1f} s; "
+                                            f"'{name}' keeps {c:.2f} m"))
+            if diff and abs(turn) > self.TURN_FIRST_RAD:
+                out = DesiredMotion(0.0, 0.0, math.copysign(w, turn), field_relative=False)
+            elif diff:
+                out = DesiredMotion(sign * v, 0.0, max(-w, min(w, 2.0 * turn)), field_relative=False)
+            else:
+                out = DesiredMotion(ux * v, uy * v, 0.0, field_relative=True)
+            out.reason = f"making room: {record['why']} (was: {motion.reason})"
+            out.confidence, out.stop_reason, out.stamp = motion.confidence, "making_room", now
+            out.target, out.plan_id = motion.target, motion.plan_id
+            self._last_cmd = (out.vx_mps, out.vy_mps, out.omega_radps)
+            return out
+        self._hold_commit = None
+        record["why"] = (f"holding leaves {hold_c:.2f} m in {hold_t:.1f} s and no feasible move does "
+                         f"{cfg.hold_guard_min_gain_m:.2f} m better"
+                         + ("; contact may be unavoidable from what we can see" if hold_c < 0 else ""))
+        return motion
+
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
+        motion = self._hold_guard(decision, motion, now)
         decision["terrain"] = self.last_terrain
         decision["terrain_limits"] = dict(self.terrain_limits)
         if motion.hard_stop or motion.translation_inhibited:

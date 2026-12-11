@@ -605,6 +605,8 @@ def run(case: str, seed: int, out_dir: str, impl_root: Optional[str] = None, imp
             row["sub_clear"] = list(sub_clear)
         if navd.get("unseen_guard"):
             row["guard"] = navd["unseen_guard"]
+        if navd.get("hold_guard"):
+            row["hold_guard"] = navd["hold_guard"]
         if path != prev_path:
             row["path"] = path
             prev_path = path

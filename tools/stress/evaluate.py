@@ -630,6 +630,15 @@ def evaluate(raw: Dict[str, Any]) -> Dict[str, Any]:
     if raw.get("loc"):
         out["localization"] = _localization(raw, tl, ev)
     out["scorecard"] = scorecard(out)
+    if raw.get("family") == "turn_traffic" and out.get("contact_details"):
+        cd = out["contact_details"][0]
+        name = cd["with"]
+        first_vis = next((r["t"] for r in tl if str(r["view"].get(name, "")).startswith("vis")), None)
+        need = own_r + radii[name]
+        escape = (math.pi / 2) / nav["max_omega_radps"] + math.sqrt(2 * need / nav["max_accel_mps2"])
+        out["unavoidable"] = {"first_visible_t": first_vis, "contact_t": cd["t"],
+                              "available_s": None if first_vis is None else round(cd["t"] - first_vis, 2),
+                              "escape_min_s": round(escape, 2)}
     out["checks"] = _checks(raw, out)
     out["passed"] = all(c["passed"] for c in out["checks"])
     events.sort(key=lambda e: e["t"])
@@ -1036,11 +1045,30 @@ def _trap(raw, tl, paths, radii, own_r) -> Dict[str, Any]:
             if occ:
                 clear_t = None
         res[f"{side}_gap_clear_t"] = clear_t
-    rs = next((r["t"] for r in tl if r["t"] > 1.0 and r["rover"][3] > 0.1 and r["rover"][0] > 1.3), None)
+    # Restart = first GOAL-DIRECTED motion off the start.  Driving to a
+    # viewpoint is still waiting for a route (reported separately).
+    rs = next((r["t"] for r in tl if r["t"] > 1.0 and r["rover"][3] > 0.1 and r["stop"] != "viewpoint"
+               and math.hypot(r["rover"][0] - 1.0, r["rover"][1] - BOTTOM_Y) > 0.3), None)
     res["moved_off_start_t"] = rs
+    res["viewpoint_t"] = next((r["t"] for r in tl if r["stop"] == "viewpoint"), None)
     opened = [res[f"{s}_gap_clear_t"] for s in lanes if res[f"{s}_gap_clear_t"] is not None]
+    # First observable opportunity: the first cycle at or after the gap
+    # opened at which the tracks the rover HELD allowed a route to the goal.
+    res["evidence_route_t"] = None
+    if opened:
+        goal = tuple(raw["task"]["pose"][:2]) if raw.get("task", {}).get("pose") else (11.0, BOTTOM_Y)
+        for r in tl[::2]:
+            if r["t"] < min(opened) - 0.5:
+                continue
+            held = [(tr[1], tr[2], 0.35) for tr in r["tracks"]]
+            if astar(raw["field"], (r["rover"][0], r["rover"][1]), tuple(goal), held, own_r) is not None:
+                res["evidence_route_t"] = r["t"]
+                break
     if opened and rs is not None:
         res["restart_delay_s"] = round(rs - min(opened), 3)
+        if res["evidence_route_t"] is not None:
+            res["restart_after_evidence_s"] = round(rs - res["evidence_route_t"], 3)
+            res["evidence_after_open_s"] = round(res["evidence_route_t"] - min(opened), 3)
     return res
 
 
@@ -1216,10 +1244,22 @@ def _checks(raw, out) -> List[Dict[str, Any]]:
         c("no ID swap", out["id_swaps"] == 0, str(out["id_swaps"]))
         c("no merged robots", out["merges"] == 0, str(out["merges"]))
         c("no false velocity after re-appearance", out["false_velocity"] == 0, str(out["false_velocity"]))
+    if ex.get("no_making_room"):
+        n_mr = sum(1 for r in raw["timeline"] if r.get("stop") == "making_room")
+        c("no unnecessary 'making room' move", n_mr == 0, f"{n_mr} cycle(s)")
     if ex.get("stationary_track"):
         sp = out["stationary_track_max_speed"].get(ex["stationary_track"])
         c("parked robot's track stays still while we turn (< 0.25 m/s)", sp is not None and sp < 0.25, f"max {sp} m/s")
-    if ex.get("control_contact_expected"):
+    if ex.get("control_contact_expected") and sc.family == "turn_traffic":
+        # Seen, but too late: compare the time from first visibility to contact
+        # with the least time ANY escape needs (differential: a quarter turn at
+        # full rate, then accelerating sideways by both radii).  Evaluation-only.
+        u = out.get("unavoidable") or {}
+        c("CONTROL: contact expected; less time from first visibility to contact than the fastest escape",
+          out["contacts"] > 0 and u.get("available_s") is not None and u["available_s"] < u["escape_min_s"],
+          f"{out['contacts']} contact(s); first visible {u.get('first_visible_t')} s, contact {u.get('contact_t')} s: "
+          f"{u.get('available_s')} s available vs {u.get('escape_min_s')} s minimum escape")
+    elif ex.get("control_contact_expected"):
         c("CONTROL: contact expected and never visible before it (counts as a physical contact)",
           out["contacts"] > 0 and all(d["class"] == "never_seen" for d in out["contact_details"]),
           f"{out['contacts']} contact(s)")

@@ -44,10 +44,13 @@ def robot(x, y, last_seen, vx=0.25, vy=0.0):
                  velocity_valid=True, kind="robot", confidence=0.9, hit_count=30, velocity_sigma=0.02)
 
 
-def drive_until(n, robots_at, t_end, x0=4.1, y0=2.2):
-    """Run the navigator at 50 Hz with a kinematic rover (no plant lag)."""
+def drive_until(n, robots_at, t_end, x0=4.1, y0=2.2, pose_out=None):
+    """Run the navigator at 50 Hz with a kinematic rover (no plant lag).
+    ``pose_out``: a one-item list kept at the current (x, y, theta)."""
     x, y, th, t, out = x0, y0, 0.0, 0.0, []
     while t < t_end:
+        if pose_out is not None:
+            pose_out[0] = (x, y, th)
         m = n.plan(est(x, y, th, t), [], robots_at(t), t)
         v = m.vx_mps if not m.field_relative else math.hypot(m.vx_mps, m.vy_mps)
         x += v * math.cos(th) * 0.02
@@ -149,8 +152,28 @@ def test_a_robot_last_seen_parked_does_not_trigger_repeated_looks():
     # rover looped for 20 s.  The guard is for robots that were MOVING
     # shortly before they were lost; a parked one keeps the planner's
     # ordinary staleness growth.
+    #
+    # Changed requirement (shove/lost-robot round): a robot last seen parked
+    # IS now compared with our stopping envelope (it could start moving while
+    # out of view: stress parked_lost:toward), so ONE look is allowed.  What
+    # must never happen is the loop: after a look finds it still parked
+    # there, it is not looked at again (unseen_guard_parked_recheck_s).
     n, cfg = nav()
-    rec = drive_until(n, lambda t: [robot(5.2, 1.5, last_seen=-0.5, vx=0.0)], 1.5)  # never seen moving
+    seen = {"t": -0.5}
+
+    def robots(t):
+        # Re-detected while the rover faces it, exactly as the camera would.
+        if n._look is not None and abs(math.atan2(1.5 - n_pose[0][1], 5.2 - n_pose[0][0]) - n_pose[0][2]) < 0.5:
+            seen["t"] = t
+        return [robot(5.2, 1.5, last_seen=seen["t"], vx=0.0)]
+    n_pose = [(4.1, 2.2, 0.0)]
+    rec = drive_until(n, robots, 4.0, pose_out=n_pose)
+    episodes = sum(1 for a, b in zip(rec, rec[1:]) if b[6] == "unseen_robot" and a[6] != "unseen_robot")
+    assert episodes <= 1, episodes
+    # With parked robots excluded (0993e0c behaviour) there is no look at all.
+    n, cfg = nav()
+    cfg.unseen_guard_parked = False
+    rec = drive_until(n, lambda t: [robot(5.2, 1.5, last_seen=-0.5, vx=0.0)], 1.5)
     assert not any(r[6] == "unseen_robot" for r in rec)
 
 

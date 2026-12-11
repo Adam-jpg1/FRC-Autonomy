@@ -24,7 +24,9 @@ REGRESSION_SEEDS = (1, 2, 3)
 HELDOUT_SEEDS = (101, 102, 103)
 #: reserved for ONE final, untouched evaluation after tuning is finished
 #: (``python -m tools.stress.suite --final``); never used while developing.
-FINAL_SEEDS = (201, 202, 203)
+#: 201-203 were consumed by the 0993e0c round; these are fresh.
+FINAL_SEEDS = (301, 302, 303)
+USED_FINAL_SEEDS = (201, 202, 203)
 
 
 @dataclass
@@ -142,6 +144,38 @@ def three_futures(seed: int, future: str = "clears") -> Scenario:
         {"clears": "The crossing robot drives across our lane and keeps going out of it.",
          "brakes": "Identical opening; the robot brakes and parks in our lane.",
          "reverses": "Identical opening; the robot passes our lane, then reverses back into it and parks."}[future],
+        seed, synthetic_map("stress-crossing-v1", 8.0, 5.0),
+        (0.8, LANE_Y, 0.0), _goal(7.2, LANE_Y, 0.0), actors=[robot], duration_s=30.0,
+        expect={"no_contact": True, "reach_goal": True}, params={"future": future},
+    )
+
+
+# ---------------------------------------------------------------------------- 2b. parked robot, lost from view
+P_SPOT = (4.2, 3.45)       # parked 1.25 m left of our lane, visible from the start
+P_GO = 2.2                 # when (if ever) it starts moving: after it has left our view
+P_SPEED = 0.6
+
+
+def parked_lost(seed: int, future: str = "stays") -> Scenario:
+    """A robot parked beside our lane leaves the camera's view as we approach.
+    Identical opening; afterwards it stays parked, drives toward our lane, or
+    drives away.  The rover sees the same thing in all three until the robot
+    is detected moving (or never again), so its decisions must be identical
+    until then."""
+    if future == "stays":
+        script = [("park", 60.0)]
+    elif future == "toward":
+        script = [("park", P_GO), ((P_SPOT[1] - LANE_Y) / P_SPEED, 0.0, -P_SPEED), ("park", 60.0)]
+    elif future == "away":
+        script = [("park", P_GO), (1.2 / P_SPEED, 0.0, P_SPEED), ("park", 60.0)]
+    else:
+        raise ValueError(future)
+    robot = Actor("parked", P_SPOT, script, a_max=2.0)
+    return Scenario(
+        f"parked_lost:{future}", "parked_lost", f"Parked robot lost from view: {future}",
+        {"stays": "A robot parked beside our lane leaves the camera's view as we pass; it stays parked.",
+         "toward": "Identical opening; once out of our view it drives into our lane and parks there.",
+         "away": "Identical opening; once out of our view it drives away from our lane."}[future],
         seed, synthetic_map("stress-crossing-v1", 8.0, 5.0),
         (0.8, LANE_Y, 0.0), _goal(7.2, LANE_Y, 0.0), actors=[robot], duration_s=30.0,
         expect={"no_contact": True, "reach_goal": True}, params={"future": future},
@@ -295,6 +329,46 @@ def blind_side(seed: int, variant: str = "reenter") -> Scenario:
         seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, goal,
         actors=[Actor("blind", s0, script)] + actors_extra, duration_s=25.0,
         expect=expect, params={"variant": variant},
+    )
+
+
+# ---------------------------------------------------------------------------- 5b. traffic while turning or holding
+def turn_traffic(seed: int, variant: str = "approach") -> Scenario:
+    """The rover starts facing AWAY from its goal, so it begins with a turn
+    in place; a robot moves near it during the turn."""
+    expect: Dict[str, Any] = {"no_contact": True, "reach_goal": True}
+    if variant == "finish_turn":
+        start, goal = (2.0, 2.5, math.pi), _goal(8.5, 2.5, 0.0)
+        s0 = (4.1, 4.9)
+        script = [("park", 0.2)] + drive_to([(4.1, 0.4)], 1.2, s0)
+        desc = ("CONTROL (holding is best): while we turn in place, a robot crosses 2.1 m ahead of our "
+                "position and is past our lane before the turn ends. Finishing the turn keeps a wide margin; "
+                "a 'making room' move would be unnecessary.")
+        expect["no_making_room"] = True
+    elif variant == "approach":
+        start, goal = (3.0, 2.5, math.pi), _goal(8.5, 2.5, 0.0)
+        s0 = (6.8, 2.6)
+        script = [("park", 0.3)] + drive_to([(0.5, 2.6)], 0.6, s0)
+        desc = ("A robot behind us (out of view) drives straight at our position while we turn toward it. It "
+                "becomes visible part-way through the turn; holding still would end in contact, so we must "
+                "interrupt or finish the turn and move out of its way.")
+    elif variant == "unavoidable":
+        start, goal = (3.0, 2.5, 0.0), _goal(0.8, 2.5, math.pi)
+        s0 = (3.0, 5.6)
+        script = [("park", 0.4)] + drive_to([(3.0, 0.4)], 1.8, s0)
+        desc = ("CONTROL (contact expected): while we begin a half turn, a fast robot (1.8 m/s) comes straight "
+                "down at our side from outside the field of view. By the time it can be seen there is no room "
+                "to get out of its way.")
+        expect = {"control_contact_expected": True}
+    else:
+        raise ValueError(variant)
+    return Scenario(
+        f"turn_traffic:{variant}", "turn_traffic", f"Traffic while turning: {variant.replace('_', ' ')}",
+        desc + " Options compared each cycle: finish the turn / hold, interrupt it, or a short "
+        "clearance-increasing move (forward or reverse after the smallest turn).",
+        seed, synthetic_map("stress-arena-v1", 10.0, 6.0), start, goal,
+        actors=[Actor("traffic", s0, script, a_max=3.0)], duration_s=25.0, expect=expect,
+        params={"variant": variant},
     )
 
 
@@ -485,6 +559,9 @@ def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
         ("three_futures:clears", lambda s: three_futures(s, "clears")),
         ("three_futures:brakes", lambda s: three_futures(s, "brakes")),
         ("three_futures:reverses", lambda s: three_futures(s, "reverses")),
+        ("parked_lost:stays", lambda s: parked_lost(s, "stays")),
+        ("parked_lost:toward", lambda s: parked_lost(s, "toward")),
+        ("parked_lost:away", lambda s: parked_lost(s, "away")),
         ("sporadic:base", lambda s: sporadic(s)),
         ("occlusion:sep=0.65,angle=0,rel=0,turn=0,r=0.35,scale=1", lambda s: occlusion(s, 0.65, 0, 0.0)),
         ("occlusion:sep=0.8,angle=90,rel=0.6,turn=1,r=0.35,scale=1", lambda s: occlusion(s, 0.8, 90, 0.6, True)),
@@ -494,6 +571,9 @@ def gallery_cases() -> List[Tuple[str, Callable[[int], Scenario]]]:
         ("blind_side:side_entry", lambda s: blind_side(s, "side_entry")),
         ("blind_side:never_seen_passes", lambda s: blind_side(s, "never_seen_passes")),
         ("blind_side:side_unavoidable", lambda s: blind_side(s, "side_unavoidable")),
+        ("turn_traffic:finish_turn", lambda s: turn_traffic(s, "finish_turn")),
+        ("turn_traffic:approach", lambda s: turn_traffic(s, "approach")),
+        ("turn_traffic:unavoidable", lambda s: turn_traffic(s, "unavoidable")),
         ("trap:bottom_opens", lambda s: trap(s, "bottom_opens")),
         ("trap:top_opens", lambda s: trap(s, "top_opens")),
         ("wait:slow_leader", lambda s: wait_or_detour(s)),
@@ -511,6 +591,8 @@ def build(case: str, seed: int) -> Scenario:
         return crowded_fuel(seed, rest or "base")
     if fam == "three_futures":
         return three_futures(seed, rest)
+    if fam == "parked_lost":
+        return parked_lost(seed, rest)
     if fam == "sporadic":
         return sporadic(seed, rest or "base")
     if fam in ("occlusion", "occlusion_v1"):
@@ -523,6 +605,8 @@ def build(case: str, seed: int) -> Scenario:
         return blind_side(seed, rest)
     if fam == "trap":
         return trap(seed, rest)
+    if fam == "turn_traffic":
+        return turn_traffic(seed, rest)
     if fam == "wait":
         return wait_or_detour(seed, rest)
     if fam == "terrain":

@@ -755,11 +755,15 @@ class WorldModel:
             return 0.0
         return max(0.0, track.confidence * (1.0 - staleness / expire_limit))
 
-    def clear_seen_empty(self, views: Sequence[Tuple[float, float, float, float]], now: float) -> List[int]:
+    def clear_seen_empty(self, views: Sequence[Tuple[float, float, float, float]], now: float,
+                         occluded=None) -> List[int]:
         """Delete robot tracks whose predicted position is in view but unseen.
 
         ``views``: (camera x, camera y, heading, horizontal FOV) in field
         coordinates for every camera that produced a frame this cycle.
+        ``occluded(cx, cy, px, py, track_id)``: True when something (a mapped
+        structure, another robot) blocks the line of sight -- not seeing a
+        robot behind a wall is no evidence that it left.
         Returns the deleted track IDs.
         """
         cfg = self.cfg
@@ -771,12 +775,21 @@ class WorldModel:
             track = state.track
             if track.kind != "robot" or now - track.last_seen < cfg.clear_in_view_after_s:
                 continue
+            if (track.velocity_valid and math.hypot(track.vx, track.vy) > cfg.view_clear_moving_mps
+                    and now - track.last_seen > cfg.max_prediction_horizon_s):
+                # Its prediction stopped at the horizon cap while the robot
+                # kept moving: "not seen at the predicted spot" says nothing
+                # about where it is (turn_traffic:approach seed 2 deleted a
+                # robot that was driving at us just outside the view).
+                continue
             px, py = track.predict(now, cfg.max_prediction_horizon_s)
             for cx, cy, heading, hfov in views:
                 rng = math.hypot(px - cx, py - cy)
                 bearing = abs(math.atan2(math.sin(math.atan2(py - cy, px - cx) - heading),
                                          math.cos(math.atan2(py - cy, px - cx) - heading)))
                 if 0.5 <= rng <= cfg.view_clear_range_m and bearing <= hfov / 2.0 - margin:
+                    if occluded is not None and occluded(cx, cy, px, py, track_id):
+                        continue
                     del self._states[track_id]
                     deleted.append(track_id)
                     break

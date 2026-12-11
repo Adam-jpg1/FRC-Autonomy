@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from tools.stress import scenarios as SC
+from tools.stress.engine import run as engine_run
 from tools.stress.evaluate import behaviour_fingerprint, evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,15 +115,17 @@ def test_occlusion_sweep_never_starts_a_robot_through_our_start():
 
 
 def test_restart_delay_is_split_and_explained(tmp_path):
-    """trap:top_opens: the gap opens while the blocking robot is remembered 6 m away,
-    beyond the 5 m in-view clearing range, so the delay is track memory, not planning
-    or actuation; a 'Why are we still stopped?' moment carries the timings."""
-    ev = evaluate(run("trap:top_opens", 1, tmp_path / "t"))
-    late = [r for r in ev["restarts"] if r["stopped_after_feasible_s"] >= 0.5]
-    assert late, ev["restarts"]
-    r = late[0]
-    assert r["open_t"] <= r["evidence_t"] <= r["select_t"] <= r["ack_t"] <= r["move_t"]
-    assert r["evidence_by"] == "expired" and r["intervals_s"]["track_memory"] > 2.0
-    assert r["intervals_s"]["actuation"] < 0.2
-    whys = [e for e in ev["events"] if e["kind"] == "why_stopped" and e["why"]["open_t"] == r["open_t"]]
-    assert whys and whys[0]["t"] >= r["open_t"]   # shown while still stopped after it became feasible
+    """trap:top_opens.  At 0993e0c the gap opened while the blocking robot was
+    remembered 6 m away (beyond the 5 m in-view clearing range) and the rover waited
+    4.7 s for the track to expire.  Now the leaving robot stays a MOVING track (it is
+    no longer wrongly cleared "seen empty" past its prediction horizon), so the timed
+    crossing check sees it driving out of the gap and the rover starts as it leaves.
+    The metric still separates the physical opening, the evidence and the restart."""
+    ev = evaluate(engine_run("trap:top_opens", 1, str(tmp_path / "t")))
+    t = ev["trap"]
+    assert t["top_gap_clear_t"] is not None and t["evidence_route_t"] is not None
+    assert t["restart_delay_s"] <= 0.5, t          # not a 4.7 s wait any more
+    assert t["evidence_after_open_s"] < 1.0, t
+    assert ev["contacts"] == 0
+    for r in ev["restarts"]:
+        assert set(r["intervals_s"]) == {"visibility", "track_memory", "planner", "actuation", "motion"}
