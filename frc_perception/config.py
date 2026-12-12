@@ -145,6 +145,9 @@ class CameraConfig:
     #: Explicit limit used for the receive-time approximation's uncertainty.
     max_receive_latency_s: float = 0.05
 
+    #: Camera model, for the record and preflight output (e.g. "Arducam
+    #: B0385 (OV9782 colour)").  Informational; behaviour follows color_mode.
+    model: str = ""
     #: Set False to keep a camera configured but out of the running system.
     enabled: bool = True
     #: Run the AprilTag detector on this camera's frames.
@@ -1195,8 +1198,10 @@ class AppConfig:
 #: two-colour-camera FRC configuration, unchanged, so existing deployments
 #: keep working.  Select another with ``--profile`` (run.py and the
 #: scripts) or the ``FRC_PROFILE`` environment variable.
-PROFILES: Tuple[str, ...] = ("frc_dual_color", "frc_single_color", "rover_mono")
-DEFAULT_PROFILE = "frc_dual_color"
+PROFILES: Tuple[str, ...] = ("frc_7447", "frc_dual_color", "frc_single_color", "rover_mono")
+#: Team 7447's robot (Round 2).  The original two-camera FRC configuration
+#: stays available unchanged as ``frc_dual_color``.
+DEFAULT_PROFILE = "frc_7447"
 
 
 def load_config(profile: Optional[str] = None) -> AppConfig:
@@ -1212,6 +1217,7 @@ def load_config(profile: Optional[str] = None) -> AppConfig:
     if name not in PROFILES:
         raise ValueError(f"unknown profile {name!r}; choose one of {PROFILES}")
     builder = {
+        "frc_7447": _profile_frc_7447,
         "frc_dual_color": _profile_frc_dual_color,
         "frc_single_color": _profile_frc_single_color,
         "rover_mono": _profile_rover_mono,
@@ -1259,6 +1265,42 @@ def _profile_frc_dual_color() -> AppConfig:
             _frc_camera("cam1", 2),
         ],
     )
+
+
+def _profile_frc_7447() -> AppConfig:
+    """Team 7447's competition robot (ronin7447/2026-rebuilt).
+
+    * Pose: the team's own fused pose (CTRE Kalman estimator with their
+      PhotonVision cameras), read from DriveState/Pose -- external mode.
+    * Cameras: the two Arducam B0332 mono cameras ARE the team's
+      PhotonVision cameras APRILTAG_LEFT / APRILTAG_RIGHT.  PhotonVision
+      owns them; this profile does not list them, so the Jetson never opens
+      them.  The Jetson owns ONE new front-facing colour camera for objects.
+    * Drivetrain: CTRE Phoenix 6 swerve (holonomic).
+    """
+    cfg = AppConfig(
+        platform="jetson_orin_nano_super",
+        networktables=NetworkTablesConfig(team_number=0),
+        cameras=[
+            CameraConfig(
+                name="cam0",
+                model="Arducam B0385 (OV9782 colour, global shutter)",
+                device_path="",  # MUST INPUT: /dev/v4l/by-id/... of the colour camera
+                color_mode="color",
+                # MUST INPUT: confirm a mode the camera lists with
+                #   v4l2-ctl -d <path> --list-formats-ext
+                width=1280, height=800, fps=60, fourcc="MJPG",
+                # MUST INPUT: measure the mount on the robot (front-facing).
+                mount_x_m=0.0, mount_y_m=0.0, mount_z_m=0.0,
+                pitch_deg=None, yaw_deg=None, roll_deg=None,
+                use_for_objects=True,
+                use_for_apriltags=False,
+            ),
+        ],
+    )
+    cfg.localization.mode = "external"
+    cfg.navigation.drive_profile = "holonomic"  # CTRE Phoenix 6 swerve (TunerConstants.java)
+    return cfg
 
 
 def _profile_frc_single_color() -> AppConfig:
@@ -1458,6 +1500,13 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
     loc = cfg.localization
     if loc.mode not in LOCALIZATION_MODES:
         fail("localization.mode", f"must be one of {LOCALIZATION_MODES}; got {loc.mode!r}")
+    if loc.mode == "external":
+        tag_cams = [c.name for c in cfg.enabled_cameras if c.use_for_apriltags]
+        if tag_cams:
+            warn("localization.mode",
+                 f"external mode ignores Jetson AprilTag fixes, but camera(s) {', '.join(tag_cams)} "
+                 "have use_for_apriltags=True: wasted CPU. The team's PhotonVision owns the tag "
+                 "cameras; set use_for_apriltags=False")
     if loc.external_pose_timeout_s <= 0:
         fail("localization.external_pose_timeout_s", "must be positive")
     if loc.apriltag.tag_size_m is None:

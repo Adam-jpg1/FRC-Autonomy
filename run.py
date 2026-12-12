@@ -6,6 +6,7 @@
     python run.py --sim-nt         # run with simulated NetworkTables
     python run.py --replay cam0=data/clips/practice.mp4 --sim-nt
     python run.py --profile rover_mono --check   # one mono camera, practice rover
+    python run.py --check                        # default profile: team 7447 robot (frc_7447)
 
 Profiles (frc_perception/config.py PROFILES): frc_dual_color (default,
 unchanged), frc_single_color, rover_mono.  FRC_PROFILE=... works too.
@@ -571,7 +572,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--profile",
         default=None,
-        help="configuration profile (frc_dual_color | frc_single_color | rover_mono); "
+        help="configuration profile (frc_7447 | frc_dual_color | frc_single_color | rover_mono); "
         "default: $FRC_PROFILE or frc_dual_color",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="debug logging")
