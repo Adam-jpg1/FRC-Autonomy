@@ -46,7 +46,7 @@ def test_row_round_trip_and_fits_one_datagram_with_a_full_field():
     assert len(ipc.encode("sim_truth", row)) <= ipc.MAX_DATAGRAM
     back = truth_from_row(ipc.decode(ipc.encode("sim_truth", row)), now=9.0)
     assert back.pose == t.pose and len(back.fuel) == 504 and back.robots == t.robots
-    assert back.time == 9.0  # stamped on receipt in the perception process
+    assert back.time == 3.0  # bridge and perception share the host monotonic clock
 
 
 def test_backends_report_no_truth_by_default():
@@ -73,12 +73,23 @@ def _bridge_nt(read_sim_truth: bool):
     nt = BridgeNT(cfg, clock=lambda: 50.0)
     t = SimTruth(pose=(1.0, 2.0, 0.0), fuel=((3.0, 2.0, 0.07),), robots=(), time=0.0)
     nt.endpoint = _FakeEndpoint([{"type": "sim_truth", **truth_to_row(t)}])
+    nt.poll()
     return nt
 
 
 def test_bridge_backend_delivers_forwarded_truth_only_when_enabled():
     on = _bridge_nt(True)
     truth = on.read_sim_truth()
-    assert truth is not None and truth.fuel == ((3.0, 2.0, 0.07),) and truth.time == 50.0
+    assert truth is not None and truth.fuel == ((3.0, 2.0, 0.07),) and truth.time == 0.0
     off = _bridge_nt(False)
     assert off.read_sim_truth() is None
+
+
+def test_camera_sample_rejects_truncated_and_nonfinite_values():
+    from frc_perception.sim_camera import truth_from_sample
+
+    values = [3., 2., 1., 0., 1., 4., 2., 0.075]
+    assert truth_from_sample(values, 1.).sequence == 3
+    assert truth_from_sample(values[:-1], 1.) is None
+    assert truth_from_sample(values + [0.], 1.) is None
+    assert truth_from_sample(values[:-1] + [float("inf")], 1.) is None

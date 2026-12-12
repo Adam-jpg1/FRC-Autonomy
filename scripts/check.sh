@@ -22,7 +22,7 @@ echo "== real-ntcore tests ($NTPY)"
 "$NTPY" -m pytest -o addopts="" -q -p no:cacheprovider tests/test_team_topics_ntcore.py tests/test_goal_output_ntcore.py
 
 echo "== bridge smoke test"
-PYTHONPATH="$PWD:$PWD/nt_bridge${PYTHONPATH:+:$PYTHONPATH}" "$NTPY" -m nt_bridge --profile frc_7447 &
+PYTHONPATH="$PWD:$PWD/nt_bridge${PYTHONPATH:+:$PYTHONPATH}" "$NTPY" -m nt_bridge --profile frc_7447 --server 127.0.0.1 &
 BRIDGE=$!
 trap 'kill $BRIDGE 2>/dev/null || true' EXIT
 sleep 2

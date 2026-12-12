@@ -27,6 +27,11 @@ def build_replay_html(log: str, output: str, max_snapshots: int = 20000, extra_h
     """``extra_header``: extra keys merged into the header (e.g. the stress
     suite's evaluation events).  They are display annotations, not decisions."""
     run = load_run(log)
+    return write_replay(run, output, max_snapshots, extra_header)
+
+
+def write_replay(run, output, max_snapshots=20000, extra_header=None):
+    """Embed a loaded decision run, optionally annotated offline."""
     snaps = run["snapshots"]
     if extra_header:
         run["header"] = dict(run["header"], **extra_header)

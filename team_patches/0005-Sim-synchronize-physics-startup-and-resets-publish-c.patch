@@ -1,0 +1,250 @@
+From 33c8d7071a7239c62b5830da2c905542e564410f Mon Sep 17 00:00:00 2001
+From: Adam-jpg1 <216592176+Adam-jpg1@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:35:36 +0000
+Subject: [PATCH] Sim: synchronize physics startup and resets, publish camera
+ snapshots and support local fixtures
+
+---
+ build.gradle                                  |  2 +-
+ .../robot/sim/MapleSimSwerveDrivetrain.java   | 11 ++-
+ src/main/java/frc/robot/sim/SimHarness.java   |  3 +
+ src/main/java/frc/robot/sim/SimRobots.java    |  6 +-
+ src/main/java/frc/robot/sim/SimWorld.java     | 70 ++++++++++++++++---
+ .../subsystems/CommandSwerveDrivetrain.java   |  6 +-
+ 6 files changed, 82 insertions(+), 16 deletions(-)
+
+diff --git a/build.gradle b/build.gradle
+index 0c097d9..119aac1 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -81,7 +81,7 @@ test {
+ }
+ 
+ // Simulation configuration (e.g. environment variables).
+-wpi.sim.addGui().defaultEnabled = true
++wpi.sim.addGui().defaultEnabled = !project.hasProperty("headlessSim")
+ wpi.sim.addDriverstation()
+ 
+ // Setting up my Jar File. In this case, adding all libraries into the main jar ('fat jar')
+diff --git a/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java b/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
+index f264299..eee64df 100644
+--- a/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
+@@ -130,8 +130,17 @@ public class MapleSimSwerveDrivetrain {
+      * <p>Updates the Maple-Sim simulation and injects the results into the simulated CTRE devices, including motors and
+      * the IMU.
+      */
++    static volatile long ticks;
++
+     public void update() {
+-        SimulatedArena.getInstance().simulationPeriodic();
++        synchronized (SimWorld.class) {
++            SimulatedArena.getInstance().simulationPeriodic();
++            ticks++;
++        }
++        updateGyro();
++    }
++
++    public void updateGyro() {
+         pigeonSim.setRawYaw(
+                 mapleSimDrive.getSimulatedDriveTrainPose().getRotation().getMeasure());
+         pigeonSim.setAngularVelocityZ(RadiansPerSecond.of(
+diff --git a/src/main/java/frc/robot/sim/SimHarness.java b/src/main/java/frc/robot/sim/SimHarness.java
+index efe1062..0c3c8a9 100644
+--- a/src/main/java/frc/robot/sim/SimHarness.java
++++ b/src/main/java/frc/robot/sim/SimHarness.java
+@@ -46,6 +46,7 @@ public final class SimHarness {
+     private final DoubleArraySubscriber axes;
+     private final IntegerSubscriber buttons;
+     private final IntegerPublisher applied;
++    private final IntegerPublisher resetAck;
+     private final DoubleArraySubscriber resetPose;
+     private final IntegerSubscriber resetSeq;
+     private final RobotContainer container;
+@@ -90,6 +91,7 @@ public final class SimHarness {
+         buttons = t.getIntegerTopic("Buttons").subscribe(0);
+         applied = t.getIntegerTopic("Applied").publish();
+         resetPose = t.getDoubleArrayTopic("ResetPose").subscribe(new double[0]);
++        resetAck = t.getIntegerTopic("ResetAck").publish();
+         resetSeq = t.getIntegerTopic("ResetSeq").subscribe(0);
+     }
+ 
+@@ -102,6 +104,7 @@ public final class SimHarness {
+         if (seq != lastResetSeq && p.length == 3) {
+             lastResetSeq = seq;
+             container.drivetrain.resetPose(new Pose2d(p[0], p[1], new Rotation2d(p[2])));
++            resetAck.set(seq);
+         }
+         DriverStationSim.setDsAttached(true);
+         DriverStationSim.setAllianceStationId(stationId(station.get()));
+diff --git a/src/main/java/frc/robot/sim/SimRobots.java b/src/main/java/frc/robot/sim/SimRobots.java
+index 59182d1..e50f56e 100644
+--- a/src/main/java/frc/robot/sim/SimRobots.java
++++ b/src/main/java/frc/robot/sim/SimRobots.java
+@@ -103,7 +103,7 @@ final class SimRobots {
+         debug = t.getDoubleArrayTopic("Debug").publish();
+     }
+ 
+-    void update(Pose2d ourPose, Pose3d[] fuel, double dtS) {
++    double[] update(Pose2d ourPose, Pose3d[] fuel, double dtS) {
+         timeS += dtS;
+         if (seq.get() != lastSeq) {
+             lastSeq = seq.get();
+@@ -128,9 +128,11 @@ final class SimRobots {
+             flat.add(p.getRotation().getRadians());
+             flat.add(red ? 1.0 : 0.0);
+         }
+-        robots.set(flat.stream().mapToDouble(Double::doubleValue).toArray());
++        double[] positions = flat.stream().mapToDouble(Double::doubleValue).toArray();
++        robots.set(positions);
+         // Per active actor: goal x, y, steer x, y, commanded speed (m/s).
+         debug.set(debugFlat.stream().mapToDouble(Double::doubleValue).toArray());
++        return positions;
+     }
+ 
+     private void drive(Actor a, Pose2d ourPose, Pose3d[] fuel) {
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+index 35c53e5..f779088 100644
+--- a/src/main/java/frc/robot/sim/SimWorld.java
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -50,7 +50,15 @@ public final class SimWorld {
+     private long collected = 0;
+     private final Set<GamePieceOnFieldSimulation> taken =
+             Collections.newSetFromMap(new IdentityHashMap<>());
++    private final edu.wpi.first.networktables.StringPublisher session;
++    private final DoubleArrayPublisher cameraSample;
++    private long sampleSeq;
++    private final BooleanSubscriber freezeCamera;
++    private final BooleanSubscriber disableVision;
++    private final IntegerPublisher physicsTicks;
++    private final String fixture = System.getenv().getOrDefault("FRC_SIM_FIXTURE", "standard");
+     private IntegerSubscriber resetFieldSeq;
++    private final IntegerPublisher resetFieldAck;
+     private long lastResetFieldSeq = 0;
+     private int lastInHopper = 0;
+ 
+@@ -70,7 +78,7 @@ public final class SimWorld {
+     }
+ 
+     /** Called once from Robot.simulationInit(). Does nothing on the real robot. */
+-    public static void init(RobotContainer container) {
++    public static synchronized void init(RobotContainer container) {
+         if (RobotBase.isReal() || instance != null) {
+             return;
+         }
+@@ -112,6 +120,13 @@ public final class SimWorld {
+         intake.register(arena);
+ 
+         NetworkTable sim = NetworkTableInstance.getDefault().getTable("Sim");
++        System.out.println("Maple effective yaw inertia kg m^2 = " + drive.getMass().getInertia());
++        disableVision = sim.getBooleanTopic("DisableVision").subscribe(false);
++        freezeCamera = sim.getBooleanTopic("FreezeCamera").subscribe(false);
++        physicsTicks = sim.getIntegerTopic("PhysicsTicks").publish();
++        session = sim.getStringTopic("Session").publish();
++        session.set(System.getenv().getOrDefault("FRC_SIM_SESSION", ""));
++        cameraSample = sim.getDoubleArrayTopic("CameraSample").publish();
+         truePose = sim.getStructTopic("TruePose", Pose2d.struct).publish();
+         fuel = sim.getDoubleArrayTopic("Fuel").publish();
+         fuelCollected = sim.getIntegerTopic("FuelCollected").publish();
+@@ -125,6 +140,7 @@ public final class SimWorld {
+         // and zeroes the collected count and scores, so every scenario run starts fresh.
+         var reset = sim.getIntegerTopic("ResetFieldSeq");
+         reset.publish().set(0);
++        resetFieldAck = sim.getIntegerTopic("ResetFieldAck").publish();
+         resetFieldSeq = reset.subscribe(0);
+ 
+         vision = new SimVision();
+@@ -135,11 +151,22 @@ public final class SimWorld {
+         long seq = resetFieldSeq.get();
+         if (seq != lastResetFieldSeq) {
+             lastResetFieldSeq = seq;
+-            arena.resetFieldForAuto();
+-            intake.setGamePiecesCount(0);
+-            taken.clear();
+-            collected = 0;
+-            lastInHopper = 0;
++            synchronized (SimWorld.class) {
++                arena.resetFieldForAuto();
++                if (!fixture.equals("standard")) {
++                    arena.clearGamePieces();
++                    if (!fixture.equals("empty")) {
++                        double y = fixture.equals("wall") ? 0.16 : 3.8;
++                        arena.addGamePiece(new org.ironmaple.simulation.seasonspecific.rebuilt2026.RebuiltFuelOnField(
++                            new edu.wpi.first.math.geometry.Translation2d(8.0, y)));
++                    }
++                }
++                intake.setGamePiecesCount(0);
++                taken.clear();
++                collected = 0;
++                lastInHopper = 0;
++            }
++            resetFieldAck.set(seq);
+         }
+         // The intake collects while the team's intake rollers run, or while the harness says a
+         // driver would be running it (Sim/IntakeAlwaysOn).
+@@ -155,18 +182,41 @@ public final class SimWorld {
+         }
+         lastInHopper = inHopper;
+ 
+-        Pose2d ground = drive.getSimulatedDriveTrainPose();
++        Pose2d ground;
++        Pose3d[] pieces;
++        double[] actors;
++        synchronized (SimWorld.class) {
++            ground = drive.getSimulatedDriveTrainPose();
++            // The arena's drawing API adds decorative outpost inventory.
++            pieces = arena.getGamePiecesByType("Fuel").stream()
++                .map(piece -> piece.getPose3d()).toArray(Pose3d[]::new);
++            actors = robots.update(ground, pieces, 0.02);
++        }
+         truePose.set(ground);
+         // PhotonVision sees the field from where the robot REALLY is.
+-        vision.update(ground);
+-        Pose3d[] pieces = arena.getGamePiecesArrayByType("Fuel");
+-        robots.update(ground, pieces, 0.02);
++        if (!disableVision.get()) {
++            vision.update(ground);
++        }
+         double[] flat = new double[pieces.length * 3];
+         for (int i = 0; i < pieces.length; i++) {
+             flat[3 * i] = pieces[i].getX();
+             flat[3 * i + 1] = pieces[i].getY();
+             flat[3 * i + 2] = pieces[i].getZ();
+         }
++        // One NT value per world update prevents a sensor frame mixing different ticks.
++        // Header: sequence, x, y, heading, fuel count. Fuel xyz triples precede actor quadruples.
++        double[] sample = new double[5 + flat.length + actors.length];
++        sample[0] = ++sampleSeq;
++        sample[1] = ground.getX();
++        sample[2] = ground.getY();
++        sample[3] = ground.getRotation().getRadians();
++        sample[4] = pieces.length;
++        System.arraycopy(flat, 0, sample, 5, flat.length);
++        System.arraycopy(actors, 0, sample, 5 + flat.length, actors.length);
++        if (!freezeCamera.get()) {
++            cameraSample.set(sample);
++        }
++        physicsTicks.set(MapleSimSwerveDrivetrain.ticks);
+         fuel.set(flat);
+         fuelCollected.set(collected);
+         fuelInHopper.set(inHopper);
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index fb85255..3f709e7 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -290,8 +290,10 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         if (mapleSimSwerveDrivetrain != null) {
+             /* Simulation only: move the physics body too, then let the gyro catch up so the
+              * odometry does not see the jump as a rotation. Never runs on the real robot. */
+-            mapleSimSwerveDrivetrain.mapleSimDrive.setSimulationWorldPose(pose);
+-            Timer.delay(0.1);
++            synchronized (frc.robot.sim.SimWorld.class) {
++                mapleSimSwerveDrivetrain.mapleSimDrive.setSimulationWorldPose(pose);
++                mapleSimSwerveDrivetrain.updateGyro();
++            }
+         }
+         super.resetPose(pose);
+     }
+-- 
+2.56.1
+

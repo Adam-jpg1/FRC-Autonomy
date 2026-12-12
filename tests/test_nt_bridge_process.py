@@ -121,3 +121,22 @@ def test_bridge_forwards_sim_truth_only_when_enabled():
         finally:
             perception.close()
             bridge.close()
+
+
+def test_old_and_out_of_order_decisions_are_never_replayed():
+    fake = FakeNT()
+    forwarded = []
+    fake.publish_jetson_outputs = lambda output, cfg: forwarded.append(output["created_at"])
+    cfg = NetworkTablesConfig(bridge_port=_port(), bridge_perception_port=_port())
+    bridge = bridge_mod.Bridge(cfg, nt=fake, clock=lambda: 10.)
+    try:
+        def burst(stamps):
+            return [{"type": "jetson_outputs", "outputs": {"created_at": t, "topics": {}}}
+                    for t in stamps]
+        bridge.endpoint.receive_all = lambda: burst([9.4, 9.91, 9.99, 9.98])
+        bridge.step()
+        bridge.endpoint.receive_all = lambda: burst([9.98, 9.99, 10.4])
+        bridge.step()
+        assert forwarded == [9.99]
+    finally:
+        bridge.close()

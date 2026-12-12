@@ -166,3 +166,15 @@ inspector covers the panels AdvantageScope cannot show ("why", "rejected",
 
 All rendering happens on the laptop. The Jetson only publishes numbers and
 JSON.
+
+## MapleSim recordings
+
+Run the launcher in [SIM_FUTURE.md](SIM_FUTURE.md). The output directory now contains replay.html, metrics.json, events.json, raw trial.json, process logs, resource samples and the asynchronous decision JSONL. Add `--video` with Node Playwright and Chromium installed to capture replay.webm. Use a fresh output folder. Add `--compare /path/to/earlier/trial-directory` for comparison.html and keep both trial folders in the same relative locations. Use matching starts, station, actors and scenario flags. Only seed and fixture are checked automatically.
+
+Drive follows the estimate. Use Field for overhead review, or Orbit and horizontal dragging for a different azimuth. Layers lets you follow an actor, disable simulator truth, or supply a local video whose time zero matches the assist request. The sample video is a screen recording. No hardware camera feed accompanies these synthetic detections.
+
+The original inspector remains the renderer. The blue ribbon is the exact Jetson follower polyline. Green is the sampled Field2d Active Path array in meters with heading in degrees, published by PathPlannerLogging. A short alignment may have no path. Neither route is the executed trail. Gray dots follow the estimate and purple shows MapleSim travel. The green bar on the front indicates running rollers on the in-frame intake. No extension encoder was recorded. With truth enabled the solid actors and yellow pieces are physical, with dashed outlines for tracked observations. Structure drawings are illustrative and never change planner geometry.
+
+After the children exit, the builder joins each active-period decision to the most recent observer poll on the same monotonic clock, within 100 ms. This bounds poll age only. NT topics update independently, and inventory is sampled every fifth poll. A route or state can lag the corresponding Java command. Goal and accepted decision ages include queueing and sampling. The speed derivative is a finite difference of body-frame speed components. The raw decision log retains warmup and shutdown. The bounded recorder can drop cycles under pressure. Check recorded_cycles and cycle_gaps in metrics.json. Explicit `--no-decision-log` benchmarks and legacy trials without a common clock use labeled NT samples only. The renderer does not infer a planner path from a target.
+
+Rebuild from the repository root with `python scripts/sim/replay.py TRIAL/trial.json --out TRIAL/replay.html`. New graphics, comparisons and optional video run on the desktop after the control loop. Verify the supplied evidence tree with `node tools/inspector/physics_check.js /workspace/visual/runs`.

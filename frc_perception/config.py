@@ -1094,6 +1094,7 @@ class NetworkTablesConfig:
     topic_speeds: str = "DriveState/Speeds"
     #: CTRE's clock (Utils.getCurrentTimeSeconds); reported as a diagnostic
     #: only, never used to stamp samples (K4).
+    require_pose_publication: bool = False
     topic_drive_timestamp: str = "DriveState/Timestamp"
     #: The OLD four-topic reader (``Odometry/robot_x|robot_y|robot_theta|
     #: timestamp``), kept for the practice rover's receiver project and the
@@ -1211,6 +1212,7 @@ class JetsonOutputConfig:
 
     enabled: bool = True
     topic_goal: str = "Jetson/Goal"            # struct:Pose2d, blue-origin field frame
+    topic_speed_limit: str = "Jetson/SpeedLimit"
     topic_goal_valid: str = "Jetson/GoalValid"  # boolean
     topic_goal_reason: str = "Jetson/GoalReason"  # string
     topic_heartbeat: str = "Jetson/Heartbeat"  # integer, +1 every perception cycle
@@ -1222,6 +1224,7 @@ class JetsonOutputConfig:
     #: K11: re-publish only when the goal moves more than this (or turns
     #: invalid), so PathPlanner is not re-planning every cycle.
     goal_update_threshold_m: float = 0.5
+    goal_update_heading_deg: float = 10.0
     #: Step used to pull a goal back toward the pocket out of a blocked cell.
     blocked_pullback_step_m: float = 0.05
     #: FUEL inside a navgrid-blocked cell (against a HUB or wall) is still
@@ -1441,7 +1444,7 @@ def _profile_frc_7447() -> AppConfig:
                 width=1280, height=800, fps=60, fourcc="MJPG",
                 horizontal_fov_deg=70.0,  # MUST INPUT: lens not chosen yet (~70 deg)
                 # MUST INPUT: PLACEHOLDER mount (Round 2 answer 2): the
-                # B0385 is not bought yet.  Front-centre of the frame,
+                # B0385 is not bought yet. At the robot XY origin,
                 # lens 0.50 m above the carpet, tilted 15 deg down.  Used
                 # by the simulation; --check reports it until measured.
                 mount_placeholder=True,
@@ -1457,6 +1460,7 @@ def _profile_frc_7447() -> AppConfig:
 
     # K9: values confirmed from the team's code (ronin7447/2026-rebuilt @ c2ba38a).
     team = "ronin7447/2026-rebuilt"
+    cfg.networktables.require_pose_publication = True
     cfg.networktables.team_number = 7447
     cfg.localization.apriltag.field_variant = "welded"
     # Bumpered 0.84 m wide x 0.86 m long; the planner's footprint is a

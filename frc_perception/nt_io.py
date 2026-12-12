@@ -192,6 +192,7 @@ def jetson_output_topics(cfg: Any) -> Dict[str, str]:
     return {
         "goal": nt_topic_name(cfg.topic_goal),
         "goal_valid": nt_topic_name(cfg.topic_goal_valid),
+        "speed_limit": nt_topic_name(cfg.topic_speed_limit),
         "goal_reason": nt_topic_name(cfg.topic_goal_reason),
         "heartbeat": nt_topic_name(cfg.topic_heartbeat),
         "robots": nt_topic_name(cfg.topic_robots),
@@ -203,7 +204,9 @@ def jetson_outputs_message(payload: Dict[str, Any], cfg: Any) -> Dict[str, Any]:
     goal = payload.get("goal") or [math.nan, math.nan, math.nan]
     return {
         "topics": jetson_output_topics(cfg),
+        "created_at": time.monotonic(),
         "goal": [None if not math.isfinite(float(v)) else float(v) for v in goal],
+        "speed_limit_mps": float(payload.get("speed_limit_mps", 0.0)),
         "goal_valid": bool(payload.get("goal_valid", False)),
         "goal_reason": str(payload.get("goal_reason", "")),
         "heartbeat": int(payload.get("heartbeat", 0)),
@@ -536,6 +539,8 @@ class NetworkTablesIO(NTBackend):
             self.measure_clock_offset()
         state = self.connected
         if state != self._last_connected:
+            if self._team_reader is not None:
+                self._team_reader.discard_samples()
             if state:
                 logger.info("networktables: CONNECTED")
             elif self._last_connected is not None:
@@ -578,19 +583,18 @@ class NetworkTablesIO(NTBackend):
         if not (self.cfg.read_sim_truth and self._live):
             return None
         subs = self._subscribers
-        if "sim_true_pose" not in subs:
-            inst = self._instance
-            subs["sim_true_pose"] = inst.getRawTopic(nt_topic_name(self.cfg.sim_true_pose_topic)).subscribe(
-                "struct:Pose2d", b"")
-            subs["sim_fuel"] = inst.getDoubleArrayTopic(nt_topic_name(self.cfg.sim_fuel_topic)).subscribe([])
-            subs["sim_robots"] = inst.getDoubleArrayTopic(nt_topic_name(self.cfg.sim_robots_topic)).subscribe([])
-        from .sim_camera import truth_from_topics  # simulation only; keeps numpy out of this import
-
-        return truth_from_topics(subs["sim_true_pose"].get(), subs["sim_fuel"].get(),
-                                 subs["sim_robots"].get(), time.monotonic())
+        if "sim_camera_sample" not in subs:
+            subs["sim_camera_sample"] = self._instance.getDoubleArrayTopic("/Sim/CameraSample").subscribe(
+                [], ntcore.PubSubOptions(periodic=0.02))
+        sample = subs["sim_camera_sample"].getAtomic()
+        stamp = self.clock_offset.nt_us_to_mono(sample.time)
+        if not self.connected or not sample.time or stamp is None:
+            return None
+        from .sim_camera import truth_from_sample
+        return truth_from_sample(sample.value, stamp)
 
     def read_pose_samples(self) -> List[PoseSample]:
-        if not self._live or self._team_reader is None:
+        if not self._live or self._team_reader is None or not self.connected:
             return []  # NT disabled: no samples, so the pose stays invalid
         try:
             return self._team_reader.drain(time.monotonic())
@@ -682,28 +686,36 @@ class NetworkTablesIO(NTBackend):
 
             values = (
                 ("goal", "raw", encode_pose2d(*goal)),
+                ("speed_limit", "double", msg["speed_limit_mps"]),
                 ("goal_valid", "boolean", bool(msg["goal_valid"])),
                 ("goal_reason", "string", str(msg["goal_reason"])),
                 ("robots", "double[]", [float(v) for v in msg["robots"]]),
                 # Heartbeat last: a reader that sees it advance sees this goal.
                 ("heartbeat", "int", int(msg["heartbeat"])),
             )
+            age = time.monotonic() - msg["created_at"]
+            if not 0 <= age < 0.2:
+                return
+            stamp = ntcore._now() - round(age * 1e6)
+            options = ntcore.PubSubOptions(keepDuplicates=True, periodic=0.02)
             for key, kind, value in values:
                 name = topics[key]
                 pub = self._publishers.get("jetson::" + name)
                 if pub is None:
                     if kind == "raw":
-                        pub = self._instance.getRawTopic(name).publish("struct:Pose2d")
+                        pub = self._instance.getRawTopic(name).publish("struct:Pose2d", options)
+                    elif kind == "double":
+                        pub = self._instance.getDoubleTopic(name).publish(options)
                     elif kind == "boolean":
-                        pub = self._instance.getBooleanTopic(name).publish()
+                        pub = self._instance.getBooleanTopic(name).publish(options)
                     elif kind == "string":
-                        pub = self._instance.getStringTopic(name).publish()
+                        pub = self._instance.getStringTopic(name).publish(options)
                     elif kind == "double[]":
-                        pub = self._instance.getDoubleArrayTopic(name).publish()
+                        pub = self._instance.getDoubleArrayTopic(name).publish(options)
                     else:
-                        pub = self._instance.getIntegerTopic(name).publish()
+                        pub = self._instance.getIntegerTopic(name).publish(options)
                     self._publishers["jetson::" + name] = pub
-                pub.set(value)
+                pub.set(value, stamp)
         except Exception as exc:  # noqa: BLE001 - publishing must not kill the loop
             logger.debug("networktables: Jetson/* publish failed: %s", exc)
 
@@ -926,6 +938,9 @@ class BridgeNT(NTBackend):
         if self.endpoint is None:
             return
         now = self.clock()
+        if self._last_heartbeat is not None and not self.bridge_alive:
+            self._samples.clear()
+            self._sim_truth = self._alliance = None
         if (self._sent_heartbeat_at is None
                 or now - self._sent_heartbeat_at >= self.cfg.bridge_heartbeat_period_s):
             self._seq += 1
@@ -936,6 +951,9 @@ class BridgeNT(NTBackend):
             if kind == "heartbeat":
                 self._last_heartbeat = now
                 self._bridge_nt_connected = bool(msg.get("nt_connected", False))
+                if not self._bridge_nt_connected:
+                    self._samples.clear()
+                    self._sim_truth = self._alliance = None
                 self._bridge_info = {k: v for k, v in msg.items() if k not in ("v", "type")}
             elif kind == "alliance":
                 value = msg.get("is_red")
@@ -945,7 +963,9 @@ class BridgeNT(NTBackend):
                 if self.cfg.read_sim_truth:
                     from .sim_camera import truth_from_row  # simulation only
 
-                    self._sim_truth = truth_from_row(msg, now)
+                    sample = truth_from_row(msg, now)
+                    if sample and (self._sim_truth is None or sample.time > self._sim_truth.time):
+                        self._sim_truth = sample
             elif kind == "pose_samples":
                 for row in msg.get("samples", []):
                     sample = PoseSample.from_row(row, received_at=now)
@@ -967,8 +987,6 @@ class BridgeNT(NTBackend):
     def read_sim_truth(self) -> Any:
         # No poll() here: the sim camera thread calls this, and the main loop
         # already polls the socket every cycle.  Reference reads are atomic.
-        if self.endpoint is not None and self._sim_truth is None and self.cfg.read_sim_truth:
-            self.poll()  # first call before the loop started (tests, startup)
         return self._sim_truth if self.cfg.read_sim_truth else None
 
     @property
@@ -977,7 +995,8 @@ class BridgeNT(NTBackend):
 
     def read_pose_samples(self) -> List[PoseSample]:
         self.poll()
-        if not self.bridge_alive:
+        if not self.bridge_alive or not self._bridge_nt_connected:
+            self._sim_truth = self._alliance = None
             self._samples.clear()
             return []
         out, self._samples = self._samples, []

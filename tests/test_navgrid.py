@@ -9,6 +9,8 @@ blocked cell, without adding its footprint on top.
 
 import json
 import math
+import os
+from pathlib import Path
 
 import pytest
 
@@ -90,12 +92,13 @@ def test_routes_go_around_blocked_navgrid_cells_and_never_through_them():
     assert max(p[1] for p in result.path) > 8 * NODE  # through the gap
 
 
-def test_team_navgrid_loads_when_present(tmp_path):
-    team = "/home/user/2026-rebuilt/src/main/deploy/pathplanner/navgrid.json"
-    try:
-        nav = load_navgrid(team)
-    except FileNotFoundError:
-        pytest.skip("team repository not checked out next to this one")
+def test_team_navgrid_loads_when_present():
+    sibling = Path(__file__).resolve().parents[2] / "2026-rebuilt"
+    team = Path(os.environ.get("TEAM_REPO", sibling)) / "src/main/deploy/pathplanner/navgrid.json"
+    if not team.exists() and "TEAM_REPO" not in os.environ:
+        team = Path(__file__).parent / "fixtures" / "7447-reviewed-grid.json"
+    nav = load_navgrid(team)
+    assert nav.source["sha256"] == "fd5c3580d0e0af4f29541009bd8114ad682b7a31607e0eab83563ebeeaf01526"
     assert (nav.cols, nav.rows, nav.node_m) == (56, 27, 0.3)
     assert nav.blocked_count == 605
     assert nav.length_m == pytest.approx(16.54) and nav.width_m == pytest.approx(8.07)
@@ -107,7 +110,9 @@ def test_app_attaches_the_navgrid_and_falls_back_without_it(tmp_path):
     from frc_perception.nt_io import SimulatedNT
 
     path = tmp_path / "navgrid.json"
-    path.write_text(json.dumps(_grid({(3, 3)}, nx=56, ny=27)))
+    payload = _grid({(3, 3)}, nx=56, ny=27)
+    payload["field_size"] = {"x": 16.54, "y": 8.07}
+    path.write_text(json.dumps(payload))
     cfg = load_config("frc_7447")
     cfg.navigation.navgrid_path = str(path)
     app = PerceptionApp(cfg, nt=SimulatedNT())

@@ -769,3 +769,10 @@ python3 test_decisions.py --gpu-check
 Related docs: `TESTING_DECISIONS.md` (harness reference), README §5
 (full Jetson stack), README §14 (robot bring-up order), README §15
 (safety).
+
+## Team 7447 simulation and receiver compatibility
+
+The supported desktop reproduction is in [Simulation setup](docs/SIM_FUTURE.md).
+The six-patch series changes the assist contract. Use the matching receiver and
+the team-derived map. The actual button, camera device, calibration and hardware
+measurements are pending. The desktop flags require an explicit loopback server.

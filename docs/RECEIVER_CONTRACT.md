@@ -139,3 +139,10 @@ The `applied_*` values are what the receiver passed to the drive mapping.
 They are not a measurement of wheel motion. To prove the rover physically
 moved you need encoders or an external measurement, such as the taped-goal
 trial in `docs/HARDWARE_BRINGUP.md`.
+
+## Team 7447 endpoint assist
+
+The team profile uses the fused CTRE pose and a held Java Autopilot command.
+The independent VirtualController receiver in this document is disabled for
+that profile. See [Team 7447 integration](TEAM_INTEGRATION_PROPOSAL.md) for
+the NT types, 200 ms decision expiry, SpeedLimit and coherent publication rules.

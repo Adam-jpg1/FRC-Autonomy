@@ -1,18 +1,13 @@
 # FRC 2026 — Jetson perception, localization, world model, navigation assist
 
-A perception stack for an NVIDIA Jetson Orin Nano Super (8 GB) with two
-Arducam OV9782 USB global-shutter cameras, talking to a roboRIO over
-NetworkTables 4.
+Team 7447 uses the robot’s fused pose and a separate Jetson object camera. The
+Jetson proposes a blue-origin goal and a translation speed limit. The team’s
+Java scheduler owns held teleop assist. Real assist defaults off.
 
-It turns camera frames and roboRIO telemetry into a field-coordinate model
-of what is around the robot, and recommends motion. **It never drives the
-robot.** The roboRIO is the safety gate, always.
-
-> **Status.** Everything here is written, syntax-checked, and covered by a
-> hardware-free test suite that passes. Nothing in it has been run against
-> real cameras, a real roboRIO, a real field, or a trained model, because
-> none of those were present when it was written. See
-> [What is verified and what is not](#what-is-verified-and-what-is-not).
+See [Team 7447 setup and receiver](docs/TEAM_INTEGRATION_PROPOSAL.md) and
+[headless simulation, calibration and replay](docs/SIM_FUTURE.md). The desktop
+demo uses synthetic boxes. Hardware, camera calibration and detector accuracy
+still require measurements. Other profiles have different camera arrangements.
 
 ### Planner, mono rover and decision display (new)
 

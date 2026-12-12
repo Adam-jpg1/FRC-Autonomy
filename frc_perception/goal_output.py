@@ -2,13 +2,11 @@
 
 Pure Python (no numpy needed): importable on a laptop with nothing else.
 
-The team's ``Autopilot.goTo(goal)`` runs PathPlanner's pathfinder, then a
-precise short-range align that STOPS within 5 cm when it gets within
-0.75 m.  For fuel that would stop the intake on top of the pocket, so the
+The team's ``Autopilot.goTo(goal)`` chooses short-range alignment for starts within
+0.75 m and PathPlanner for longer moves.  For fuel that would stop the intake on top of the pocket, so the
 goal is placed ``drive_through_m`` past the pocket along the approach
-(K11), clamped inside the field and out of navgrid-blocked cells.  It is
-re-published only when it moves more than ``goal_update_threshold_m`` or
-becomes invalid, so PathPlanner does not re-plan every cycle.
+(K11), clamped inside the field and out of navgrid-blocked cells.  Small position changes may reuse a safe endpoint when heading, goal kind
+and target identity agree. Each cycle still has a new NT timestamp.
 
 Nothing here moves the robot.  The team's code decides whether to act on
 the goal (button held, goal valid, heartbeat advancing).
@@ -53,6 +51,7 @@ class GoalRequest:
     blocked_reason: str = ""
     #: search_turn: +1 turn left (counter-clockwise), -1 turn right.
     search_direction: int = 0
+    target_key: str = ""
 
 
 @dataclass
@@ -63,7 +62,7 @@ class GoalOutput:
     heartbeat: int
     robots: List[float] = field(default_factory=list)
     #: True when the published goal changed this cycle (new pose, or a
-    #: validity change).  Unchanged goals are not re-sent as new poses.
+    #: validity change). NT repeats the held pose with a fresh decision stamp.
     changed: bool = False
     #: The pocket/pose the goal was derived from (for the decision view).
     target: Optional[Point] = None
@@ -95,6 +94,7 @@ class GoalOutputBuilder:
         self.heartbeat = 0
         self.published: Optional[Pose2d] = None
         self.published_valid = False
+        self.published_key = ""
         self.last: Optional[GoalOutput] = None
 
     # -- geometry ------------------------------------------------------------
@@ -135,7 +135,7 @@ class GoalOutputBuilder:
             back = step
             while back <= self.cfg.blocked_target_reach_m + 1e-9:
                 x, y = self._clamp(tx - ux * back, ty - uy * back)
-                if not self._blocked(x, y):
+                if not self._blocked(x, y) and math.hypot(x - tx, y - ty) <= self.cfg.blocked_target_reach_m:
                     return Pose2d(x, y, heading), "", -math.hypot(x - tx, y - ty)
                 back += step
             return None, (f"fuel target ({tx:.2f}, {ty:.2f}) is in a navgrid-blocked cell "
@@ -158,7 +158,7 @@ class GoalOutputBuilder:
                                   and self.last.kind == "search_turn") else None
         reached = math.radians(self.cfg.search_turn_reached_deg)
         if prev is not None and abs(_wrap(prev.theta - req.robot.theta)) > reached:
-            return prev  # still turning toward the held step
+            return Pose2d(req.robot.x, req.robot.y, prev.theta)
         heading = _wrap(req.robot.theta + direction * math.radians(self.cfg.search_turn_step_deg))
         return Pose2d(req.robot.x, req.robot.y, heading)
 
@@ -196,11 +196,22 @@ class GoalOutputBuilder:
             out_goal = self.published  # keep the last pose; GoalValid says false
         else:
             prev = self.published
-            turned = (req.kind == "search_turn" and prev is not None
-                      and abs(_wrap(goal.theta - prev.theta)) > 1e-6)
-            if (not self.published_valid or prev is None or turned
-                    or math.hypot(goal.x - prev.x, goal.y - prev.y) > self.cfg.goal_update_threshold_m):
+            update = not self.published_valid or prev is None
+            if prev is not None and self.last is not None:
+                angle = abs(_wrap(goal.theta - prev.theta))
+                offset = math.hypot(goal.x - prev.x, goal.y - prev.y)
+                exact_heading = req.final_heading is not None or req.kind == "search_turn"
+                heading_limit = 1e-6 if exact_heading else math.radians(self.cfg.goal_update_heading_deg)
+                update |= (req.kind != self.last.kind or self.published_key != req.target_key
+                           or angle > heading_limit or self._blocked(prev.x, prev.y)
+                           or offset > self.cfg.goal_update_threshold_m)
+                if req.kind == "search_turn":
+                    update |= offset > 1e-6
+                if req.kind == "fuel_pocket" and req.target and self._blocked(*req.target):
+                    update |= math.hypot(prev.x - req.target[0], prev.y - req.target[1]) > self.cfg.blocked_target_reach_m
+            if update:
                 self.published = goal
+                self.published_key = req.target_key
                 changed = True
             self.published_valid = True
             out_goal = self.published

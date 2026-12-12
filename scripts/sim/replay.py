@@ -1,0 +1,111 @@
+"""Join desktop telemetry to the inspector after control has stopped."""
+import argparse
+import bisect
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tools.inspector.build import load_run, write_replay
+
+
+def groups(values, n):
+    return [values[i:i+n] for i in range(0, len(values)-n+1, n)]
+
+
+def sampled(rows):
+    # Legacy and explicitly unlogged trials have no shared clock. Never
+    # substitute an endpoint or claim these samples are planner decisions.
+    snaps = []
+    for i, r in enumerate(rows):
+        p = r.get("estimate")
+        pose = dict(valid=bool(p))
+        if p:
+            pose.update(x=p[0], y=p[1], theta=p[2], source="NT")
+        snaps.append(dict(schema="frc-decision/2", run_id="sampled", cycle=i, t=r["t"],
+                          pose=pose, navigation={}, tracks=[], sampled=True))
+    return dict(header=dict(schema="frc-decision-header/1", run_id="sampled",
+                            own_robot=dict(radius_m=.601, drive_profile="holonomic")), snapshots=snaps)
+
+
+def annotate(path):
+    trial = json.loads(path.read_text())
+    rows = trial["rows"]
+    start = trial["metrics"].get("start_monotonic_s")
+    logs = path.parent / "decisions"
+    if not rows:
+        raise ValueError("No physics samples")
+    if start is not None and list(logs.glob("decisions-*.jsonl")):
+        run = load_run(str(logs))
+        run["snapshots"] = [s for s in run["snapshots"] if 0 <= s["t"]-start <= rows[-1]["t"]]
+        if not run["snapshots"]:
+            raise ValueError("No decision timestamps overlap physics")
+    else:
+        run, start = sampled(rows), 0
+    times = [r["t"] for r in rows]
+    fuel, events = [], []
+    for i, r in enumerate(rows):
+        if r["fuel"] is not None:
+            fuel = groups(r["fuel"], 3)
+        r["pieces"] = fuel
+        if i:
+            prev = rows[i-1]
+            dt = r["t"] - prev["t"]
+            if 0 < dt < .1 and r["speeds"] and prev["speeds"]:
+                r["body_speed_derivative"] = [(b-a)/dt for a,b in zip(prev["speeds"],r["speeds"])]
+            for key in ("collected", "mode", "state", "intake", "valid"):
+                if r[key] != prev[key]:
+                    events.append(dict(t=r["t"], kind=key, label=f"{key} · {r[key]}"))
+    for s in run["snapshots"]:
+        t = s["t"] - start
+        j = bisect.bisect_right(times, t)-1
+        if j < 0 or t-times[j] > .1:
+            continue
+        r = rows[j]
+        s["physics"] = {k:v for k,v in r.items() if k not in ("pieces","fuel","robots","truth")}
+        s["physics"]["sample_age_s"] = t-times[j]
+        s["sim"] = dict(routine="MapleSim", rover=r["truth"], fuel=r["pieces"],
+                        robots=groups(r["robots"],4))
+        reason = s["navigation"].get("replan_reason")
+        if reason and reason != "no_plan":
+            events.append(dict(t=t, kind="replan", label=str(reason)))
+    events.sort(key=lambda e:e["t"])
+    trial["metrics"]["recorded_cycles"] = sum(not s.get("sampled") for s in run["snapshots"])
+    trial["metrics"]["cycle_gaps"] = sum(max(0,b["cycle"]-a["cycle"]-1)
+        for a,b in zip(run["snapshots"],run["snapshots"][1:]))
+    run["header"].update(physics=True, origin=start, stress=dict(events=events))
+    return run, trial["metrics"], events
+
+
+def compare(before, after):
+    def pane(folder, label):
+        return dict(label=label, src=os.path.relpath(folder/"replay.html",after),
+                    events=json.loads((folder/"events.json").read_text()))
+    a,b = [json.loads((f/"trial.json").read_text())["metrics"] for f in (before,after)]
+    if any(a[k]!=b[k] for k in ("seed","fixture")):
+        raise ValueError("Comparison requires matching seed and fixture")
+    cfg = dict(title="REBUILT · "+a["fixture"], seed=a["seed"], description="Elapsed from assist request",
+               left=pane(before,"Reviewed"),right=pane(after,"Current"))
+    page = (ROOT/"tools/stress/compare.html").read_text()
+    marker = '<script id="cfg" type="application/json">'
+    (after/"comparison.html").write_text(page.replace(marker+"null",marker+json.dumps(cfg).replace("</","<\\/")))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("trial",type=Path)
+    parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--compare",type=Path)
+    args = parser.parse_args()
+    run, metrics, events = annotate(args.trial)
+    write_replay(run, str(args.out), len(run["snapshots"]))
+    for name,data in (("metrics",metrics),("events",events)):
+        (args.out.parent/(name+".json")).write_text(json.dumps(data,indent=2))
+    if args.compare:
+        compare(args.compare,args.out.parent)
+
+
+if __name__ == "__main__":
+    main()

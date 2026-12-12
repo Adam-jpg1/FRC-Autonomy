@@ -212,6 +212,7 @@ class PerceptionApp:
         self._apriltag_cycle = 0
         self._camera_order = [cam.name for cam in cfg.cameras]
         self._camera_by_name = {cam.name: cam for cam in cfg.cameras}
+        self._last_object_capture = -math.inf
         self._cameras_seen_healthy: set = set()
 
     # -- lifecycle ---------------------------------------------------------
@@ -363,6 +364,9 @@ class PerceptionApp:
         # Cameras that actually looked this cycle ("seen empty" clearing).
         self._viewed_cameras = {r.camera_id for r in inference_results}
         self._update_detector_stats()
+        for result in inference_results:
+            if not result.error and self._camera_by_name[result.camera_id].use_for_objects:
+                self._last_object_capture = max(self._last_object_capture, result.capture_timestamp)
 
         self._stage(
             "world_model",
@@ -377,6 +381,12 @@ class PerceptionApp:
             motion = DesiredMotion.stopped("navigation returned nothing")
         # The geometry gate sits on the FINAL command, whatever navigator
         # produced it (planner, legacy reactive, or none).
+        planner_motion = motion
+        if (self.cfg.jetson_outputs.enabled and not motion.hard_stop
+                and (not self.detector.healthy() or
+                     not 0 <= moment - self._last_object_capture <= self.cfg.max_detection_result_age_s)):
+            planner_motion = DesiredMotion.stopped("object perception unavailable", "perception_unavailable")
+        self._planner_trace = planner_motion
         motion = self._authorize(motion)
         # Shove recovery also sits on the FINAL command: while the estimator
         # is RECOVERING, every axis is zero (no search rotation either).
@@ -395,7 +405,7 @@ class PerceptionApp:
         publish_started = time.monotonic()
         self._stage(
             "publish",
-            lambda: self._publish(frames, pose_estimate, motion, controller_state, moment),
+            lambda: self._publish(frames, pose_estimate, motion, controller_state, moment, planner_motion),
         )
         self.stats.publish_ms = (time.monotonic() - publish_started) * 1000.0
         self._last_frames = frames
@@ -669,8 +679,9 @@ class PerceptionApp:
             return
         if (abs(nav.length_m - self.geometry.length_m) > 0.05
                 or abs(nav.width_m - self.geometry.width_m) > 0.05):
-            logger.warning("navgrid field %.2f x %.2f m differs from geometry %.2f x %.2f m",
+            logger.error("refusing navgrid: field %.2f x %.2f m differs from geometry %.2f x %.2f m",
                            nav.length_m, nav.width_m, self.geometry.length_m, self.geometry.width_m)
+            return
         self.geometry.navgrid = nav
         logger.info("navgrid: %s (%d x %d cells of %.2f m, %d blocked)",
                     path, nav.cols, nav.rows, nav.node_m, nav.blocked_count)
@@ -710,15 +721,11 @@ class PerceptionApp:
         active = getattr(self.navigator, "active", None)
         target = approach = None
         kind, heading, direction = "fuel_pocket", None, 0
-        # When the Jetson's own drive is not authorized, ``motion`` is the
-        # held stop; the goal reports what the navigator actually decided.
-        decided = (getattr(self, "_authorization", None) or {}).get("would_have") or {}
-        nav_reason = decided.get("reason") or motion.reason
-        nav_stop = decided.get("stop_reason", motion.stop_reason)
-        nav_omega = decided.get("omega", motion.omega_radps)
-        if active is None and nav_stop == "searching_in_place" and nav_omega:
-            kind, direction = "search_turn", (1 if nav_omega > 0 else -1)
-        if active is not None:
+        rotating = (motion.omega_radps != 0 and not motion.hard_stop
+                    and not (motion.vx_mps or motion.vy_mps))
+        if rotating:
+            kind, direction = "search_turn", (1 if motion.omega_radps > 0 else -1)
+        elif active is not None:
             target = (active.target.x, active.target.y)
             kind = active.target.kind
             heading = getattr(active.target, "final_heading", None)
@@ -727,20 +734,27 @@ class PerceptionApp:
         blocked = ""
         if getattr(pose_estimate, "recovery_state", "tracking") == "recovering":
             blocked = "localization recovering: goal withheld"
+        elif motion.hard_stop or (not rotating and (motion.translation_inhibited or
+                                                    not (motion.vx_mps or motion.vy_mps))):
+            blocked = motion.reason or "planner stopped"
         else:
             auth = self.goal_authorization()
             if not auth["authorized"]:
                 blocked = f"not authorized: {auth['why']}"
         radius = self.cfg.jetson_outputs.default_robot_radius_m
-        robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius) for t in self.world.robots(now)]
+        robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius)
+                  for t in self.world.collision_robots(now)]
         req = GoalRequest(
             pose_valid=bool(pose_estimate.valid), robot=pose_estimate.pose, target=target,
             approach_from=approach, kind=kind, final_heading=heading,
-            reason=nav_reason if active is not None else (nav_reason or "no target"),
-            robots=robots, blocked_reason=blocked, search_direction=direction)
+            reason=motion.reason,
+            robots=robots, blocked_reason=blocked, search_direction=direction,
+            target_key=getattr(active.target, "key", "") if active and not rotating else "")
         out = self._goal_builder.update(req, now)
         self.goal_output = out
-        self.nt.publish_jetson_outputs(out.as_payload(), cfg)
+        payload = out.as_payload()
+        payload["speed_limit_mps"] = math.hypot(motion.vx_mps, motion.vy_mps) if out.valid else 0.0
+        self.nt.publish_jetson_outputs(payload, cfg)
 
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.
@@ -836,7 +850,8 @@ class PerceptionApp:
             return DesiredMotion.stopped("no field geometry: planner cannot run", "no_field")
         return self.navigator.plan(pose_estimate, fuel, robots, now)
 
-    def _publish(self, frames, pose_estimate, motion, controller_state, now: float) -> None:
+    def _publish(self, frames, pose_estimate, motion, controller_state, now: float,
+                 planner_motion: DesiredMotion) -> None:
         fuel = self.world.game_pieces(now)
         # v1 meaning of opponents_field_* is kept (non-friendly robots) so
         # existing roboRIO/dashboard clients see the same list.  The new
@@ -934,7 +949,7 @@ class PerceptionApp:
         self.nt.publish_perception(payload)
         self.nt.publish_controller(controller_state)
         self.nt.publish_table(STATUS_TABLE, self._command_status())
-        self._publish_goal(pose_estimate, motion, now)
+        self._publish_goal(pose_estimate, planner_motion, now)
         flush = getattr(self.nt, "flush", None)
         if callable(flush):
             flush()
@@ -1067,6 +1082,11 @@ class PerceptionApp:
                 "plan": None,
             }
             unknowns.append("reactive navigator: no planned path (straight-line approach)")
+        if self.cfg.jetson_outputs.enabled and getattr(self, "_planner_trace", None):
+            proposal = self._planner_trace
+            navigation["proposal"] = dict(vx=proposal.vx_mps, vy=proposal.vy_mps,
+                omega=proposal.omega_radps, reason=proposal.reason, hard_stop=proposal.hard_stop,
+                stop_reason=proposal.stop_reason, field_relative=proposal.field_relative)
         navigation["authorization"] = dict(self._authorization)
         navigation["motion"] = {
             "vx": motion.vx_mps, "vy": motion.vy_mps, "omega": motion.omega_radps,

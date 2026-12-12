@@ -600,6 +600,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                              "truth (camera.backend='sim'); needs a robot simulation publishing Sim/*")
     parser.add_argument("--verbose", "-v", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
+    if args.sim_camera and args.server not in ("127.0.0.1", "::1", "localhost"):
+        parser.error("simulated camera truth requires an explicit loopback --server")
 
     root = os.path.dirname(os.path.abspath(__file__))
     cfg = load_config(args.profile)
@@ -608,6 +610,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.nt is not None:
         cfg.networktables.backend = args.nt
     if args.sim_camera:
+        log_dir = os.environ.get("FRC_SIM_DECISIONS")
+        if log_dir == "off":
+            cfg.logging.decision_log_enabled = False
+        elif log_dir:
+            cfg.logging.decision_log_dir = log_dir
         for cam in cfg.cameras:
             if cam.enabled and cam.use_for_objects:
                 cam.backend = "sim"

@@ -48,6 +48,7 @@ class Bridge:
         self._last_status_published: Optional[float] = None
         self._last_truth_sent: Optional[float] = None
         self.forwarded_truth = 0
+        self.last_decision_time = -float("inf")
 
     def start(self) -> None:
         self.nt.connect()
@@ -63,6 +64,7 @@ class Bridge:
 
     def step(self) -> None:
         now = self.clock()
+        latest = None
         # perception -> NT
         for msg in self.endpoint.receive_all():
             kind = msg["type"]
@@ -78,8 +80,14 @@ class Bridge:
             elif kind == "jetson_outputs":
                 outputs = msg.get("outputs") or {}
                 if isinstance(outputs, dict) and "topics" in outputs:
-                    self.nt.publish_jetson_outputs(outputs, None)
-                    self.forwarded_messages += 1
+                    created = outputs.get("created_at")
+                    if (isinstance(created, (int, float)) and created > self.last_decision_time
+                            and 0 <= self.clock() - created < 0.2):
+                        latest = outputs
+                        self.last_decision_time = created
+        if latest is not None:
+            self.nt.publish_jetson_outputs(latest, None)
+            self.forwarded_messages += 1
 
         # NT -> perception
         connected = self.nt.poll_connection()

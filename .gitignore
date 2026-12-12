@@ -44,3 +44,6 @@ stress_output_final/
 
 # The team's PathPlanner navgrid (copied by scripts/sync_navgrid.py; lives in their repo)
 data/fields/navgrid_*.json
+
+data/field_layout.json.source.json
+sim_output/

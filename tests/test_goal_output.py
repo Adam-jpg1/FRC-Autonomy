@@ -316,9 +316,76 @@ def test_app_turns_a_stationary_search_into_a_turn_goal_with_the_real_reason():
     searching = DesiredMotion(0.0, 0.0, 0.8, reason="no fuel known; rotating in place to search",
                               stop_reason="searching_in_place")
     held = app._authorize(searching)  # the Jetson itself may not drive here
-    app._publish_goal(est, held, 1.0)
+    assert held.hard_stop
+    app._publish_goal(est, searching, 1.0)
     out = app.goal_output
     assert out.valid, out.reason
     assert (out.goal.x, out.goal.y) == pytest.approx((11.0, 0.9))
     assert out.goal.theta > 0.5  # turning left, as the navigator asked
     assert "not authorized" not in out.reason and "search" in out.reason
+
+
+def test_blocked_search_cannot_publish_a_drive_goal():
+    from frc_perception.types import DesiredMotion, LocalizationSource, PoseEstimate
+    app = _app()
+    app.navigator.active = _Active(_Target(8., 4., "search_point"), [(5., 4.), (8., 4.)])
+    est = PoseEstimate(pose=Pose2d(5., 4., 0.), valid=True,
+                       source=LocalizationSource.EXTERNAL, timestamp=1.)
+    motion = DesiredMotion.stopped("search move blocked inside stopping distance",
+                                   "imminent_collision")
+    assert motion.hard_stop
+    app._publish_goal(est, motion, 1.)
+    assert app.nt.jetson_outputs["/Jetson/GoalValid"] is False
+
+
+def test_search_limiter_and_navigation_exception_veto_the_active_plan(monkeypatch):
+    from frc_perception.types import LocalizationSource, PoseEstimate
+    app = _app()
+    est = PoseEstimate(Pose2d(5, 4, 0), True, LocalizationSource.EXTERNAL, 1.)
+    monkeypatch.setattr(app.estimator, "update", lambda now: est)
+    app.navigator.cfg.search_point_field = (8., 4.)
+    monkeypatch.setattr(app.detector, "healthy", lambda: True)
+    app._last_object_capture = 1.
+    limit = app.navigator._limit
+    monkeypatch.setattr(app.navigator, "_limit", lambda *args: (None, None, None))
+    app.step(1.)
+    assert app.navigator.active.target.kind == "search_point"
+    assert not app.nt.jetson_outputs["/Jetson/GoalValid"]
+    monkeypatch.setattr(app.navigator, "_limit", limit)
+    app.step(1.04)
+    assert app.nt.jetson_outputs["/Jetson/GoalValid"]
+
+    app.step(1.6)
+    assert not app.nt.jetson_outputs["/Jetson/GoalValid"]
+    app._last_object_capture = 1.61
+
+    def fail(*args):
+        raise RuntimeError("navigation failure")
+    monkeypatch.setattr(app.navigator, "plan", fail)
+    app.step(1.64)
+    assert not app.nt.jetson_outputs["/Jetson/GoalValid"]
+
+
+@pytest.mark.parametrize("change", ["heading", "kind", "target_key"])
+def test_goal_hold_respects_new_decision_at_same_location(change):
+    from dataclasses import replace
+    req = GoalRequest(True, Pose2d(3, 2, 0), (4, 2), kind="goal", final_heading=0, target_key="a")
+    b = _builder()
+    b.update(req, 1.)
+    delta = {"heading": {"final_heading": 1.}, "kind": {"kind": "viewpoint"},
+             "target_key": {"target_key": "b"}}[change]
+    assert b.update(replace(req, **delta), 1.04).changed
+
+
+def test_viewpoint_and_disappeared_target_cannot_reuse_previous_goal():
+    from frc_perception.types import DesiredMotion, PoseEstimate, LocalizationSource
+    app = _app()
+    est = PoseEstimate(Pose2d(5., 4., 0.), True, LocalizationSource.EXTERNAL, 1.)
+    app.navigator.active = _Active(_Target(8., 4., "viewpoint"), [(5., 4.), (8., 4.)])
+    app._publish_goal(est, DesiredMotion(1., 0., 0.), 1.)
+    assert app.goal_output.valid
+    app._publish_goal(est, DesiredMotion.stopped("blocked", "imminent_collision"), 1.03)
+    assert not app.goal_output.valid
+    app.navigator.active = None
+    app._publish_goal(est, DesiredMotion(1., 0., 0.), 1.06)
+    assert not app.goal_output.valid

@@ -72,6 +72,7 @@ class SimTruth:
     fuel: Tuple[Tuple[float, float, float], ...]
     robots: Tuple[Tuple[float, float, float, bool], ...]
     time: float
+    sequence: int = 1
 
 
 def truth_from_topics(pose_raw: bytes, fuel: Sequence[float], robots: Sequence[float],
@@ -94,9 +95,26 @@ def truth_from_topics(pose_raw: bytes, fuel: Sequence[float], robots: Sequence[f
     )
 
 
+def truth_from_sample(values, stamp):
+    if len(values) < 5 or not all(math.isfinite(v) for v in values):
+        return None
+    seq, x, y, theta, count = values[:5]
+    if count < 0 or count != int(count) or seq < 1 or seq != int(seq):
+        return None
+    end = 5 + 3 * int(count)
+    if end > len(values) or (len(values) - end) % 4:
+        return None
+    return SimTruth((x, y, theta),
+                    tuple(tuple(values[i:i + 3]) for i in range(5, end, 3)),
+                    tuple((values[i], values[i+1], values[i+2], bool(values[i+3]))
+                          for i in range(end, len(values), 4)), stamp, int(seq))
+
+
 def truth_to_row(truth: SimTruth) -> dict:
     """JSON body of the bridge's ``sim_truth`` message (millimetre precision)."""
     return {
+        "sample_time": truth.time,
+        "sequence": truth.sequence,
         "pose": [round(v, 4) for v in truth.pose],
         "fuel": [round(v, 3) for p in truth.fuel for v in p],
         "robots": [round(float(v), 4) for r in truth.robots for v in r],
@@ -104,18 +122,14 @@ def truth_to_row(truth: SimTruth) -> dict:
 
 
 def truth_from_row(row: dict, now: float) -> Optional[SimTruth]:
-    pose = row.get("pose") or []
-    if len(pose) != 3:
+    try:
+        pose, fuel, robots = row["pose"], row["fuel"], row["robots"]
+        stamp = float(row["sample_time"])
+        if len(pose) != 3 or len(fuel) % 3 or not math.isfinite(stamp):
+            return None
+        return truth_from_sample([row["sequence"], *pose, len(fuel)//3, *fuel, *robots], stamp)
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    f = row.get("fuel") or []
-    r = row.get("robots") or []
-    return SimTruth(
-        pose=(float(pose[0]), float(pose[1]), float(pose[2])),
-        fuel=tuple((float(f[i]), float(f[i + 1]), float(f[i + 2])) for i in range(0, len(f) - 2, 3)),
-        robots=tuple((float(r[i]), float(r[i + 1]), float(r[i + 2]), r[i + 3] >= 0.5)
-                     for i in range(0, len(r) - 3, 4)),
-        time=float(now),
-    )
 
 
 class SimImage:
@@ -319,6 +333,8 @@ class SimFrameSource(FrameSource):
         self._pending: Deque[Tuple[float, Frame]] = deque()
         self._latest: Optional[Frame] = None
         self._next_capture: Optional[float] = None
+        self._last_sample_time = -math.inf
+        self._last_sample_seq = None
         self._seq = 0
         self._captured = 0
         self._dropped = 0
@@ -352,12 +368,18 @@ class SimFrameSource(FrameSource):
             self._next_capture = now
         with self._lock:
             while self._next_capture <= now:
-                capture_t = self._next_capture
-                self._next_capture += period
+                self._next_capture = now + period
                 truth = self.feed()
                 if truth is None:
                     self._last_error = "no simulator ground truth (is Sim/TruePose published?)"
                     continue
+                capture_t = truth.time
+                repeated = truth.sequence > 0 and truth.sequence == self._last_sample_seq
+                if repeated or not 0 <= now - capture_t <= self.freshness_s or capture_t <= self._last_sample_time:
+                    self._last_error = "stale or duplicate simulator ground truth"
+                    continue
+                self._last_sample_time = capture_t
+                self._last_sample_seq = truth.sequence
                 self._last_error = ""
                 if self._rng.random() < self.sc.frame_drop_prob:
                     self._dropped += 1

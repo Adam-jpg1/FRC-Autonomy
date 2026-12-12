@@ -165,6 +165,7 @@ def test_frame_source_releases_frames_after_latency_stamped_with_capture_time():
     clock = _Clock()
     truth = _truth(fuel=[(4.0, 4.0, FUEL_R)])
     sc = replace(_perfect(), fps=20.0, latency_mean_s=0.040)
+    truth = replace(truth, time=clock.t)
     src = SimFrameSource(_cam(), sc, feed=lambda: truth, clock=clock, freshness_s=0.5)
     src.poll()  # captures at t=100.000
     assert src.read_latest() is None  # not delivered yet
@@ -195,6 +196,7 @@ def test_dropped_frames_are_never_delivered():
     clock = _Clock()
     truth = _truth()
     sc = replace(_perfect(), fps=20.0, frame_drop_prob=1.0)
+    truth = replace(truth, time=clock.t)
     src = SimFrameSource(_cam(), sc, feed=lambda: truth, clock=clock, freshness_s=0.5)
     for _ in range(10):
         clock.t += 0.05
@@ -242,3 +244,21 @@ def test_app_uses_the_sim_detector_and_frames_for_sim_cameras():
     assert type(app.cameras.sources[0]).__name__ == "SimFrameSource"
     assert cfg.networktables.read_sim_truth is True
     assert app.cameras.sources[0].feed() is None  # SimulatedNT has no simulator truth
+
+
+def test_paused_world_and_clock_stall_do_not_create_new_exposures():
+    clock = _Clock()
+    sample = replace(_truth(), time=100., sequence=1)
+    src = SimFrameSource(_cam(), _perfect(), lambda: sample, clock)
+    src.poll()
+    first = src.read_latest()
+    clock.t += 30
+    src.poll()
+    assert src.read_latest() is first
+    assert not src.health().healthy
+    sample = replace(sample, time=clock.t, sequence=2)
+    src.poll()
+    clock.t += .1
+    src.poll()
+    assert src.read_latest().seq == first.seq + 1
+    assert src.read_latest().timestamp == sample.time

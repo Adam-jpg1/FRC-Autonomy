@@ -88,12 +88,16 @@ class NavGrid:
         cols = len(grid[0])
         if any(not isinstance(row, list) or len(row) != cols for row in grid):
             raise NavGridError("every grid row must have the same length")
-        blocked = np.array([[bool(v) for v in row] for row in grid], dtype=bool)
+        if any(type(v) is not bool for row in grid for v in row):
+            raise NavGridError("cells must be JSON booleans")
+        blocked = np.asarray(grid, dtype=bool)
         try:
             length = float(size.get("x", cols * node))
             width = float(size.get("y", len(grid) * node))
         except (TypeError, ValueError) as exc:
             raise NavGridError(f"bad field_size: {exc}") from exc
+        if not all(math.isfinite(v) and v > 0 for v in (length, width)):
+            raise NavGridError("field dimensions must be positive and finite")
         return NavGrid(node, blocked, length, width, path)
 
     @property

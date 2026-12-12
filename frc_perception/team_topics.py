@@ -72,7 +72,8 @@ class TeamPoseReader:
         LATEST value, i.e. a 250 Hz stream arrives at 10 Hz.  sendAll keeps
         every value and pollStorage bounds the queue between drains."""
         return {"periodic": cfg.subscribe_periodic_s, "sendAll": cfg.subscribe_send_all,
-                "pollStorage": cfg.subscribe_poll_storage}
+                "pollStorage": cfg.subscribe_poll_storage,
+                **({"keepDuplicates": True} if cfg.require_pose_publication else {})}
 
     def rate_hz(self) -> Optional[float]:
         """Received pose rate over the recent window, from value times."""
@@ -158,6 +159,8 @@ class TeamPoseReader:
                 if not ready(pose_t):
                     break
                 t, pose, received = self._pending.popleft()
+                if self._last_pose_t is not None and t <= self._last_pose_t:
+                    continue
                 out.append(PoseSample(t, pose, self._speeds_at(t), received))
                 self._last_pose, self._last_pose_t = pose, t
                 continue
@@ -170,6 +173,8 @@ class TeamPoseReader:
                 continue  # this call's pose already arrived
             if self._last_pose is None or (self._last_pose_t is not None and tick_t < self._last_pose_t):
                 continue  # nothing to repeat yet, or a stale tick
+            if cfg.require_pose_publication:
+                continue  # Timestamp cannot prove the fused pose publisher is still updating.
             out.append(PoseSample(tick_t, self._last_pose, self._speeds_at(tick_t), now_mono))
             self._last_pose_t = tick_t
             self.held_samples += 1
@@ -212,6 +217,17 @@ class TeamPoseReader:
         except (TypeError, ValueError):
             return None
         return value if value is not None and value == value else None
+
+    def discard_samples(self):
+        for sub in (self.pose_sub, self.speeds_sub, self.ctre_timestamp_sub):
+            if sub is not None:
+                sub.readQueue()
+        self._pending.clear()
+        self._ticks.clear()
+        self._speeds.clear()
+        self._recent.clear()
+        self._last_pose = self._last_pose_t = None
+        self._speeds_seen_at = self._ticks_seen_at = None
 
     def close(self) -> None:
         for sub in (self.pose_sub, self.speeds_sub, self.ctre_timestamp_sub):

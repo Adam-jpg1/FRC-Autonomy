@@ -1,56 +1,297 @@
-"""Closed-loop smoke run against the team's robot code in WPILib simulation (simulation only).
+"""Exercise held teleop assist against a local, patched Java physics simulator."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import secrets
+import struct
+import time
 
-Needs: the robot sim (`./gradlew simulateJava` on the team repo's jetson-sim branch), the NT
-bridge with --sim-truth, and perception with --sim-camera, all on 127.0.0.1. Python 3.12 with
-pyntcore. Resets the field, places our robot, enables teleop, holds the intake trigger and the
-sim-only Jetson-drive button, and logs goals, Autopilot mode and fuel collected.
-
-Usage: closed_loop_smoke.py STATION X,Y,HEADING SECONDS ACTORS_JSON OUT.json
-Superseded by scripts/run_full_sim.py once that exists; kept as the minimal reproduction.
-"""
-import json, math, struct, sys, time
 import ntcore
-station = sys.argv[1] if len(sys.argv) > 1 else "Blue1"
-start = [float(v) for v in (sys.argv[2].split(",") if len(sys.argv) > 2 else "6.0,1.5,0.0".split(","))]
-hold_s = float(sys.argv[3]) if len(sys.argv) > 3 else 25.0
-actors = sys.argv[4] if len(sys.argv) > 4 else '{"seed": 1, "actors": []}'
-inst = ntcore.NetworkTableInstance.create(); inst.setServer("127.0.0.1", 5810); inst.startClient4("closed-loop")
-h = inst.getTable("Sim").getSubTable("Harness")
-P = {n: getattr(h, f"get{t}Topic")(n).publish() for n, t in
-     [("Active","Boolean"),("Enabled","Boolean"),("Mode","String"),("Station","String"),("Axes","DoubleArray"),
-      ("Buttons","Integer"),("ResetPose","DoubleArray"),("ResetSeq","Integer")]}
-hold = inst.getBooleanTopic("/Sim/HoldJetsonDrive").publish()
-acfg = inst.getStringTopic("/Sim/Actors/Config").publish(); aseq = inst.getIntegerTopic("/Sim/Actors/Seq").publish()
-sub = lambda t, d: inst.getTopic(t)
-true = inst.getRawTopic("/Sim/TruePose").subscribe("struct:Pose2d", b"")
-goal = inst.getRawTopic("/Jetson/Goal").subscribe("struct:Pose2d", b"")
-gvalid = inst.getBooleanTopic("/Jetson/GoalValid").subscribe(False)
-greason = inst.getStringTopic("/Jetson/GoalReason").subscribe("")
-hb = inst.getIntegerTopic("/Jetson/Heartbeat").subscribe(-1)
-mode = inst.getStringTopic("/SmartDashboard/Autopilot/Mode").subscribe("?")
-jstate = inst.getStringTopic("/SmartDashboard/JetsonDrive/State").subscribe("?")
-collected = inst.getDoubleTopic("/Sim/FuelCollected").subscribe(-1)
-collected_i = inst.getIntegerTopic("/Sim/FuelCollected").subscribe(-1)
-def p(raw): return struct.unpack("<ddd", raw) if len(raw) == 24 else None
-time.sleep(1.5)
-acfg.set(actors); aseq.set(int(time.time()))
-inst.getIntegerTopic("/Sim/ResetFieldSeq").publish().set(int(time.time()))
-P["Active"].set(True); P["Mode"].set("teleop"); P["Station"].set(station); P["Axes"].set([0]*6); P["Buttons"].set(0)
-P["ResetPose"].set(start); P["ResetSeq"].set(int(time.time())); time.sleep(0.8); P["Enabled"].set(True); time.sleep(1.0)
-def fc():
-    v = collected.get();  return v if v >= 0 else collected_i.get()
-print(f"start true={tuple(round(v,2) for v in p(true.get()) or ())} collected={fc()} hb={hb.get()}", flush=True)
-# Driver: hold the left trigger (team binding: intake roller on) and the Jetson-drive button.
-P["Axes"].set([0, 0, 1.0, 0, 0, 0]); hold.set(True)
-t0 = time.time(); first = None; c0 = fc(); log = []
-while time.time() - t0 < hold_s:
-    t = time.time() - t0; c = fc(); g = p(goal.get()); tp = p(true.get())
-    if first is None and c > c0: first = t
-    row = dict(t=round(t,2), true=[round(v,2) for v in tp] if tp else None, goal=[round(v,2) for v in g] if g else None,
-               valid=gvalid.get(), reason=greason.get(), hb=hb.get(), mode=mode.get(), jd=jstate.get(), collected=c)
-    log.append(row)
-    if int(t*2) != int((t-0.25)*2): print(json.dumps(row), flush=True)
-    time.sleep(0.25)
-hold.set(False); P["Axes"].set([0]*6); time.sleep(0.5); P["Enabled"].set(False)
-print(f"RESULT collected {fc()-c0} in {hold_s:.0f}s; first fuel after {first}s", flush=True)
-json.dump(log, open(sys.argv[5] if len(sys.argv) > 5 else "/dev/null", "w"))
+
+
+def pose(raw):
+    values = struct.unpack("<ddd", raw) if len(raw) == 24 else ()
+    return values if values and all(map(math.isfinite, values)) else None
+
+
+def wait(label, ready, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if ready():
+            return
+        time.sleep(.02)
+    raise TimeoutError(label)
+
+
+def run(args):
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        raise ValueError("trial duration must be positive and finite")
+    nt = ntcore.NetworkTableInstance.create()
+    nt.setServer("127.0.0.1", 5810)
+    nt.startClient4("7447-local-trial")
+    h = nt.getTable("Sim").getSubTable("Harness")
+    sim = nt.getTable("Sim")
+    jetson = nt.getTable("Jetson")
+    axes = h.getDoubleArrayTopic("Axes").publish()
+    buttons = h.getIntegerTopic("Buttons").publish()
+    enabled = h.getBooleanTopic("Enabled").publish()
+    active = h.getBooleanTopic("Active").publish()
+    mode = h.getStringTopic("Mode").publish()
+    station = h.getStringTopic("Station").publish()
+    start = h.getDoubleArrayTopic("ResetPose").publish()
+    reset = h.getIntegerTopic("ResetSeq").publish()
+    reset_field = sim.getIntegerTopic("ResetFieldSeq").publish()
+    ack = h.getIntegerTopic("ResetAck").subscribe(0)
+    field_ack = sim.getIntegerTopic("ResetFieldAck").subscribe(0)
+    applied = h.getIntegerTopic("Applied").subscribe(0)
+    hold = sim.getBooleanTopic("HoldJetsonDrive").publish()
+    actor_spec = sim.getSubTable("Actors").getStringTopic("Config").publish()
+    actor_seq = sim.getSubTable("Actors").getIntegerTopic("Seq").publish()
+    truth = sim.getRawTopic("TruePose").subscribe("struct:Pose2d", b"")
+    estimated = nt.getRawTopic("/DriveState/Pose").subscribe("struct:Pose2d", b"")
+    collected = sim.getIntegerTopic("FuelCollected").subscribe(-1)
+    intake = sim.getBooleanTopic("IntakeRunning").subscribe(False)
+    override = sim.getBooleanTopic("IntakeAlwaysOn").subscribe(False)
+    beat = jetson.getIntegerTopic("Heartbeat").subscribe(-1)
+    goal = jetson.getRawTopic("Goal").subscribe("struct:Pose2d", b"")
+    valid = jetson.getBooleanTopic("GoalValid").subscribe(False)
+    reason = jetson.getStringTopic("GoalReason").subscribe("")
+    fast = ntcore.PubSubOptions(periodic=.01)
+    latency = nt.getDoubleTopic("/Perception/perception_latency_ms").subscribe(-1., fast)
+    decision_age = nt.getDoubleTopic("/SmartDashboard/JetsonDrive/DecisionAgeMs").subscribe(-1., fast)
+    vision = sim.getBooleanTopic("DisableVision").publish()
+    state = nt.getStringTopic("/SmartDashboard/JetsonDrive/State").subscribe("", fast)
+    active_path = nt.getDoubleArrayTopic("/SmartDashboard/PathPlanner/Field/Active Path").subscribe([], fast)
+    control = nt.getStringTopic("/SmartDashboard/Autopilot/Mode").subscribe("")
+    selector = nt.getStringTopic("/SmartDashboard/Auto Chooser/selected").publish()
+    selected = nt.getStringTopic("/SmartDashboard/Auto Chooser/active").subscribe("")
+    chooser_options = nt.getStringArrayTopic("/SmartDashboard/Auto Chooser/options").subscribe([])
+    actors_applied = sim.getSubTable("Actors").getStringTopic("Applied").subscribe("")
+    viewport = nt.getTable("Perception").getSubTable("viz")
+    plan = viewport.getDoubleArrayTopic("plan_poses").subscribe([])
+    targets = viewport.getDoubleArrayTopic("target_pose").subscribe([])
+    observations = viewport.getDoubleArrayTopic("fuel_poses").subscribe([])
+    pieces = sim.getDoubleArrayTopic("Fuel").subscribe([])
+    robots = sim.getDoubleArrayTopic("Robots").subscribe([])
+    drivespeed = nt.getRawTopic("/DriveState/Speeds").subscribe("struct:ChassisSpeeds", b"")
+    session = sim.getStringTopic("Session").subscribe("")
+    ticks = sim.getIntegerTopic("PhysicsTicks").subscribe(0)
+    freeze = sim.getBooleanTopic("FreezeCamera").publish()
+    fixture = os.environ.get("FRC_SIM_FIXTURE", "standard")
+    seq = secrets.randbits(51) + 1
+    rows = []
+    result = dict(fixture=fixture, seed=args.seed, reset_seq=seq, passed=False)
+    try:
+        wait("simulation telemetry", lambda: pose(truth.get()) and collected.get() >= 0, 60)
+        if os.environ.get("FRC_SIM_SESSION"):
+            wait("runner session identity", lambda: session.get() == os.environ["FRC_SIM_SESSION"], 5)
+        first_beat = beat.get()
+        wait("new perception decision", lambda: beat.get() > max(0, first_beat), 25)
+        vision.set(args.blackout)
+        active.set(True)
+        enabled.set(False)
+        axes.set([0.] * 6)
+        buttons.set(0)
+        hold.set(False)
+        station.set(args.station)
+        mode.set("teleop")
+        spec = json.dumps({"seed": args.seed, "actors": args.actors})
+        actor_spec.set(spec)
+        actor_seq.set(seq)
+        nt.flush()
+        # Bench the default defender before placing a test piece near it.
+        wait("actor configuration", lambda: actors_applied.get() == spec, 3)
+        start.set(args.start)
+        reset_field.set(seq)
+        reset.set(seq)
+        nt.flush()
+        wait("field and pose reset acknowledgments",
+             lambda: ack.get() == seq and field_ack.get() == seq and collected.get() == 0, 6)
+        wait("physical start pose", lambda: math.dist(pose(truth.get())[:2], args.start[:2]) < .15, 3)
+        if fixture != "standard":
+            wait("fixture inventory", lambda: len(pieces.get()) == (0 if fixture == "empty" else 3), 4)
+        first_beat = beat.get()
+        wait("fresh post-reset decision", lambda: pose(estimated.get()) and
+             math.dist(pose(estimated.get())[:2], args.start[:2]) < .2 and beat.get() > first_beat + 4, 5)
+        if args.auto:
+            wait("team auto chooser options", lambda: args.auto in chooser_options.get(), 4)
+            selector.set(args.auto)
+            wait("active chooser selection", lambda: selected.get() == args.auto, 4)
+            mode.set("auto")
+            enabled.set(True)
+            nt.flush()
+            def auto_motion():
+                speed = pose(drivespeed.get())
+                if state.get() == "FOLLOWING":
+                    raise AssertionError("Jetson assist in autonomous")
+                return speed and math.hypot(*speed[:2]) > .25
+            wait("team autonomous wheel motion", auto_motion, 8)
+            result["auto_speeds"] = pose(drivespeed.get())
+            result["team_auto"] = selected.get()
+            if state.get() == "FOLLOWING":
+                raise AssertionError("Jetson assist in autonomous")
+            mode.set("teleop")
+        enabled.set(True)
+        axes.set([0., 0., float(not args.no_intake), 0., 0., 0.])
+        hold.set(not args.no_assist)
+        nt.flush()
+        initial_ticks = ticks.get()
+        t0 = time.monotonic()
+        result["start_monotonic_s"] = t0
+        while time.monotonic() - t0 < args.seconds:
+            t = time.monotonic() - t0
+            p = pose(truth.get())
+            if not nt.isConnected() or p is None or collected.get() < 0 or override.get():
+                raise RuntimeError("missing telemetry or unexpected intake override")
+            if args.freeze_at is not None and t >= args.freeze_at and "freeze_s" not in result:
+                freeze.set(True)
+                nt.flush()
+                result["freeze_s"] = t
+            if ((args.bridge_dropout or args.bridge_stall) and "cut_s" not in result and state.get() == "FOLLOWING"
+                    and math.dist(p[:2], args.start[:2]) > .25):
+                result["cut_s"] = t
+                (args.out.parent / "drop.request").touch()
+            if args.reset_moving and "moving_reset_s" not in result and math.dist(p[:2], args.start[:2]) > .35:
+                reset.set(seq + 1)
+                nt.flush()
+                result["moving_reset_s"] = t
+            rows.append(dict(t=t, java_path_deg=active_path.get(), perception_latency_ms=latency.get(), ticks=ticks.get(),
+                             java_age_ms=decision_age.get(), goal_age_ms=(ntcore._now()-goal.getLastChange())/1000,
+                             plan=plan.get(), target=targets.get(), observations=observations.get(),
+                             fuel=pieces.get() if len(rows)%5 == 0 else None, robots=robots.get(),
+                             speeds=pose(drivespeed.get()), truth=p, estimate=pose(estimated.get()), goal=pose(goal.get()),
+                             valid=valid.get(), reason=reason.get(), heartbeat=beat.get(),
+                             state=state.get(), mode=control.get(), collected=collected.get(),
+                             intake=intake.get()))
+            time.sleep(.02)
+        distance = max(math.dist(r["truth"][:2], args.start[:2]) for r in rows)
+        pickups = [r for r in rows if r["collected"] > 0]
+        result.update(max_displacement_m=distance, collected=rows[-1]["collected"],
+                      time_to_first_pickup_s=pickups[0]["t"] if pickups else None,
+                      valid_fraction=sum(r["valid"] for r in rows) / len(rows))
+        result["physics_realtime_factor"] = (ticks.get()-initial_ticks)*.004/rows[-1]["t"]
+        if ticks.get() <= initial_ticks or not any(r["estimate"] for r in rows):
+            raise AssertionError("missing physics or odometry")
+        if args.freeze_at is not None:
+            tail = [r for r in rows if r["t"] > args.freeze_at + 1]
+            if not tail or any(r["valid"] or r["state"] == "FOLLOWING" for r in tail):
+                raise AssertionError("camera freeze failed to inhibit assist")
+        if args.bridge_stall:
+            if "cut_s" not in result:
+                raise AssertionError("no active command for bridge pause")
+            during = [r for r in rows if .35 < r["t"] - result["cut_s"] < .6]
+            if not during or any(r["state"] == "FOLLOWING" for r in during):
+                raise AssertionError("assist still active during stalled bridge")
+            if rows[-1]["heartbeat"] <= during[-1]["heartbeat"]:
+                raise AssertionError("bridge did not recover")
+        if args.bridge_dropout:
+            cut = float((args.out.parent / "drop.time").read_text()) - t0
+            after = [r for r in rows if r["t"] >= cut]
+            if not after or after[0]["state"] != "FOLLOWING":
+                raise AssertionError("assist already inactive at bridge termination")
+            idle = next((r for r in after if r["state"] == "IDLE"), None)
+            if idle:
+                result["cut_to_idle_ms"] = (idle["t"] - cut)*1000
+            if not idle or any(r["state"] == "FOLLOWING" for r in after if r["t"] > idle["t"]):
+                raise AssertionError("bridge loss did not cancel assist")
+        if args.reset_moving and ack.get() != seq + 1:
+            raise AssertionError("reset during motion unacknowledged")
+        if args.blocked and (distance > .2 or pickups):
+            raise AssertionError("unexpected motion or pickup against parked blocker")
+        expect_drive = not (args.blocked or args.no_assist or fixture == "empty"
+                            or args.freeze_at is not None or args.bridge_dropout or args.bridge_stall)
+        if fixture == "empty" and not args.no_assist:
+            if distance > .2 or max(abs(r["truth"][2]-args.start[2]) for r in rows) < .25:
+                raise AssertionError("expected stationary search rotation")
+        if args.no_assist and fixture == "single" and pickups:
+            raise AssertionError("unexpected pickup while released")
+        if args.no_assist and distance > .15:
+            raise AssertionError("robot moved with assist released")
+        if expect_drive and not any(r["state"] == "FOLLOWING" for r in rows):
+            raise AssertionError("no running Jetson command")
+        if expect_drive and distance < .15:
+            raise AssertionError("assist did not move robot")
+        if args.no_intake and (pickups or any(r["intake"] for r in rows)):
+            raise AssertionError("pickup or roller activity with intake released")
+        if expect_drive and not args.no_intake and not (pickups and any(r["intake"] for r in rows)):
+            raise AssertionError("no physical pickup through driver intake binding")
+        following_at_release = state.get() == "FOLLOWING"
+        hold.set(False)
+        nt.flush()
+        released = time.monotonic()
+        if not args.no_assist:
+            wait("assist cancelled on release", lambda: state.get() == "IDLE", 2)
+            if following_at_release:
+                result["release_to_observed_idle_ms"] = 1000*(time.monotonic()-released)
+            if args.manual:
+                def translation_speed():
+                    speeds = pose(drivespeed.get())
+                    return math.hypot(*speeds[:2]) if speeds else math.inf
+                wait("drivetrain stationary", lambda: translation_speed() < .08, 4)
+                result["release_to_stationary_ms"] = 1000*(time.monotonic()-released)
+                manual = time.monotonic()
+                axes.set([0., -.45, 0., 0., 0., 0.])
+                nt.flush()
+                wait("driver control resumes", lambda: .25 < translation_speed() < math.inf, 3)
+                if state.get() == "FOLLOWING":
+                    raise AssertionError("assist resumed during manual takeover")
+                result["stick_to_motion_ms"] = 1000*(time.monotonic()-manual)
+        errors = sorted(math.dist(r["truth"][:2], r["estimate"][:2]) for r in rows if r["estimate"])
+        ages = sorted(r["goal_age_ms"] for r in rows if r["heartbeat"] > 0)
+        frame_ages = sorted(r["perception_latency_ms"] for r in rows if r["perception_latency_ms"] > 0)
+        java_ages = sorted(r["java_age_ms"] for r in rows
+                           if r["java_age_ms"] >= 0 and r["state"] == "FOLLOWING")
+        result["goal_changes"] = sum(a["goal"] != b["goal"] for a, b in zip(rows, rows[1:]))
+        for name, values in (("observed_goal_age_ms", ages), ("pose_error_m", errors),
+                             ("perception_latency_ms", frame_ages), ("sampled_accepted_age_ms", java_ages)):
+            if values:
+                result[name] = {str(q): values[round((len(values)-1)*q/100)] for q in (50,95,99,100)}
+        result["pieces_per_minute"] = result["collected"]*60/rows[-1]["t"]
+        result["passed"] = True
+    finally:
+        try:
+            if os.environ.get("FRC_SIM_SESSION") and session.get() != os.environ["FRC_SIM_SESSION"]:
+                raise RuntimeError("simulator session mismatch")
+            vision.set(False)
+            freeze.set(False)
+            before = applied.get()
+            hold.set(False)
+            axes.set([0.] * 6)
+            buttons.set(0)
+            enabled.set(False)
+            nt.flush()
+            if before and nt.isConnected():
+                wait("disable applied", lambda: applied.get() >= before + 2, 2)
+            active.set(False)
+            nt.flush()
+        finally:
+            nt.stopClient()
+            ntcore.NetworkTableInstance.destroy(nt)
+            args.out.write_text(json.dumps(dict(metrics=result, rows=rows), allow_nan=False))
+
+
+def arguments():
+    p = argparse.ArgumentParser()
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--seconds", type=float, default=12)
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--start", type=float, nargs=3, default=[6., 3.8, 0.])
+    p.add_argument("--station", choices=["Blue1", "Red1"], default="Blue1")
+    p.add_argument("--manual", action="store_true")
+    p.add_argument("--blocked", action="store_true", help="expect no translation or pickup")
+    p.add_argument("--blackout", action="store_true", help="pause simulated tag cameras")
+    p.add_argument("--bridge-stall", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--bridge-dropout", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--reset-moving", action="store_true")
+    p.add_argument("--freeze-at", type=float)
+    p.add_argument("--auto", help="team auto chooser name to run before teleop")
+    p.add_argument("--actors", type=json.loads, default=[])
+    p.add_argument("--no-assist", action="store_true")
+    p.add_argument("--no-intake", action="store_true")
+    return p
+
+
+if __name__ == "__main__":
+    run(arguments().parse_args())

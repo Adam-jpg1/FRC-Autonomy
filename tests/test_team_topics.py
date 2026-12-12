@@ -296,3 +296,11 @@ def test_topic_names_are_absolute_like_the_team_tables():
     assert nt_topic_name("DriveState/Pose") == "/DriveState/Pose"
     assert nt_topic_name("/DriveState/Pose") == "/DriveState/Pose"
     assert nt_topic_name("Jetson/Goal") == "/Jetson/Goal"
+
+
+def test_team_assist_requires_pose_even_when_timestamp_ticks_continue():
+    reader, inst = _reader_with_ticks()
+    reader.cfg.require_pose_publication = True
+    inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1, 2, 0), 11_000_000)]
+    inst.subs["DriveState/Timestamp"].queue = [Value(i, 11_000_030 + 4_000*i) for i in range(50)]
+    assert [s.t for s in reader.drain(10.2)] == [10.0]

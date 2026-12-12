@@ -21,6 +21,8 @@ def main(argv=None) -> int:
     parser.add_argument("--sim-truth", action="store_true",
                         help="SIMULATION ONLY: forward Sim/* ground truth for the sim camera")
     args = parser.parse_args(argv)
+    if args.sim_truth and args.server not in ("127.0.0.1", "::1", "localhost"):
+        parser.error("simulated camera truth requires an explicit loopback --server")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not NT_AVAILABLE:
         logging.error("cannot start: %s (the bridge needs Python 3.11+ with pyntcore==2026.2.2)",

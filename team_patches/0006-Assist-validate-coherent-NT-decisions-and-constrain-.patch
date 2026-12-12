@@ -1,0 +1,349 @@
+From 4f52be5dab349e4108dd4a4b332b732549a5fc11 Mon Sep 17 00:00:00 2001
+From: Adam-jpg1 <216592176+Adam-jpg1@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:35:36 +0000
+Subject: [PATCH] Assist: validate coherent NT decisions and constrain both
+ Autopilot drive modes
+
+---
+ src/main/java/frc/robot/RobotContainer.java   |  2 +-
+ src/main/java/frc/robot/Telemetry.java        |  6 +-
+ .../robot/commands/autopilot/JetsonDrive.java | 79 ++++++++++++++++---
+ .../autopilot/ShortRangeAutoAlignCommand.java |  8 +-
+ .../subsystems/CommandSwerveDrivetrain.java   | 68 +++++++++++++++-
+ .../commands/autopilot/JetsonDriveTest.java   | 26 ++++++
+ 6 files changed, 174 insertions(+), 15 deletions(-)
+
+diff --git a/src/main/java/frc/robot/RobotContainer.java b/src/main/java/frc/robot/RobotContainer.java
+index 169487b..929d067 100644
+--- a/src/main/java/frc/robot/RobotContainer.java
++++ b/src/main/java/frc/robot/RobotContainer.java
+@@ -205,7 +205,7 @@ public class RobotContainer {
+                 () -> drivetrain.getState().Pose,
+                 drivetrain::resetPose,
+                 () -> drivetrain.getState().Speeds,
+-                speeds -> drivetrain.setControl(autoRequest.withSpeeds(speeds)),
++                speeds -> drivetrain.setControl(autoRequest.withSpeeds(drivetrain.limitAutopilotSpeeds(speeds))),
+                 new PPHolonomicDriveController(
+                     new PIDConstants(
+                         Constants.Drivebase.AUTO_TRANSLATION_KP,
+diff --git a/src/main/java/frc/robot/Telemetry.java b/src/main/java/frc/robot/Telemetry.java
+index f9da948..d788a21 100644
+--- a/src/main/java/frc/robot/Telemetry.java
++++ b/src/main/java/frc/robot/Telemetry.java
+@@ -14,6 +14,9 @@ import edu.wpi.first.networktables.NetworkTableInstance;
+ import edu.wpi.first.networktables.StringPublisher;
+ import edu.wpi.first.networktables.StructArrayPublisher;
+ import edu.wpi.first.networktables.StructPublisher;
++import edu.wpi.first.networktables.PubSubOption;
++import edu.wpi.first.wpilibj.RobotBase;
++import frc.robot.constants.Constants;
+ import edu.wpi.first.wpilibj.smartdashboard.Mechanism2d;
+ import edu.wpi.first.wpilibj.smartdashboard.MechanismLigament2d;
+ import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
+@@ -43,7 +46,8 @@ public class Telemetry {
+ 
+     /* Robot swerve drive state */
+     private final NetworkTable driveStateTable = inst.getTable("DriveState");
+-    private final StructPublisher<Pose2d> drivePose = driveStateTable.getStructTopic("Pose", Pose2d.struct).publish();
++    private final StructPublisher<Pose2d> drivePose = driveStateTable.getStructTopic("Pose", Pose2d.struct)
++        .publish(PubSubOption.keepDuplicates(RobotBase.isSimulation() || Constants.Jetson.ENABLE_JETSON_DRIVE));
+     private final StructPublisher<ChassisSpeeds> driveSpeeds = driveStateTable.getStructTopic("Speeds", ChassisSpeeds.struct).publish();
+     private final StructArrayPublisher<SwerveModuleState> driveModuleStates = driveStateTable.getStructArrayTopic("ModuleStates", SwerveModuleState.struct).publish();
+     private final StructArrayPublisher<SwerveModuleState> driveModuleTargets = driveStateTable.getStructArrayTopic("ModuleTargets", SwerveModuleState.struct).publish();
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index 2fee276..10a2c59 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -13,11 +13,12 @@ import edu.wpi.first.math.geometry.Translation2d;
+ import edu.wpi.first.math.kinematics.ChassisSpeeds;
+ import edu.wpi.first.networktables.BooleanSubscriber;
+ import edu.wpi.first.networktables.DoubleArraySubscriber;
++import edu.wpi.first.networktables.DoubleSubscriber;
+ import edu.wpi.first.networktables.IntegerSubscriber;
+ import edu.wpi.first.networktables.NetworkTableInstance;
+ import edu.wpi.first.networktables.PubSubOption;
+ import edu.wpi.first.networktables.StructSubscriber;
+-import edu.wpi.first.wpilibj.Timer;
++import edu.wpi.first.networktables.NetworkTablesJNI;
+ import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
+ import edu.wpi.first.wpilibj2.command.Command;
+ import frc.robot.constants.Constants;
+@@ -41,27 +42,72 @@ public final class JetsonDrive {
+     private final BooleanSubscriber goalValid;
+     private final IntegerSubscriber heartbeat;
+     private final DoubleArraySubscriber robots;
++    private final DoubleSubscriber speedLimit;
++    private double acceptedLimit;
++    private double[] acceptedRobots;
++    private Pose2d acceptedGoal;
+     private final HeartbeatWatch watch = new HeartbeatWatch(Constants.Jetson.HEARTBEAT_TIMEOUT_S);
+ 
+     public JetsonDrive(NetworkTableInstance nt) {
+         // Ask for every update at 20 ms instead of NT's default 100 ms batching, so a live
+         // heartbeat cannot look stale against the 200 ms timeout.
+         PubSubOption fast = PubSubOption.periodic(0.02);
+-        goal = nt.getStructTopic(Constants.Jetson.GOAL_TOPIC, Pose2d.struct).subscribe(new Pose2d(), fast);
+-        goalValid = nt.getBooleanTopic(Constants.Jetson.GOAL_VALID_TOPIC).subscribe(false, fast);
++        goal = nt.getStructTopic(Constants.Jetson.GOAL_TOPIC, Pose2d.struct).subscribe(new Pose2d(), fast, PubSubOption.keepDuplicates(true));
++        goalValid = nt.getBooleanTopic(Constants.Jetson.GOAL_VALID_TOPIC).subscribe(false, fast, PubSubOption.keepDuplicates(true));
+         heartbeat = nt.getIntegerTopic(Constants.Jetson.HEARTBEAT_TOPIC).subscribe(0, fast);
+-        robots = nt.getDoubleArrayTopic(Constants.Jetson.ROBOTS_TOPIC).subscribe(new double[0], fast);
++        speedLimit = nt.getDoubleTopic("/Jetson/SpeedLimit").subscribe(Double.NaN, fast, PubSubOption.keepDuplicates(true));
++        robots = nt.getDoubleArrayTopic(Constants.Jetson.ROBOTS_TOPIC).subscribe(new double[0], fast, PubSubOption.keepDuplicates(true));
+     }
+ 
+     /** True while the Jetson reports a valid goal and its heartbeat advanced recently. */
+     public boolean usable() {
+-        double now = Timer.getFPGATimestamp();
+-        watch.observe(heartbeat.get(), now);
+-        boolean ok = goalValid.get() && watch.isFresh(now);
++        var g = goal.getAtomic();
++        var valid = goalValid.getAtomic();
++        var beat = heartbeat.getAtomic();
++        var limit = speedLimit.getAtomic();
++        var obstacles = robots.getAtomic();
++        long now = NetworkTablesJNI.now();
++        watch.observe(beat.value, beat.timestamp * 1e-6);
++        boolean ok = obstacles.timestamp == beat.timestamp && validObstacles(obstacles.value)
++            && limit.timestamp == beat.timestamp && Double.isFinite(limit.value) && limit.value >= 0
++            && watch.isFresh(now * 1e-6)
++            && currentDecision(g.value, g.timestamp, valid.value, valid.timestamp, beat.value, beat.timestamp, now);
++        acceptedRobots = obstacles.value;
++        if (ok && edu.wpi.first.wpilibj.RobotBase.isSimulation()) {
++            SmartDashboard.putNumber("JetsonDrive/DecisionAgeMs", (now - beat.timestamp) / 1000.0);
++        }
++        acceptedLimit = ok ? limit.value : 0;
++        acceptedGoal = ok ? g.value : null;
+         SmartDashboard.putBoolean("JetsonDrive/GoalUsable", ok);
+         return ok;
+     }
+ 
++    static boolean currentDecision(Pose2d goal, long goalStamp, boolean valid, long validStamp,
++                                   long beat, long beatStamp, long nowUs) {
++        long age = nowUs - beatStamp;
++        return valid && beat > 0 && beatStamp > 0 && age >= 0
++            && age <= Constants.Jetson.HEARTBEAT_TIMEOUT_S * 1e6
++            && goalStamp == beatStamp && validStamp == beatStamp && validFieldGoal(goal);
++    }
++
++    static boolean validObstacles(double[] values) {
++        if (values.length % 3 != 0) {
++            return false;
++        }
++        for (int i = 0; i < values.length; i++) {
++            if (!Double.isFinite(values[i]) || (i % 3 == 2 && values[i] <= 0)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    static boolean validFieldGoal(Pose2d pose) {
++        return pose != null && pose.getX() >= 0 && pose.getX() <= 16.54
++            && pose.getY() >= 0 && pose.getY() <= 8.07
++            && Double.isFinite(pose.getRotation().getRadians());
++    }
++
+     public Command follow(Autopilot autopilot, CommandSwerveDrivetrain drivetrain, boolean feedObstacles) {
+         return new Follow(autopilot, drivetrain, feedObstacles);
+     }
+@@ -94,15 +140,20 @@ public final class JetsonDrive {
+ 
+         @Override
+         public void execute() {
++            drivetrain.setJetsonSpeedLimit(acceptedLimit, acceptedRobots);
+             if (feedObstacles) {
+-                double[] r = robots.get();
++                double[] r = acceptedRobots;
+                 if (!Arrays.equals(r, lastRobots)) {
+                     lastRobots = r;
+                     Pathfinding.setDynamicObstacles(
+                         obstacleBoxes(r), drivetrain.getState().Pose.getTranslation());
+                 }
+             }
+-            Pose2d g = goal.get();
++            Pose2d g = acceptedGoal;
++            if (g == null) {
++                drivetrain.setControl(stop);
++                return;
++            }
+             if (goalChanged(childGoal, g)) {
+                 if (child != null) {
+                     child.end(true);
+@@ -122,7 +173,13 @@ public final class JetsonDrive {
+             if (child.isFinished()) {
+                 child.end(false);
+                 child = null; // keep childGoal so the same goal is not restarted
+-                SmartDashboard.putString("JetsonDrive/State", "ARRIVED");
++                drivetrain.setControl(stop);
++                Pose2d actual = drivetrain.getState().Pose;
++                boolean arrived = actual.getTranslation().getDistance(g.getTranslation())
++                    <= Constants.Drivebase.SHORT_ALIGN_POSITION_TOLERANCE_METERS
++                    && Math.abs(actual.getRotation().minus(g.getRotation()).getDegrees())
++                    <= Constants.Drivebase.SHORT_ALIGN_HEADING_TOLERANCE_DEG;
++                SmartDashboard.putString("JetsonDrive/State", arrived ? "ARRIVED" : "ENDED_SHORT");
+             }
+         }
+ 
+@@ -135,6 +192,8 @@ public final class JetsonDrive {
+             if (feedObstacles) {
+                 Pathfinding.setDynamicObstacles(List.of(), drivetrain.getState().Pose.getTranslation());
+             }
++            drivetrain.setControl(stop);
++            drivetrain.clearJetsonSpeedLimit();
+             SmartDashboard.putString("JetsonDrive/State", "IDLE");
+         }
+     }
+diff --git a/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java b/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
+index 60ba02c..57dc2e9 100644
+--- a/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
++++ b/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
+@@ -86,9 +86,13 @@ public class ShortRangeAutoAlignCommand extends Command {
+             Constants.Drivebase.SHORT_ALIGN_MAX_ANGULAR_SPEED_RAD_PER_SEC
+         );
+ 
++        double scale = drivetrain.jetsonTranslationScale(vxCmd, vyCmd);
++        if (drivetrain.jetsonAssistActive()) {
++            alignRequest.withForwardPerspective(SwerveRequest.ForwardPerspectiveValue.BlueAlliance);
++        }
+         drivetrain.setControl(
+-            alignRequest.withVelocityX(vxCmd)
+-                .withVelocityY(vyCmd)
++            alignRequest.withVelocityX(vxCmd * scale)
++                .withVelocityY(vyCmd * scale)
+                 .withRotationalRate(omegaCmd)
+         );
+ 
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index 3f709e7..8156abc 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -30,7 +30,7 @@ import frc.robot.constants.TunerConstants.TunerSwerveDrivetrain;
+ import frc.robot.sim.MapleSimSwerveDrivetrain;
+ import frc.robot.sim.SimConstants;
+ import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
+-import edu.wpi.first.wpilibj.Timer;
++import edu.wpi.first.math.kinematics.ChassisSpeeds;
+ import frc.robot.constants.Constants;
+ import frc.robot.util.sotm.ShotMotionEstimator;
+ 
+@@ -49,6 +49,72 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         Constants.ShotMap.ACCEL_FILTER_ALPHA, Constants.ShotMap.MAX_ACCEL_SAMPLE_DT_SEC,
+         Constants.ShotMap.MAX_FIELD_ACCEL_MPS2, Constants.ShotMap.MAX_ANGULAR_ACCEL_RAD_PER_SEC2);
+ 
++    private double[] jetsonRobots;
++    private double jetsonMaxSpeed = Double.POSITIVE_INFINITY;
++
++    public void setJetsonSpeedLimit(double limit, double[] robots) {
++        jetsonRobots = robots;
++        jetsonMaxSpeed = limit;
++    }
++
++    public void clearJetsonSpeedLimit() {
++        jetsonMaxSpeed = Double.POSITIVE_INFINITY;
++    }
++
++    public boolean jetsonAssistActive() {
++        return Double.isFinite(jetsonMaxSpeed);
++    }
++
++    public double jetsonTranslationScale(double vx, double vy) {
++        if (!jetsonAssistActive()) {
++            return 1.0;
++        }
++        double speed = Math.hypot(vx, vy);
++        if (speed < 1e-9) {
++            return 0;
++        }
++        var state = getState();
++        double measured = Math.hypot(state.Speeds.vxMetersPerSecond, state.Speeds.vyMetersPerSecond);
++        double cap = Math.min(speed, jetsonMaxSpeed);
++        if (blockedDirection(state.Pose, vx / speed, vy / speed, Math.max(measured, cap), jetsonRobots)) {
++            return 0;
++        }
++        return cap / speed;
++    }
++
++    // Check the actual Java request, including a divergent path or short alignment.
++    // The 2 m/s² braking assumption and 200 ms horizon need hardware calibration.
++    public static boolean blockedDirection(Pose2d pose, double ux, double uy, double speed, double[] robots) {
++        double reach = speed * 0.2 + speed * speed / 4.0 + 0.1;
++        for (int i = 0; i < robots.length; i += 3) {
++            double dx = robots[i] - pose.getX();
++            double dy = robots[i + 1] - pose.getY();
++            double along = dx * ux + dy * uy;
++            if (along <= 0) {
++                continue;
++            }
++            double travel = Math.min(reach, along);
++            double radius = 0.5 * Math.hypot(0.84, 0.86) + robots[i + 2];
++            if (Math.hypot(dx - travel * ux, dy - travel * uy) <= radius) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    public ChassisSpeeds limitAutopilotSpeeds(ChassisSpeeds speeds) {
++        if (!jetsonAssistActive()) {
++            return speeds;
++        }
++        ChassisSpeeds field = ChassisSpeeds.fromRobotRelativeSpeeds(speeds, getState().Pose.getRotation());
++        double scale = jetsonTranslationScale(field.vxMetersPerSecond, field.vyMetersPerSecond);
++        if (scale == 1.0) {
++            return speeds;
++        }
++        return new ChassisSpeeds(
++            speeds.vxMetersPerSecond * scale, speeds.vyMetersPerSecond * scale, speeds.omegaRadiansPerSecond);
++    }
++
+     /* Blue alliance sees forward as 0 degrees (toward red alliance wall) */
+     private static final Rotation2d kBlueAlliancePerspectiveRotation = Rotation2d.kZero;
+     /* Red alliance sees forward as 180 degrees (toward blue alliance wall) */
+diff --git a/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java b/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
+index 1f86985..00af3ae 100644
+--- a/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
++++ b/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
+@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
+ import static org.junit.jupiter.api.Assertions.assertTrue;
+ 
+ import java.util.List;
++import frc.robot.subsystems.CommandSwerveDrivetrain;
+ 
+ import org.junit.jupiter.api.Test;
+ 
+@@ -50,6 +51,31 @@ class JetsonDriveTest {
+         assertTrue(JetsonDrive.goalChanged(a, new Pose2d(5.0, 2.0, Rotation2d.fromDegrees(30.0))));
+     }
+ 
++    @Test
++    void onlyCoherentCurrentFiniteFieldGoalsAreUsable() {
++        Pose2d good = new Pose2d(3, 4, Rotation2d.kZero);
++        assertTrue(JetsonDrive.currentDecision(good, 1, true, 1, 12, 1, 200001));
++        assertFalse(JetsonDrive.currentDecision(good, 1, true, 1, 12, 1, 200002));
++        assertFalse(JetsonDrive.currentDecision(good, 1, true, 2, 13, 2, 2));
++        assertFalse(JetsonDrive.currentDecision(good, 2, true, 1, 13, 2, 2));
++        assertFalse(JetsonDrive.currentDecision(good, 2, false, 2, 13, 2, 2));
++        assertFalse(JetsonDrive.currentDecision(null, 0, true, 2, 13, 2, 2));
++        for (double x : new double[]{Double.NaN, Double.POSITIVE_INFINITY, -1, 17}) {
++            assertFalse(JetsonDrive.validFieldGoal(new Pose2d(x, 2, Rotation2d.kZero)));
++        }
++    }
++
++    @Test
++    void localVetoUsesActualFieldDirectionAndCanBackAway() {
++        Pose2d pose = new Pose2d(5, 4, Rotation2d.kZero);
++        double[] crossing = {6.4, 4, 0.6};
++        assertTrue(CommandSwerveDrivetrain.blockedDirection(pose, 1, 0, 1, crossing));
++        assertFalse(CommandSwerveDrivetrain.blockedDirection(pose, 0, 1, 1, crossing));
++        assertFalse(CommandSwerveDrivetrain.blockedDirection(pose, -1, 0, 1, crossing));
++        assertFalse(JetsonDrive.validObstacles(new double[]{1, 2}));
++        assertFalse(JetsonDrive.validObstacles(new double[]{1, 2, Double.NaN}));
++    }
++
+     @Test
+     void robotsBecomeBoxesAroundEachCentre() {
+         List<Pair<Translation2d, Translation2d>> boxes =
+-- 
+2.56.1
+

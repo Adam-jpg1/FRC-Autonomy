@@ -77,14 +77,22 @@
   #pinbar b { font-variant-numeric: tabular-nums; }
   body.embed #bar { display: none; } body.embed #legend { bottom: 10px; } body.embed #zoom { bottom: 10px; }
   .badge.ended { color: #fff; background: #5d646e; }
+  @media(max-width:950px){
+    body.embed #top {top:49px}
+    body.embed #status {min-width:0;max-width:80%}
+    body.embed #status .main {font-size:14px}
+    body.embed #tl {max-width:60%}
+    body.embed #syn,body.embed #mode {display:none}
+  }
   #drop { position: absolute; inset: 0 0 64px 0; display: none; align-items: center; justify-content: center; font-size: 15px; color: var(--ink2); }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
+<video id="cameraClip" hidden muted playsinline style="position:absolute;right:12px;top:84px;width:24%;border-radius:12px;box-shadow:var(--shadow)"></video>
 <div id="drop"></div>
 <div id="tl">
-  <div class="seg" id="viewseg"><button data-v="drive" class="on">Drive</button><button data-v="field">Field</button></div>
+  <div class="seg" id="viewseg"><button data-v="drive" class="on">Drive</button><button data-v="field">Field</button><button data-v="orbit" hidden id="orbit">Orbit</button></div>
   <span class="badge replay" id="mode">REPLAY</span>
   <span class="badge syn" id="syn" hidden>SYNTHETIC</span>
   <span class="badge hist" id="hist" hidden>Reviewing history</span>
@@ -98,6 +106,11 @@
   <div style="position:relative">
     <button class="btn" id="layersbtn" style="box-shadow:var(--shadow)">Layers</button>
     <div id="layers">
+      <label id="clipLabel" hidden>Camera video starting at trial zero
+        <input type="file" id="clipFile" accept="video/*" style="max-width:220px">
+        <button id="clearClip" class="btn">Remove</button>
+      </label>
+      <label id="observer" hidden>Follow <select id="actor"><option value="">Team 7447</option></select> · drag to orbit</label>
       <label><input type="checkbox" data-layer="trail" checked> Driven trail</label>
       <label><input type="checkbox" data-layer="unseen" checked> Hatch floor the camera can't see</label>
       <label><input type="checkbox" data-layer="labels" checked> Object labels</label>
@@ -187,7 +200,7 @@ window.__inspector.load = (header, snaps) => { reset(); ingest([header, ...snaps
 
 // ---------------------------------------------------------------- record semantics
 const nav = s => (s && s.navigation) || {};
-const motionOf = s => nav(s).motion || {};
+const motionOf = s => s?.physics ? (nav(s).proposal || {}) : (nav(s).motion || {});
 const cmd = s => (s && s.command) || {};
 function synthetic() {
   const h = S.header || {}, g = h.field_geometry || {};
@@ -290,6 +303,12 @@ function describe(i) {
   const s = S.snaps[i]; if (!s) return { main: "No decisions loaded", sub: "", level: "" };
   const n = nav(s), m = motionOf(s), c = cmd(s), pub = c.published || {}, p = s.pose || {};
   const pose = displayPose(i), sel = selectedCandidate(s), fol = n.follower, auth = n.authorization;
+  if(s.physics){
+    const r=s.physics, proposal=n.proposal;
+    return {main:short(proposal?.reason || r.reason || "Awaiting goal").slice(0,65),
+      sub:[r.mode||"Idle",r.state,r.intake?"Intake on":"Intake off",r.collected+" collected"].filter(Boolean).join(" · "),
+      level:r.valid?"":"degraded"};
+  }
   const subs = []; let main, level = "";
   const rot = Math.abs(pub.right_x || 0) > 1e-3;
   const rec = p.recovery || {};
@@ -397,10 +416,10 @@ const EVENT_LABELS = {
   new_route: "New route after the correction", resumed_drive: "First resumed drive command",
 };
 const POSE_EVENTS = ["shove", "first_tag_evidence", "recovery_entry", "correction_accepted", "new_route", "resumed_drive"];
-const relT = s => s.t - (S.snaps.length ? S.snaps[0].t : 0);
+const relT = s => s.t - (S.header?.origin ?? S.snaps[0]?.t ?? 0);
 function indexForTime(t) {
   if (!S.snaps.length) return 0;
-  const t0 = S.snaps[0].t; let lo = 0, hi = S.snaps.length - 1;
+  const t0 = S.header?.origin ?? S.snaps[0].t; let lo = 0, hi = S.snaps.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S.snaps[m].t - t0 <= t + 1e-6) lo = m; else hi = m - 1; }
   return lo;
 }
@@ -428,7 +447,7 @@ function drawTicks() {
   const put = (idx, col, h) => { g.fillStyle = col; for (const i of idx) g.fillRect(pad + w * i / N - 1, 12 - h, 2, h); };
   put(EVENTS.crossing, "#7a828c", 4); put(EVENTS.replan, "#2f6fed", 6);
   for (const k of ["contact", "id_swap", "merge"]) if (EVENTS[k]) put(EVENTS[k], "#c0392b", 12);
-  for (const k of ["pickup", "score"]) if (EVENTS[k]) put(EVENTS[k], "#1f7a45", 9); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
+  for (const k of ["pickup", "score", "collected"]) if (EVENTS[k]) put(EVENTS[k], "#1f7a45", 9); put(EVENTS.no_route, "#22262c", 10); put(EVENTS.pose, "#d98a00", 12);
 }
 
 // ---------------------------------------------------------------- projection
@@ -579,15 +598,105 @@ function DIMS() {
   };
 }
 
-function render() {
+// Evaluation graphics only. The competition geometry file is perimeter-only.
+// Rebuilt structures are illustrative, never used for collision decisions.
+function arena(P, L, Wd, s) {
+  for (const red of [false,true]) {
+    const x = red ? L-4.626 : 4.626, y = Wd/2;
+    const accent = red ? "#d96469" : "#5387dc";
+    for (const dy of [-2.6,0,2.6])
+      prism(P,rectPts(red?L:0,y+dy,0,.075,1.24),0,.35,"#fff",accent,C.structEdge);
+    for (const sign of [-1,1]) {
+      const bump = rectPts(x,y+sign*1.73,0,.68,1.1);
+      prism(P,bump,0,.09,"#e2e5ea","#bfc6ce",C.structEdge);
+      for (let dx=-.4;dx<.45;dx+=.2)
+        fillPoly(groundPoly(P,rectPts(x+dx,y+sign*1.73,0,.012,1.06),.095),"#c7cdd6");
+      const cy=y+sign*3.43;
+      for (const dy of [-.55,.55])
+        prism(P,rectPts(x,cy+dy,0,.18,.05),0,.58,"#fff","#969eab",C.structEdge);
+      prism(P,rectPts(x,cy,0,.2,.6),.58,.69,"#fff",accent,C.structEdge);
+    }
+    const hub=rectPts(x,y,0,.60,.60);
+    softShadow(P,hub);
+    prism(P,hub,0,1.28,"#f8fafc","#d2d7de",C.structEdge);
+    prism(P,hub,1.28,1.42,"#fff",accent,C.structEdge);
+    prism(P,circlePts(x,y,.51),1.42,1.58,"#656d78","#b8c0ca",accent);
+  }
+}
+function physicsRoutes(P,s,i) {
+  const r=s.physics;
+  if (!r) return;
+  const path=[];
+  for(let k=0;k+2<(r.java_path_deg||[]).length;k+=3) path.push(r.java_path_deg.slice(k,k+2));
+  if(path.length>1) ribbon(P,path,.065,"#039986");
+  if(!S.layers.truth) return;
+  ctx.save(); ctx.strokeStyle="#9851bd"; ctx.lineWidth=2;
+  for(let j=i;j>0 && s.t-S.snaps[j].t<5;j--) {
+    const a=S.snaps[j], b=S.snaps[j-1];
+    if(!a.sim || !b.sim || a.t-b.t>.15) continue;
+    const u=a.sim.rover,v=b.sim.rover;
+    if(Math.hypot(u[0]-v[0],u[1]-v[1])>.8) continue;
+    const seg=groundLine(P,u,v);
+    if(seg){ctx.beginPath();ctx.moveTo(seg[0].x,seg[0].y);ctx.lineTo(seg[1].x,seg[1].y);ctx.stroke()}
+  }
+  ctx.restore();
+}
+function physicsTruth(P,s) {
+  for(const [x,y] of s.sim.fuel){
+    const p=P.pt(x,y,.075);
+    if(!p||p.x<0||p.x>W||p.y<0||p.y>H) continue;
+    const r=Math.max(2, P.ppm(x,y)*.075);
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);
+    const g=ctx.createRadialGradient(p.x-r*.35,p.y-r*.4,r*.1,p.x,p.y,r);
+    g.addColorStop(0,"#fff7be");g.addColorStop(.55,"#ffda47");g.addColorStop(1,"#edb21e");
+    ctx.fillStyle=g;ctx.fill();ctx.strokeStyle="#d9a928";ctx.lineWidth=.8;ctx.stroke();
+  }
+  for(const [x,y,th,opp] of s.sim.robots) {
+    const color=Boolean(opp)!==(s.alliance==="red")?"#cf4856":"#3265ce";
+    const at=frameAt(x,y,th), base=rectPts(x,y,th,.425,.425);
+    softShadow(P,base);
+    prism(P,base,0,.19,color,color,null);
+    prism(P,rectPts(x,y,th,.36,.36),.19,.39,"#fff","#d3d9e0",C.structEdge);
+    fillPoly(groundPoly(P,[at(.24,0),at(-.12,.16),at(-.12,-.16)],.4),color);
+  }
+  const [x,y,th]=s.sim.rover;
+  fillPoly(groundPoly(P,rectPts(x,y,th,.425,.425)),null,C.truth,2,[4,3]);
+}
+
+let orbitAngle=0;
+const clip=$("cameraClip");
+$("clearClip").onclick=()=>{
+  if(clip.src) URL.revokeObjectURL(clip.src);
+  clip.removeAttribute("src");clip.hidden=true;$("clipFile").value="";
+};
+$("clipFile").onchange=e=>{
+  const file=e.target.files[0]; if(!file) return;
+  $("clearClip").click();
+  clip.src=URL.createObjectURL(file);
+  clip.onloadedmetadata=()=>renderUI();
+};
+cv.addEventListener("pointermove", e=>{
+  if(S.view==="orbit" && e.buttons){orbitAngle-=e.movementX*.009;render()}
+});
+$("actor").onchange=()=>{setLayer("truth",true);S.view="orbit";render()};
+function render(canvasOnly=false) {
   if (!W) resize();
   ctx.fillStyle = "#fbfaf7"; ctx.fillRect(0, 0, W, H);
   const i = S.index, s = S.snaps[i];
   const pose = s ? displayPose(i) : null;
-  const P = makeProjector(S.view, pose);
+  if (pose?.trusted && s.physics && S.playing && simT!==null) {
+    const next=S.snaps[i+1], q=next?.pose, dt=next?.t-s.t;
+    if(q?.valid && dt>0 && dt<.15 && Math.hypot(q.x-pose.x,q.y-pose.y)<.8){
+      const u=Math.max(0,Math.min(1,(simT-s.t)/dt)), d=q.theta-pose.th;
+      pose.x+=u*(q.x-pose.x);pose.y+=u*(q.y-pose.y);pose.th+=u*Math.atan2(Math.sin(d),Math.cos(d));
+    }
+  }
+  const actor=S.layers.truth && $("actor").value && s?.sim?.robots?.[$("actor").value];
+  const camera=actor?{x:actor[0],y:actor[1],th:actor[2]}:pose;
+  const P = makeProjector(S.view, S.view==="orbit" && camera ? {...camera, th:orbitAngle}:camera);
   window.__inspector.P = P; window.__inspector.pose = pose; window.__inspector.drawnRoute = null;
   if (!s) { renderUI(); return; }
-  if (S.view === "drive" && !pose) { drawUnlocalized(); renderUI(); return; }
+  if (S.view !== "field" && !pose && !actor) { drawUnlocalized(); renderUI(); return; }
   if (P.kind === "drive") {
     const g = ctx.createLinearGradient(0, 0, 0, H * 0.5);
     g.addColorStop(0, "#fdfcfa"); g.addColorStop(1, "#f2f1ed"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -597,13 +706,16 @@ function render() {
   drawCoverage(P, s, pose);
   drawGrid(P, L, Wd);
   drawTerrain(P);
+  if(S.header?.physics) arena(P,L,Wd,s);
   if (S.layers.trail) drawTrail(P, i);
   drawRoute(P, s);
+  physicsRoutes(P,s,i);
   if (S.layers.inflation || motionOf(s).stop_reason === "no_route") drawInflation(P, s);
   const labels = [];
   drawCrossing(P, s, labels);
   if (S.layers.rejected || S.layers.scores) drawCandidates(P, s, labels);
   // objects with height, far to near
+  if(s.physics && S.layers.truth) physicsTruth(P,s);
   const objs = [];
   const geo = (S.header || {}).field_geometry;
   objs.push(...wallObjects(L, Wd));
@@ -621,7 +733,7 @@ function render() {
   }
   drawMeasured(P, s, labels);
   drawPinned(P, s, labels);
-  if (S.layers.truth && s.sim) drawTruth(P, s, labels);
+  if (!s.physics && S.layers.truth && s.sim) drawTruth(P, s, labels);
   if (S.layers.poses) drawPoseOutlines(P, s, pose, labels);
   drawTargetLabel(P, s, labels);
   if (S.layers.why) drawWhy(P, s, pose, labels);
@@ -635,7 +747,7 @@ function render() {
     if (placed.some(p => x < p.x + p.w && x + w > p.x && y < p.y + 21 && y + 21 > p.y)) continue;
     placed.push(pill(l.x, l.y, l.text, l));
   }
-  renderUI();
+  if(canvasOnly!==true) renderUI();
 }
 function centroid(o) {
   if (o.type === "circle") return [o.x, o.y];
@@ -811,6 +923,11 @@ function drawPrediction(P, t) {
 }
 function drawFuel(P, t, labels) {
   const st = trackStyle(t), r = DIMS().fuelR;
+  if(S.header?.physics && S.layers.truth){
+    fillPoly(groundPoly(P,circlePts(t.x,t.y,r*1.3,12)),null,st.seen?"#b47405":"#acadae",1,[3,2]);
+    if(S.layers.scores) drawPrediction(P,t);
+    return;
+  }
   const sc = P.pt(t.x, t.y, r); if (!sc) return;
   const rad = Math.max(3, r * P.ppm(t.x, t.y));
   ctx.save(); ctx.globalAlpha = st.alpha;
@@ -822,6 +939,7 @@ function drawFuel(P, t, labels) {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sc.x, sc.y, rad, 0, 7); ctx.fill();
   }
   ctx.restore();
+  if (S.header?.physics && !S.layers.scores) return;
   drawPrediction(P, t);
   if (!st.seen) labels.push({ x: sc.x, y: sc.y - rad, text: `fuel · last seen ${num(t.age_s, 1)} s ago`, color: "#5d646e", prio: 3 });
 }
@@ -833,7 +951,10 @@ function drawRobotTrack(P, s, t, labels) {
   const st = trackStyle(t), r = otherRadius(s, t);
   const confirmed = (t.role === "opponent" || t.role === "friendly") && (t.alliance === "red" || t.alliance === "blue");
   const accent = confirmed ? (t.alliance === "red" ? C.red : C.blue) : null;
-  if (st.seen) {
+  if (s.physics && S.layers.truth) {
+    // Heading is unknown to tracking. Keep it separate from the simulated body.
+    fillPoly(groundPoly(P,circlePts(t.x,t.y,r*.85)),null,accent||"#555a62",1.6,[4,4]);
+  } else if (st.seen) {
     // Fresh: a solid body. Round footprint: the record carries no heading for other robots.
     softShadow(P, circlePts(t.x + 0.05, t.y - 0.05, r * 0.95, 18), 0.22, 8);
     prism(P, circlePts(t.x, t.y, r * 0.85, 24), 0.02, 0.17, accent || C.robotDark, accent || "#555a62", null);
@@ -1006,7 +1127,9 @@ function crossingDetails(s) {
 // they use simulated ground truth the rover never had.
 // Stopped = the decision requested no translation on this cycle (record fields
 // navigation.motion.vx / vy; an explicit stop_reason or hard stop also counts).
-const isStopped = s => { const m = motionOf(s); return !!(m.stop_reason || m.hard_stop) ||
+const isStopped = s => {
+  if(s.physics && !nav(s).proposal) return false;
+  const m = motionOf(s); return !!(m.stop_reason || m.hard_stop) ||
   (Math.abs(m.vx ?? m.vx_mps ?? 0) + Math.abs(m.vy ?? m.vy_mps ?? 0) < 1e-6); };
 function whyEventAt(s) {
   const t = relT(s), evs = (S.headerEvents || []).filter(e => e.kind === "why_stopped" && e.why);
@@ -1075,7 +1198,8 @@ function updateWhy() {
   if (!S.layers.why || !s) { el.classList.remove("on"); return; }
   el.classList.add("on");
   const m = motionOf(s), n = nav(s), g = n.unseen_guard, o = ["<h3>Why are we still stopped?</h3>"];
-  if (!isStopped(s)) { o.push(`<div class="row muted">Not stopped at this instant (${esc(short(m.reason) || "moving")}).</div>`); }
+  if(s.physics && !n.proposal) o.push("<p>Planner velocity unavailable in this recording. See receiver state and decision details.</p>");
+  else if (!isStopped(s)) { o.push(`<div class="row muted">Not stopped at this instant (${esc(short(m.reason) || "moving")}).</div>`); }
   else {
     o.push(`<div class="row"><span class="k">stop reason</span> <b>${esc((m.stop_reason || "hard stop").replace(/_/g, " "))}</b><br>${esc(short(m.reason))}</div>`);
     const robots = (s.tracks || []).filter(t => t.kind === "robot");
@@ -1141,7 +1265,7 @@ function drawPoseOutlines(P, s, pose, labels) {
   }
 }
 function drawRover(P, s, pose, labels) {
-  const D = DIMS(), r = D.own, hl = r * 0.82, hw = r * 0.70, ghost = !pose.trusted;
+  const D = DIMS(), r = D.own, hl = s.physics ? .425 : r * 0.82, hw = s.physics ? .425 : r * 0.70, ghost = !pose.trusted;
   const at = frameAt(pose.x, pose.y, pose.th);
   ctx.save(); if (ghost) ctx.globalAlpha = 0.6;
   softShadow(P, rectPts(pose.x, pose.y, pose.th, hl * 1.1, hw * 1.15), ghost ? 0.08 : 0.28, 9);
@@ -1153,7 +1277,12 @@ function drawRover(P, s, pose, labels) {
   if (ghost) {
     fillPoly(groundPoly(P, rectPts(pose.x, pose.y, pose.th, hl, hw)), "rgba(255,255,255,.55)", "#7a4a00", 2, [6, 4]);
   } else {
-    prism(P, rectPts(pose.x, pose.y, pose.th, hl, hw), 0.03, 0.15, "#2b2f36", "#2b2f36", null);             // bumpers
+    const bumper=s.physics?(s.alliance==="red"?"#cf4856":"#3265ce"):"#2b2f36";
+    prism(P,rectPts(pose.x,pose.y,pose.th,hl,hw),.03,.16,bumper,bumper,null);
+    if(s.physics){
+      const [x,y]=at(hl-.04,0);
+      prism(P,rectPts(x,y,pose.th,.045,hw*.94),.16,.23,s.physics.intake?"#18aa84":"#505966","#303841",null);
+    }             // bumpers
     prism(P, rectPts(pose.x, pose.y, pose.th, hl * 0.9, hw * 0.88), 0.15, 0.30, "#ffffff", "#dde0e5", "rgba(60,66,76,.35)");  // body
     const [fx, fy] = at(hl * 0.8, 0);
     prism(P, rectPts(fx, fy, pose.th, 0.03, hw * 0.72), 0.30, 0.335, C.route, C.routeEdge, null);           // front light bar
@@ -1161,7 +1290,7 @@ function drawRover(P, s, pose, labels) {
   const nose = [at(hl * 0.62, 0), at(hl * 0.02, hw * 0.52), at(hl * 0.2, 0), at(hl * 0.02, -hw * 0.52)];  // front chevron
   fillPoly(groundPoly(P, nose, ghost ? 0.02 : 0.305), ghost ? "#7a4a00" : "#22262c");
   ctx.restore();
-  drawIntent(P, s, pose);
+  if(!s.physics) drawIntent(P, s, pose);
   if (ghost) {
     const sc = P.pt(pose.x, pose.y, 0.4);
     if (sc) labels.push({ x: sc.x, y: sc.y, text: `last trusted pose · ${num(pose.age, 2)} s old`, color: "#7a4a00", bg: "rgba(255,244,224,.97)", force: true, prio: 9 });
@@ -1213,6 +1342,11 @@ function drawUnlocalized() {
 // ---------------------------------------------------------------- UI
 function renderUI() {
   const s = S.snaps[S.index], d = describe(S.index);
+  if(clip.src && s && clip.readyState>=1){
+    const t=relT(s);
+    clip.hidden=t<0 || t>=clip.duration;
+    if(!clip.hidden && Math.abs(clip.currentTime-t)>.015) clip.currentTime=t;
+  }
   $("smain").textContent = d.main; $("ssub").textContent = d.sub; $("ssub").hidden = !d.sub;
   $("status").className = d.level;
   $("mode").textContent = S.live ? (S.connected ? "LIVE · read-only" : "LIVE · disconnected") : "REPLAY";
@@ -1223,7 +1357,7 @@ function renderUI() {
   if (reviewing && s) $("hist").textContent = `Reviewing history · ${(S.snaps[S.snaps.length - 1].t - s.t).toFixed(1)} s behind live`;
   $("scrub").value = S.index;
   $("play").textContent = S.playing ? "Pause" : "Play";
-  $("time").innerHTML = s ? `${s.t.toFixed(2)} s · cycle <b>${s.cycle}</b><br><span class="muted">${S.index + 1} / ${S.snaps.length}</span>` : "–";
+  $("time").innerHTML = s ? `${(s.physics?relT(s):s.t).toFixed(2)} s · cycle <b>${s.cycle}</b><br><span class="muted">${S.index + 1} / ${S.snaps.length}</span>` : "–";
   $("legend").innerHTML = legend();
   for (const b of $("viewseg").children) b.classList.toggle("on", b.dataset.v === S.view);
   if (S.drawer) $("details").innerHTML = details(S.index);
@@ -1236,6 +1370,9 @@ function renderUI() {
 }
 function legend() {
   const D = DIMS(), g = (S.header || {}).field_geometry;
+  if(S.header?.physics) return (S.snaps[S.index]?.sampled?"NT samples only · ":'<b style="color:#2f6fed">Jetson proposal</b> · ')+
+    '<b style="color:#038579">PathPlanner</b> · estimated trail · synthetic sensors · illustrative field'+
+    (S.layers.truth?' · <b style="color:#9851bd">MapleSim truth</b> · dashed tracks':'');
   const parts = [`<i style="background:${C.route}"></i>route the follower used`,
     `<i style="background:repeating-linear-gradient(90deg,#8b929c 0 3px,transparent 3px 7px)"></i>driven`,
     `<i style="background:${C.robotTop}"></i>robot (round: heading unknown)`,
@@ -1258,6 +1395,13 @@ function details(i) {
   const pose = displayPose(i), a = ackOf(s), pub = c.published || {}, rq = c.requested || {}, sel = selectedCandidate(s);
   const o = [];
   o.push(`<div class="muted">cycle ${s.cycle} · t ${s.t.toFixed(3)} s · ${esc(s.schema)}</div>`);
+  if(s.physics) {
+    const r=s.physics;
+    o.push(`<h3>MapleSim · ${esc(r.mode)} · ${esc(r.state)}</h3>
+      <div>Robot vx / vy / ω · ${(r.speeds||[]).map(v=>num(v)).join(" / ")} m/s, rad/s</div>
+      <div>Decision age · ${r.java_age_ms>=0?num(r.java_age_ms,1)+" ms":"unavailable"} · ${r.collected} collected</div>
+      <details><summary>Jetson proposal and NT sample</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify({proposal:n.proposal,...r},null,1))}</pre></details>`);
+  }
   // 1. observed
   o.push(`<div class="q">1 · What did the rover observe?</div>`);
   const fr = (s.frames || []).map(f => f.synthetic ? `${esc(f.camera)}: <span class="warn">SYNTHETIC observations, no real frame</span>` :
@@ -1298,7 +1442,7 @@ function details(i) {
   if ((n.obstacles || []).length) o.push(`<div class="kv"><div>Planner obstacles</div><div>${n.obstacles.length} circles from ${[...new Set(n.obstacles.map(x => "track #" + x.track_id))].join(", ")} (${[...new Set(n.obstacles.map(x => x.kind))].join(", ")})</div></div>`);
   o.push(crossingDetails(s));
   // 4. command chain
-  o.push(`<div class="q">4 · Requested → published → acknowledged → measured</div>`);
+  o.push(`<div class="q">4 · ${s.physics?"Virtual controller only · ":""}Requested → published → acknowledged → measured</div>`);
   const ackCls = a.status === "acknowledged" ? "ok" : a.status === "stale" ? "bad" : a.status === "none" ? "warn" : "";
   const echoed = a.published_for_echoed;
   o.push(`<div class="kv">
@@ -1328,7 +1472,7 @@ function go(i) {
   S.index = Math.max(0, Math.min(S.snaps.length - 1, i | 0));
   render();
   const s = S.snaps[S.index];
-  if (s && !S.live && !S.embed) history.replaceState(null, "", "#cycle=" + s.cycle + (S.view !== "drive" ? "&view=" + S.view : "")
+  if (s && !S.live && !S.embed && !(S.playing && s.physics)) history.replaceState(null, "", "#cycle=" + s.cycle + (S.view !== "drive" ? "&view=" + S.view : "")
     + (S.pin !== null && S.snaps[S.pin] ? "&pin=" + relT(S.snaps[S.pin]).toFixed(2) : ""));
 }
 function firstUseful() { const i = S.snaps.findIndex(s => (s.pose || {}).valid && followerPath(s)); return i >= 0 ? i : 0; }
@@ -1340,7 +1484,7 @@ function tick(ts) {
     simT += dt * S.speed;
     let j = S.index;
     while (j + 1 < S.snaps.length && S.snaps[j + 1].t <= simT) j++;
-    if (j !== S.index) go(j);
+    if (j !== S.index) go(j); else if(S.header?.physics) render(true);
     if (j >= S.snaps.length - 1 && !S.live) { S.playing = false; renderUI(); }
   }
   lastTick = ts; requestAnimationFrame(tick);
@@ -1394,7 +1538,7 @@ $("golive").onclick = () => { S.follow = true; S.playing = false; go(S.snaps.len
 $("drawerbtn").onclick = () => { S.drawer = !S.drawer; $("drawer").classList.toggle("open", S.drawer); renderUI(); };
 $("drawerclose").onclick = () => { S.drawer = false; $("drawer").classList.remove("open"); };
 $("layersbtn").onclick = () => $("layers").classList.toggle("open");
-for (const cb of document.querySelectorAll("#layers input")) cb.onchange = () => { S.layers[cb.dataset.layer] = cb.checked; render(); };
+for (const cb of document.querySelectorAll("#layers input[data-layer]")) cb.onchange = () => { S.layers[cb.dataset.layer] = cb.checked; render(); };
 for (const b of $("viewseg").children) b.onclick = () => { S.view = b.dataset.v; S.zoom = 1; go(S.index); };
 const zoomBy = f => { S.zoom = Math.max(0.4, Math.min(4, S.zoom * f)); render(); };
 $("zin").onclick = () => zoomBy(1.25); $("zout").onclick = () => zoomBy(1 / 1.25);
@@ -1416,7 +1560,7 @@ addEventListener("drop", async e => {
 });
 function applyHash() {
   const h = new URLSearchParams(location.hash.slice(1));
-  if (h.get("view")) S.view = h.get("view") === "field" ? "field" : "drive";
+  if (h.get("view")) S.view = ["field","orbit"].includes(h.get("view")) ? h.get("view") : "drive";
   if (h.get("zoom")) S.zoom = Number(h.get("zoom")) || 1;
   if (h.get("drawer") === "1") { S.drawer = true; $("drawer").classList.add("open"); }
   for (const l of (h.get("layers") || "").split(",").filter(Boolean)) {
@@ -1445,6 +1589,13 @@ resize();
 const embedded = JSON.parse($("embedded").textContent);
 if (embedded) {
   ingest([embedded.header, ...(embedded.snapshots || [])]);
+  if(S.header?.physics){
+    document.title="Team 7447 · REBUILT decision view";
+    $("clipLabel").hidden=false; $("orbit").hidden=false; $("observer").hidden=false;
+    const count=S.snaps.reduce((m,s)=>Math.max(m,s.sim?.robots?.length||0),0);
+    for(let i=0;i<count;i++) $("actor").add(new Option("Actor "+(i+1),String(i)));
+    setLayer("truth",true);
+  }
   go(applyHash());
 } else if (location.protocol.startsWith("http")) {
   S.live = true; S.follow = true;
