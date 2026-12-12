@@ -472,6 +472,7 @@ Diagnostics (also always published):
 `camera_0_frames_skipped`, `camera_1_frames_skipped`,
 `model_loaded`, `detector_healthy`, `detector_classes_ok`,
 `detector_error`, `detector_latency_ms`, `detector_recovery_attempts`,
+`detection_frame_latency_ms`, `apriltag_frame_latency_ms` (-1 when no frame of that kind),
 `preprocess_ms`, `postprocess_ms`, `frames_skipped`, `stale_frames_dropped`,
 `stale_results_dropped`,
 `odometry_fresh`, `tag_pose_available`, `tag_count`,

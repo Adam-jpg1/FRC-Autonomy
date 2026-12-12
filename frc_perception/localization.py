@@ -266,7 +266,7 @@ class OdometryMonitor:
         self._reading = OdometryReading(
             pose=pose,
             rio_timestamp=rio_timestamp,
-            local_time_of_change=self._last_change_time if self._last_change_time else now,
+            local_time_of_change=self._last_change_time if self._last_change_time is not None else now,
         )
         return self._reading
 

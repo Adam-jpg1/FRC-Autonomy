@@ -245,6 +245,8 @@ def build_perception_payload(
     detector_latency_ms: float,
     preprocess_ms: float,
     detector_recovery_attempts: int = 0,
+    detection_frame_latency_ms: Optional[float] = None,
+    apriltag_frame_latency_ms: Optional[float] = None,
     postprocess_ms: float,
     frames_skipped: int,
     stale_frames_dropped: int,
@@ -310,6 +312,11 @@ def build_perception_payload(
         "heading_disagreement_deg": float(heading_disagreement_deg),
         "loop_fps": float(loop_fps),
         "perception_latency_ms": float(perception_latency_ms),
+        # Round-1 L3 (additive): the same age split by frame kind.  -1 when
+        # no frame of that kind was used this cycle (e.g. no Jetson tag
+        # cameras because the team's PhotonVision owns them).
+        "detection_frame_latency_ms": -1.0 if detection_frame_latency_ms is None else float(detection_frame_latency_ms),
+        "apriltag_frame_latency_ms": -1.0 if apriltag_frame_latency_ms is None else float(apriltag_frame_latency_ms),
         "inference_ms": float(inference_ms),
         "apriltag_ms": float(apriltag_ms),
         "detector_healthy": bool(detector_healthy),

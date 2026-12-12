@@ -837,10 +837,13 @@ class PerceptionApp:
             )
 
         latency_ms = 0.0
+        wall_now = time.monotonic()
         if frames:
             oldest = min(frame.timestamp for frame in frames.values())
-            latency_ms = max(0.0, (time.monotonic() - oldest) * 1000.0)
+            latency_ms = max(0.0, (wall_now - oldest) * 1000.0)
         self.stats.perception_latency_ms = latency_ms
+        detection_latency_ms, apriltag_latency_ms = frame_latencies_ms(
+            frames or {}, self.cfg.cameras, wall_now)
 
         target = motion.target or (math.nan, math.nan)
         payload = build_perception_payload(
@@ -865,6 +868,8 @@ class PerceptionApp:
             detector_error=detector_health.last_error,
             detector_latency_ms=self.stats.detector_latency_ms,
             detector_recovery_attempts=getattr(detector_health, "recovery_attempts", 0),
+            detection_frame_latency_ms=detection_latency_ms,
+            apriltag_frame_latency_ms=apriltag_latency_ms,
             preprocess_ms=self.stats.preprocess_ms,
             postprocess_ms=self.stats.postprocess_ms,
             frames_skipped=self.stats.frames_skipped,
@@ -1317,6 +1322,26 @@ class PerceptionApp:
             self.stats.frames_skipped, self.stats.stale_results_dropped,
             self.stats.perception_latency_ms, motion.reason,
         )
+
+
+def frame_latencies_ms(frames, cameras, wall_now: float):
+    """Age of the oldest frame used this cycle, split by what it fed (L3).
+
+    Returns ``(detection_ms, apriltag_ms)``; each is None when no frame of
+    that kind was used.  A camera that does both counts for both.
+    """
+    roles = {c.name: c for c in cameras}
+    det, tag = [], []
+    for name, frame in frames.items():
+        cam = roles.get(name)
+        if cam is None:
+            continue
+        age = max(0.0, (wall_now - frame.timestamp) * 1000.0)
+        if getattr(cam, "use_for_objects", True):
+            det.append(age)
+        if getattr(cam, "use_for_apriltags", False):
+            tag.append(age)
+    return (max(det) if det else None, max(tag) if tag else None)
 
 
 def fuel_in_robot_box(fuel: Detection, robots: Sequence[Detection], margin_px: float) -> bool:
