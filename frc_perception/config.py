@@ -1037,6 +1037,14 @@ class NetworkTablesConfig:
     subscribe_periodic_s: float = 0.01
     subscribe_send_all: bool = True
     subscribe_poll_storage: int = 64
+    #: K7: a pose and the speeds published with it (same telemeterize call)
+    #: are microseconds apart; pair them within this tolerance.
+    speeds_pair_tolerance_s: float = 0.002
+    #: While the speeds stream is live, hold a pose at most this long for
+    #: its speeds.  Adds at most this much latency; 0 disables waiting.
+    speeds_pair_window_s: float = 0.01
+    #: No speeds value for this long == no speeds stream (poses not held).
+    speeds_stream_timeout_s: float = 0.5
 
     # -- How perception reaches NetworkTables --------------------------------
     #: "auto": import ntcore directly when it is available (a laptop on

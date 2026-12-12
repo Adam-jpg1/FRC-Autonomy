@@ -1093,6 +1093,12 @@ class PerceptionApp:
         differenced on the RIO's clock.  It is not ground truth, and it is
         absent when odometry is not advancing.
         """
+        est = self.estimator.last_estimate
+        if est.speeds_robot is not None:
+            vx, vy, omega = est.speeds_robot
+            return {"vx": vx, "vy": vy, "omega": omega,
+                    "source": "DriveState/Speeds, robot-relative (team odometry, not ground truth)",
+                    "sample_dt_s": None, "sample_age_s": self.estimator.odometry.age_s(now)}
         if len(self._odom_samples) < 2 or not self.estimator.odometry.is_fresh(now):
             # Not advancing: there is no current measurement (never repeat
             # the last velocity as if it were still being measured).

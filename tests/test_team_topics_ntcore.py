@@ -14,6 +14,9 @@ from frc_perception.config import NetworkTablesConfig  # noqa: E402
 from frc_perception.nt_io import NetworkTablesIO  # noqa: E402
 from frc_perception.nt_structs import encode_chassis_speeds, encode_pose2d  # noqa: E402
 
+# The team's Telemetry publishers use DEFAULT options, so ntcore suppresses
+# repeated identical values: exactly like these default publishers.
+
 
 @pytest.fixture
 def server():
@@ -45,11 +48,13 @@ def test_every_published_pose_arrives_with_a_monotonic_value_time(server):
     try:
         pose = inst.getRawTopic("DriveState/Pose").publish("struct:Pose2d")
         speeds = inst.getRawTopic("DriveState/Speeds").publish("struct:ChassisSpeeds")
+        stamp = inst.getDoubleTopic("DriveState/Timestamp").publish()
         sent_at = []
-        for i in range(40):  # 250 Hz, like CTRE's odometry thread
+        for i in range(40):  # 250 Hz, like CTRE's odometry thread (telemeterize order)
             sent_at.append(time.monotonic())
             pose.set(encode_pose2d(1.0 + 0.01 * i, 2.0, 0.25))
             speeds.set(encode_chassis_speeds(2.5, 0.0, 0.0))
+            stamp.set(1000.0 + 0.004 * i)
             inst.flush()
             time.sleep(0.004)
         got = []
@@ -62,5 +67,30 @@ def test_every_published_pose_arrives_with_a_monotonic_value_time(server):
         # Value times are in Jetson monotonic time, within a few ms of when we published.
         for s, t in zip(got, sent_at):
             assert abs(s.t - t) < 0.010
+        # K7: each pose carries the speeds published with it.
+        assert sum(s.speeds_robot == (2.5, 0.0, 0.0) for s in got) >= 39
+    finally:
+        io.close()
+
+
+def test_a_stationary_robot_stays_fresh_although_ntcore_drops_repeats(server):
+    inst, port = server
+    io = _client(port)
+    try:
+        pose = inst.getRawTopic("DriveState/Pose").publish("struct:Pose2d")
+        stamp = inst.getDoubleTopic("DriveState/Timestamp").publish()
+        for i in range(40):
+            pose.set(encode_pose2d(3.0, 4.0, 0.0))  # identical every call: suppressed
+            stamp.set(2000.0 + 0.004 * i)
+            inst.flush()
+            time.sleep(0.004)
+        got = []
+        deadline = time.monotonic() + 2.0
+        while len(got) < 40 and time.monotonic() < deadline:
+            got.extend(io.read_pose_samples())
+            time.sleep(0.01)
+        assert len(got) == 40
+        assert all((s.pose.x, s.pose.y) == (3.0, 4.0) for s in got)
+        assert time.monotonic() - got[-1].t < 0.1  # fresh by the K4 rule
     finally:
         io.close()

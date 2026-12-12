@@ -196,6 +196,11 @@ class PlanningNavigator:
 
     # -- main entry ----------------------------------------------------------
 
+    def own_speed(self) -> float:
+        """Speed for braking/timing envelopes: the larger of the last
+        command and the measured speed (K7), so neither can understate it."""
+        return max(math.hypot(*self._last_cmd[:2]), getattr(self, "_measured_speed", 0.0))
+
     def plan(
         self,
         pose_estimate: PoseEstimate,
@@ -205,6 +210,11 @@ class PlanningNavigator:
     ) -> DesiredMotion:
         dt = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
         self._last_time = now
+        # K7: the robot's MEASURED velocity (DriveState/Speeds) when the
+        # pose stream carries it.  Under Option A PathPlanner drives, so
+        # the Jetson's last command is not the robot's speed.
+        measured = getattr(pose_estimate, "velocity_field", None) if pose_estimate.valid else None
+        self._measured_speed = 0.0 if measured is None else math.hypot(measured[0], measured[1])
         self._hold_ctx = None
         if not hasattr(self, "_hold_commit"):
             self._hold_commit = None
@@ -315,7 +325,7 @@ class PlanningNavigator:
         crossing = None
         if self.crossing is not None and follow.phase != "arrived":
             crossing = self.crossing.evaluate(
-                pose, follow.path or active.path, math.hypot(*self._last_cmd[:2]), robot_tracks, now,
+                pose, follow.path or active.path, self.own_speed(), robot_tracks, now,
                 lambda: self._detour_path(pose, selected, obstacles, robot_tracks, now))
             decision["crossing"] = crossing.record
             if crossing.action == "detour" and crossing.detour_path:
@@ -489,7 +499,7 @@ class PlanningNavigator:
                         track = None
                 if track is not None:
                     return self._look_record(track, unseen, bearing, "continuing look")
-        speed = max(math.hypot(*self._last_cmd[:2]), math.hypot(follow.vx, follow.vy))
+        speed = max(self.own_speed(), math.hypot(follow.vx, follow.vy))
         if speed < 1e-3:
             return None
         ahead = (speed * speed / (2.0 * cfg.max_decel_mps2) + cfg.stopping_buffer_m
@@ -641,7 +651,7 @@ class PlanningNavigator:
             return None
         rest, _ = remaining_path(follow.path, pose.x, pose.y)
         path = [(pose.x, pose.y)] + [tuple(p) for p in rest[1:]]
-        v_now = max(math.hypot(*self._last_cmd[:2]), 0.0)
+        v_now = self.own_speed()
         options = []
         envs = []
         best = None
@@ -1527,7 +1537,7 @@ class PlanningNavigator:
             if speed > speed_cap:
                 k = speed_cap / speed if speed > 1e-9 else 0.0
                 vx, vy = vx * k, vy * k
-        terrain = self.terrain_cap(pose, follow.path, math.hypot(*self._last_cmd[:2]))
+        terrain = self.terrain_cap(pose, follow.path, self.own_speed())
         self.last_terrain = terrain
         if terrain is not None:
             speed = math.hypot(vx, vy)

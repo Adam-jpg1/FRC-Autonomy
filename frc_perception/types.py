@@ -436,6 +436,11 @@ class PoseEstimate:
     tag_count: int = 0
     quality: float = 0.0
     invalid_reason: str = ""
+    #: K7: measured chassis speeds from the pose stream (DriveState/Speeds),
+    #: ROBOT-relative (vx, vy, omega), and the same rotated into the field
+    #: frame (vx, vy).  None when no current measurement exists.
+    speeds_robot: Optional[Tuple[float, float, float]] = None
+    velocity_field: Optional[Tuple[float, float]] = None
     #: Shove recovery: "tracking" | "suspect" | "recovering".
     recovery_state: str = "tracking"
     recovery_reason: str = ""

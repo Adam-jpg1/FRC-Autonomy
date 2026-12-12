@@ -112,6 +112,12 @@ def se2_blend(current: SE2, measured: SE2, alpha_translation: float, alpha_headi
     )
 
 
+def robot_to_field_velocity(vx: float, vy: float, theta: float) -> Tuple[float, float]:
+    """Rotate a ROBOT-relative velocity by the robot heading into the field frame."""
+    c, s = math.cos(theta), math.sin(theta)
+    return (c * vx - s * vy, s * vx + c * vy)
+
+
 def pose_difference(a: Pose2d, b: Pose2d) -> Tuple[float, float]:
     """(translation distance, |heading difference|) between two poses."""
     return (math.hypot(a.x - b.x, a.y - b.y), abs(wrap_angle(a.theta - b.theta)))
@@ -324,6 +330,7 @@ class PoseEstimator:
         self._evidence: List[RecoveryEvidence] = []
         self._seen_keys: Deque[Tuple[Any, ...]] = deque(maxlen=max(16, cfg.recovery_seen_frames))
         self._seen_set: set = set()
+        self._last_speeds: Optional[Tuple[float, float, float]] = None
         self._last_estimate = PoseEstimate(
             pose=Pose2d(), valid=False, source=LocalizationSource.NONE, timestamp=0.0,
             invalid_reason="not initialized",
@@ -390,6 +397,7 @@ class PoseEstimator:
             self._on_clock_reset(sample.t)
         self.last_odom_time = AlignedTime(sample.t, "nt_value_time", 0.0)
         self.odom_history.add(sample.t, sample.pose)
+        self._last_speeds = sample.speeds_robot
 
     def _on_clock_reset(self, rio_timestamp: float) -> None:
         """The RIO clock went backwards (robot code restarted).
@@ -951,6 +959,9 @@ class PoseEstimator:
             ),
             quality=quality,
             invalid_reason="" if valid else reason,
+            speeds_robot=self._last_speeds if odometry_fresh else None,
+            velocity_field=(robot_to_field_velocity(self._last_speeds[0], self._last_speeds[1], pose.theta)
+                            if odometry_fresh and self._last_speeds is not None else None),
             recovery_state=rec.state,
             recovery_reason=rec.reason,
             pose_epoch=rec.pose_epoch,
@@ -995,8 +1006,12 @@ class PoseEstimator:
         self._states.log("pose_valid", valid, "pose valid (team pose): field-relative navigation enabled",
                          f"POSE INVALID: {reason} -- field-relative navigation disabled")
         self._states.log_value("localization_source", source.value, "localization source")
+        speeds = self._last_speeds if fresh else None
         estimate = PoseEstimate(
             pose=pose, valid=valid, source=source, timestamp=now, odometry_fresh=fresh,
+            speeds_robot=speeds,
+            velocity_field=None if speeds is None else robot_to_field_velocity(
+                speeds[0], speeds[1], pose.theta),
             quality=1.0 if valid else 0.0, invalid_reason="" if valid else reason,
             recovery_state="tracking", recovery_reason="", pose_epoch=self.recovery.pose_epoch,
         )
@@ -1012,6 +1027,7 @@ __all__ = [
     "PoseEstimator",
     "SE2",
     "pose_difference",
+    "robot_to_field_velocity",
     "se2_apply",
     "se2_blend",
     "se2_correction_between",

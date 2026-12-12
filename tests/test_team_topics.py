@@ -218,24 +218,55 @@ def test_received_pose_rate_is_reported():
     assert reader.rate_hz() == pytest.approx(250.0, rel=0.05)
 
 
-def test_ctre_timestamp_is_read_as_a_diagnostic_only():
-    class DoubleSub:
-        def get(self):
-            return 123.456
+class FakeDoubleTopic:
+    def __init__(self, inst, name):
+        self.inst, self.name = inst, name
 
-        def close(self):
-            pass
+    def subscribe(self, default, options=None):
+        sub = FakeSub("double", options)
+        self.inst.subs[self.name] = sub
+        return sub
 
-    class Topic:
-        def subscribe(self, default):
-            return DoubleSub()
 
+def _reader_with_ticks():
     inst = FakeInstance()
-    inst.getDoubleTopic = lambda name: Topic()
+    inst.getDoubleTopic = lambda name: FakeDoubleTopic(inst, name)
     clock = ClockOffsetTracker()
     clock.update(offset_us=1_000_000.0, gap_us=1.0, now_mono=0.0)
-    reader = TeamPoseReader(FakeNtcore, inst, NetworkTablesConfig(), clock)
-    assert reader.ctre_timestamp() == 123.456
+    return TeamPoseReader(FakeNtcore, inst, NetworkTablesConfig(), clock), inst
+
+
+def test_ctre_timestamp_is_read_as_a_diagnostic_only():
+    reader, inst = _reader_with_ticks()
     inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1.0, 2.0, 0.0), 11_000_000)]
+    inst.subs["DriveState/Timestamp"].queue = [Value(123.456, 11_000_030)]
     (sample,) = reader.drain(now_mono=10.01)
+    assert reader.ctre_timestamp() == 123.456
     assert sample.t == pytest.approx(10.0)  # the NT value time, NOT 123.456
+
+
+def test_a_stationary_robot_keeps_a_fresh_continuous_stream():
+    """ntcore suppresses an unchanged pose; each telemeterize tick still
+    arrives (DriveState/Timestamp changes every call), so the last pose is
+    repeated at each tick instead of the stream looking dead."""
+    reader, inst = _reader_with_ticks()
+    inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1.0, 2.0, 0.5), 11_000_000)]
+    inst.subs["DriveState/Timestamp"].queue = [Value(100.0 + 0.004 * i, 11_000_030 + 4_000 * i)
+                                               for i in range(5)]
+    samples = reader.drain(now_mono=10.02)
+    assert [round(s.t, 6) for s in samples] == pytest.approx([10.0, 10.004030, 10.008030, 10.012030, 10.016030])
+    assert all((s.pose.x, s.pose.y, s.pose.theta) == (1.0, 2.0, 0.5) for s in samples)
+    assert reader.held_samples == 4
+
+
+def test_a_pose_waits_for_the_tick_of_its_own_call():
+    reader, inst = _reader_with_ticks()
+    inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1.0, 2.0, 0.0), 11_000_000)]
+    inst.subs["DriveState/Timestamp"].queue = [Value(1.0, 10_996_030)]  # previous call's tick
+    inst.subs["DriveState/Pose"].queue.insert(0, Value(encode_pose2d(0.9, 2.0, 0.0), 10_996_000))
+    out = reader.drain(now_mono=10.001)
+    assert [s.pose.x for s in out] == [0.9]  # 1.0's call has not finished
+    inst.subs["DriveState/Speeds"].queue = [Value(encode_chassis_speeds(2.5, 0.0, 0.0), 11_000_010)]
+    inst.subs["DriveState/Timestamp"].queue = [Value(1.004, 11_000_030)]
+    (sample,) = reader.drain(now_mono=10.002)
+    assert sample.pose.x == 1.0 and sample.speeds_robot == (2.5, 0.0, 0.0)
