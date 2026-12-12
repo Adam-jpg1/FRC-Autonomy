@@ -364,6 +364,9 @@ class AprilTagConfig:
     #: Official WPILib field layout JSON. Fetch with
     #: scripts/download_field_layout.py -- never hand-write this file.
     field_layout_path: str = "data/field_layout.json"  # MUST INPUT: the official FRC 2026 AprilTag layout JSON from WPILib
+    #: Which 2026 field the events use: "welded" or "andymark" (they differ
+    #: by ~2 cm in size and in tag positions).  "" == not stated.
+    field_variant: str = ""
     tag_family: str = "tag36h11"
     # MUST INPUT: AprilTag black-square edge length in meters for FRC 2026,
     # from the official game manual / field drawings. 2024-2025 used 0.1651 m
@@ -714,6 +717,8 @@ class NavigationConfig:
     # -- Opponent avoidance ------------------------------------------------
     opponent_radius_m: float = 0.55      # MUST INPUT: half the diagonal of a bumpered FRC robot, meters (measure one)
     own_robot_radius_m: float = 0.55     # MUST INPUT: half the diagonal of YOUR bumpered robot, meters
+    #: The robot's free top speed (informational; caps are max_speed_mps).
+    robot_top_speed_mps: Optional[float] = None
     safety_margin_m: float = 0.35
     #: Opponent tracks are extrapolated this far ahead when checking paths.
     prediction_horizon_s: float = 0.75
@@ -1148,6 +1153,9 @@ class AppConfig:
 
     #: Coprocessor this configuration targets. Used by run.py --check to
     #: decide which platform preflight to run.
+    #: Where a confirmed value came from, by dotted config field (K9).
+    #: run.py --check reports every entry as PASS with its source.
+    value_sources: Dict[str, str] = field(default_factory=dict)
     platform: str = "jetson_orin_nano_super"
 
     #: Main loop target rate. The loop never runs faster than this.
@@ -1305,6 +1313,38 @@ def _profile_frc_7447() -> AppConfig:
     )
     cfg.localization.mode = "external"
     cfg.navigation.drive_profile = "holonomic"  # CTRE Phoenix 6 swerve (TunerConstants.java)
+
+    # K9: values confirmed from the team's code (ronin7447/2026-rebuilt @ c2ba38a).
+    team = "ronin7447/2026-rebuilt"
+    cfg.networktables.team_number = 7447
+    cfg.localization.apriltag.field_variant = "welded"
+    # Bumpered 0.84 m wide x 0.86 m long; the planner's footprint is a
+    # circle of half the diagonal.
+    cfg.navigation.own_robot_radius_m = 0.5 * math.hypot(0.84, 0.86)
+    cfg.navigation.robot_top_speed_mps = 4.94
+    # Teleop full stick: MAX_SPEED = 1.0 * kSpeedAt12Volts, MAX_ANGULAR_RATE = 1 rot/s.
+    cfg.controller.full_scale_speed_mps = 4.94
+    cfg.controller.full_scale_omega_radps = 2.0 * math.pi
+    # Autopilot's pathfinding constraints: the speeds PathPlanner will drive
+    # the Jetson's goals at.
+    cfg.navigation.max_speed_mps = 3.5
+    cfg.navigation.max_accel_mps2 = 4.5
+    cfg.value_sources.update({
+        "networktables.team_number": f"{team} (team 7447; Round 2 task)",
+        "localization.apriltag.field_variant":
+            f"{team} constants/Constants.java: AprilTagFields.k2026RebuiltWelded",
+        "navigation.own_robot_radius_m":
+            f"{team} deploy/pathplanner/settings.json: robotWidth 0.84, robotLength 0.86 (half diagonal)",
+        "navigation.robot_top_speed_mps": f"{team} constants/TunerConstants.java: kSpeedAt12Volts 4.94 m/s",
+        "controller.full_scale_speed_mps":
+            f"{team} constants/Constants.java: Drivebase.MAX_SPEED = 1.0 * kSpeedAt12Volts",
+        "controller.full_scale_omega_radps":
+            f"{team} constants/Constants.java: Drivebase.MAX_ANGULAR_RATE = 1 rot/s",
+        "navigation.max_speed_mps":
+            f"{team} commands/autopilot/Autopilot.java: DEFAULT_CONSTRAINTS 3.5 m/s",
+        "navigation.max_accel_mps2":
+            f"{team} commands/autopilot/Autopilot.java: DEFAULT_CONSTRAINTS 4.5 m/s^2",
+    })
     # K8: the team's navgrid; sync it with
     #   python scripts/sync_navgrid.py --team-repo ../2026-rebuilt
     cfg.navigation.navgrid_path = "data/fields/navgrid_7447.json"

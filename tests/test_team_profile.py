@@ -56,3 +56,49 @@ def test_existing_profiles_are_unchanged():
     assert len(dual.enabled_cameras) == 2
     assert dual.localization.mode == "fused"
     assert load_config("rover_mono").localization.mode == "fused"
+
+
+# -- K9: values confirmed from the team's code -------------------------------
+
+TEAM_VALUES = {
+    "networktables.team_number": 7447,
+    "localization.apriltag.field_variant": "welded",
+    "navigation.own_robot_radius_m": pytest.approx(0.5 * (0.84 ** 2 + 0.86 ** 2) ** 0.5),
+    "navigation.robot_top_speed_mps": 4.94,
+    "controller.full_scale_speed_mps": 4.94,
+    "controller.full_scale_omega_radps": pytest.approx(6.283, abs=1e-3),
+    "navigation.max_speed_mps": 3.5,
+    "navigation.max_accel_mps2": 4.5,
+}
+
+
+def _get(cfg, dotted):
+    obj = cfg
+    for part in dotted.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+def test_k9_team_values_and_their_sources():
+    cfg = load_config("frc_7447")
+    for field, expected in TEAM_VALUES.items():
+        assert _get(cfg, field) == expected, field
+        source = cfg.value_sources.get(field, "")
+        assert "2026-rebuilt" in source or "Round 2 task" in source, (field, source)
+
+
+def test_k9_check_reports_them_as_pass(capsys):
+    import run
+
+    report = run.CheckReport()
+    run.check_team_values(load_config("frc_7447"), report)
+    passed = {name for status, name, _ in report.results if status == run.PASS}
+    assert set(TEAM_VALUES) <= passed
+    assert not [r for r in report.results if r[0] != run.PASS]
+
+
+def test_k9_unconfirmed_physical_values_stay_unfilled():
+    cfg = load_config("frc_7447")
+    assert cfg.navigation.max_decel_mps2 == load_config("frc_dual_color").navigation.max_decel_mps2
+    assert "navigation.max_decel_mps2" not in cfg.value_sources
+    assert cfg.enabled_cameras[0].pitch_deg is None

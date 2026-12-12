@@ -8,7 +8,8 @@
     python run.py --profile rover_mono --check   # one mono camera, practice rover
     python run.py --check                        # default profile: team 7447 robot (frc_7447)
 
-Profiles (frc_perception/config.py PROFILES): frc_dual_color (default,
+Profiles (frc_perception/config.py PROFILES): frc_7447 (default: team
+7447's robot), frc_dual_color (the original two-camera configuration,
 unchanged), frc_single_color, rover_mono.  FRC_PROFILE=... works too.
 
 ``--check`` is the command to run before every bring-up session: it
@@ -444,6 +445,20 @@ def check_networktables(cfg: AppConfig, report: CheckReport, probe_bridge_s: flo
     report.add(PASS, "networktables.identity", nt.client_identity)
 
 
+def check_team_values(cfg: AppConfig, report: CheckReport) -> None:
+    """K9: values confirmed from the team's code, each with its source."""
+    for name, source in sorted(cfg.value_sources.items()):
+        obj = cfg
+        try:
+            for part in name.split("."):
+                obj = getattr(obj, part)
+        except AttributeError:
+            report.add(FAIL, name, f"listed in value_sources but not a config field ({source})")
+            continue
+        value = f"{obj:.4g}" if isinstance(obj, float) else str(obj)
+        report.add(PASS, name, f"{value}  <- {source}")
+
+
 def check_controller_safety(cfg: AppConfig, report: CheckReport) -> None:
     if cfg.controller.enabled:
         report.add(
@@ -505,6 +520,7 @@ def run_check(cfg: AppConfig, root: str, probe_cameras: bool = True) -> int:
     else:
         report.add(WARN, "camera.probe", "skipped (--no-camera-probe)")
     check_networktables(cfg, report)
+    check_team_values(cfg, report)
     check_controller_safety(cfg, report)
 
     report.print()
