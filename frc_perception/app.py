@@ -412,11 +412,22 @@ class PerceptionApp:
             )
 
     def _update_odometry(self, now: float) -> None:
+        if self.nt.delivers_pose_samples:
+            # The team's pose stream: every sample since the last cycle,
+            # already stamped in Jetson monotonic time.
+            for sample in self.nt.read_pose_samples():
+                self.estimator.add_pose_sample(sample, now)
+                self._record_odom_sample(sample.pose, sample.t)
+            return
         reading = self.nt.read_odometry()
         if reading is None:
             return
         x, y, theta, rio_timestamp = reading
         self.estimator.update_odometry(Pose2d(x, y, theta), rio_timestamp, now)
+        self._record_odom_sample(Pose2d(x, y, theta), rio_timestamp)
+
+    def _record_odom_sample(self, pose: Pose2d, stamp: float) -> None:
+        x, y, theta, rio_timestamp = pose.x, pose.y, pose.theta, stamp
         last = self._odom_samples[-1][1] if self._odom_samples else None
         if last is None or rio_timestamp > last:
             self._odom_samples.append((Pose2d(x, y, theta), rio_timestamp))

@@ -324,6 +324,7 @@ class NetworkTablesIO(NTBackend):
         #: ntcore time base (us) -> Jetson monotonic.  Never assume a shared epoch.
         self.clock_offset = ClockOffsetTracker(cfg.clock_drift_alarm_us)
         self._offset_logged_alarm = False
+        self._team_reader: Any = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -384,9 +385,19 @@ class NetworkTablesIO(NTBackend):
             self._subscribers["is_red"] = fms.getBooleanTopic(
                 self.cfg.key_is_red_alliance
             ).subscribe(False)
-            odometry = instance.getTable("Odometry")
-            for key in ("robot_x", "robot_y", "robot_theta", "timestamp"):
-                self._subscribers[key] = odometry.getDoubleTopic(key).subscribe(math.nan)
+            if self.cfg.legacy_odometry_topics:
+                logger.warning("networktables: reading LEGACY Odometry/* topics "
+                               "(networktables.legacy_odometry_topics=True)")
+                odometry = instance.getTable("Odometry")
+                for key in ("robot_x", "robot_y", "robot_theta", "timestamp"):
+                    self._subscribers[key] = odometry.getDoubleTopic(key).subscribe(math.nan)
+            else:
+                from .team_topics import TeamPoseReader
+
+                self.measure_clock_offset(force=True)
+                self._team_reader = TeamPoseReader(ntcore, instance, self.cfg, self.clock_offset)
+                logger.info("networktables: reading the team pose from %s (%s)",
+                            self.cfg.topic_pose, "struct:Pose2d")
             feedback = instance.getTable(FEEDBACK_TABLE)
             self._feedback_subs = {
                 "gate": feedback.getStringTopic("gate").subscribe(""),
@@ -406,6 +417,9 @@ class NetworkTablesIO(NTBackend):
         if not self._live:  # NT disabled: nothing was ever opened
             return
         try:
+            if self._team_reader is not None:
+                self._team_reader.close()
+                self._team_reader = None
             for publisher in self._publishers.values():
                 publisher.close()
             for subscriber in self._subscribers.values():
@@ -483,8 +497,21 @@ class NetworkTablesIO(NTBackend):
                 return None
         return value
 
+    @property
+    def delivers_pose_samples(self) -> bool:
+        return not self.cfg.legacy_odometry_topics
+
+    def read_pose_samples(self) -> List[PoseSample]:
+        if not self._live or self._team_reader is None:
+            return []  # NT disabled: no samples, so the pose stays invalid
+        try:
+            return self._team_reader.drain(time.monotonic())
+        except Exception as exc:  # noqa: BLE001 - a read must never kill the loop
+            logger.debug("networktables: pose read failed: %s", exc)
+            return []
+
     def read_odometry(self) -> Optional[Tuple[float, float, float, float]]:
-        if not self._live:
+        if not self._live or not self.cfg.legacy_odometry_topics:
             return None  # NT disabled: no odometry, so the pose stays invalid
         try:
             values = [
@@ -591,8 +618,12 @@ class SimulatedNT(NTBackend):
         is_red: Optional[bool] = None,
         start_pose: Tuple[float, float, float] = (0.0, 0.0, 0.0),
         velocity: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        pose_stream: bool = False,
     ) -> None:
         self.is_red = is_red
+        #: True: behave like the team's DriveState/Pose stream (samples
+        #: stamped in monotonic time).  False: the legacy Odometry/* topics.
+        self.pose_stream = pose_stream
         self.freeze_odometry = False
         self._pose = list(start_pose)
         self._velocity = velocity
@@ -631,6 +662,19 @@ class SimulatedNT(NTBackend):
             self._pose[1] += self._velocity[1] * dt
             self._pose[2] += self._velocity[2] * dt
         return (self._pose[0], self._pose[1], self._pose[2], self._rio_time)
+
+    @property
+    def delivers_pose_samples(self) -> bool:
+        return self.pose_stream
+
+    def read_pose_samples(self) -> List[PoseSample]:
+        if not self.pose_stream:
+            return []
+        before = self._rio_time
+        x, y, theta, _ = self.read_odometry()
+        if self.freeze_odometry or self._rio_time == before:
+            return []  # a dead publisher sends nothing new
+        return [PoseSample(time.monotonic(), Pose2d(x, y, theta))]
 
     def publish_perception(self, payload: Dict[str, Any]) -> None:
         self.published_perception = dict(payload)

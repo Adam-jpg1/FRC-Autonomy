@@ -55,6 +55,7 @@ from .types import (
     OdometryReading,
     Pose2d,
     PoseEstimate,
+    PoseSample,
     TagPoseEstimate,
 )
 
@@ -360,6 +361,27 @@ class PoseEstimator:
             self._on_clock_reset(rio_timestamp)
         self.last_odom_time = aligned
         self.odom_history.add(aligned.local_time, pose)
+
+    def add_pose_sample(self, sample: PoseSample, now: float) -> None:
+        """One sample of the team's pose stream (``DriveState/Pose``).
+
+        Its time is ALREADY Jetson monotonic (the NT value time converted
+        with the measured ntcore offset), so it goes straight into the
+        history -- no RIO-clock alignment, which would add the minimum
+        transport latency as a bias.  A time going backwards means the
+        stream restarted (robot code restart); it is handled like a RIO
+        clock reset.
+        """
+        previous = self.odometry.reading
+        if previous is not None and sample.t == previous.rio_timestamp:
+            return  # the same NT value seen twice
+        self.odometry.update(sample.pose, sample.t, now)
+        if self.odometry.reading is previous:
+            return  # rejected (non-finite)
+        if previous is not None and sample.t < previous.rio_timestamp:
+            self._on_clock_reset(sample.t)
+        self.last_odom_time = AlignedTime(sample.t, "nt_value_time", 0.0)
+        self.odom_history.add(sample.t, sample.pose)
 
     def _on_clock_reset(self, rio_timestamp: float) -> None:
         """The RIO clock went backwards (robot code restarted).

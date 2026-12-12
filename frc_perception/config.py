@@ -996,6 +996,21 @@ class NetworkTablesConfig:
     #: Log a state change if the connection flaps; this bounds retry noise.
     reconnect_log_period_s: float = 10.0
 
+    # -- The team's robot pose stream (K1) -----------------------------------
+    #: Read the robot pose from the team's CTRE telemetry (Pose2d struct,
+    #: blue-origin field frame).  Source: Telemetry.telemeterize in
+    #: ronin7447/2026-rebuilt.  Every name is config: the team may rename.
+    topic_pose: str = "DriveState/Pose"
+    #: ChassisSpeeds struct, ROBOT-relative (K7).
+    topic_speeds: str = "DriveState/Speeds"
+    #: CTRE's clock (Utils.getCurrentTimeSeconds); reported as a diagnostic
+    #: only, never used to stamp samples (K4).
+    topic_drive_timestamp: str = "DriveState/Timestamp"
+    #: The OLD four-topic reader (``Odometry/robot_x|robot_y|robot_theta|
+    #: timestamp``), kept for the practice rover's receiver project and the
+    #: original profiles.  Off for the team's robot.
+    legacy_odometry_topics: bool = False
+
     # -- How perception reaches NetworkTables --------------------------------
     #: "auto": import ntcore directly when it is available (a laptop on
     #: Python 3.11+), otherwise use the bridge.  "direct": ntcore in this
@@ -1185,6 +1200,8 @@ def _profile_frc_dual_color() -> AppConfig:
     return AppConfig(
         networktables=NetworkTablesConfig(
             team_number=0,  # MUST INPUT: your FRC team number
+            # The original contract: the roboRIO publishes Odometry/*.
+            legacy_odometry_topics=True,
         ),
         cameras=[
             _frc_camera("cam0", 0),
@@ -1210,6 +1227,8 @@ def _profile_rover_mono() -> AppConfig:
         platform="jetson_orin_nano_super",
         networktables=NetworkTablesConfig(
             team_number=0,  # MUST INPUT: team number, or server_override for a bench NT server
+            # The rover's receiver project publishes the original Odometry/* topics.
+            legacy_odometry_topics=True,
         ),
         cameras=[
             CameraConfig(

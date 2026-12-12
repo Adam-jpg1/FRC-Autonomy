@@ -1,0 +1,184 @@
+"""K1/K5/K7: reading the team's pose stream (``DriveState/*``).
+
+The team's robot code publishes ``DriveState/Pose`` (WPILib Pose2d struct)
+and ``DriveState/Speeds`` (ChassisSpeeds struct, ROBOT-relative) from
+CTRE's odometry thread.  These tests use a fake ntcore so they run on
+Python 3.10; ``test_team_topics_ntcore`` repeats the round trip through a
+real ntcore server when pyntcore is installed.
+"""
+
+import math
+import struct
+
+import pytest
+
+from frc_perception.config import NetworkTablesConfig
+from frc_perception.nt_structs import (
+    StructDecodeError, decode_chassis_speeds, decode_pose2d, encode_chassis_speeds, encode_pose2d,
+)
+from frc_perception.nt_time import ClockOffsetTracker
+from frc_perception.team_topics import TeamPoseReader
+
+
+# -- K1: struct decoding -----------------------------------------------------
+
+
+def test_pose2d_struct_decodes_a_known_payload():
+    # Pose2d = Translation2d(x, y) + Rotation2d(value): three little-endian doubles.
+    raw = bytes.fromhex("000000000000f83f" "0000000000000440" "182d4454fb21f93f")
+    x, y, theta = decode_pose2d(raw)
+    assert (x, y) == (1.5, 2.5)
+    assert theta == pytest.approx(math.pi / 2)
+    assert encode_pose2d(1.5, 2.5, math.pi / 2) == raw
+
+
+@pytest.mark.parametrize("raw", [b"", b"\x00" * 16, b"\x00" * 25, b"\x00" * 48])
+def test_pose2d_struct_rejects_a_wrong_length(raw):
+    with pytest.raises(StructDecodeError, match="24"):
+        decode_pose2d(raw)
+
+
+def test_pose2d_struct_rejects_non_finite_values():
+    with pytest.raises(StructDecodeError, match="finite"):
+        decode_pose2d(struct.pack("<ddd", 1.0, float("nan"), 0.0))
+
+
+def test_chassis_speeds_struct_decodes_robot_relative_values():
+    raw = struct.pack("<ddd", 1.25, -0.5, 0.75)
+    assert decode_chassis_speeds(raw) == (1.25, -0.5, 0.75)
+    assert encode_chassis_speeds(1.25, -0.5, 0.75) == raw
+
+
+# -- a fake ntcore -------------------------------------------------------------
+
+
+class Value:
+    def __init__(self, value, time_us):
+        self.value, self.time, self.serverTime = value, time_us, time_us
+
+
+class FakeSub:
+    def __init__(self, type_string, options):
+        self.type_string, self.options = type_string, options
+        self.queue = []
+
+    def readQueue(self):
+        out, self.queue = self.queue, []
+        return out
+
+    def close(self):
+        pass
+
+
+class FakeTopic:
+    def __init__(self, inst, name):
+        self.inst, self.name = inst, name
+
+    def subscribe(self, type_string, default, options=None):
+        sub = FakeSub(type_string, options)
+        self.inst.subs[self.name] = sub
+        return sub
+
+
+class FakeInstance:
+    def __init__(self):
+        self.subs = {}
+
+    def getRawTopic(self, name):
+        return FakeTopic(self, name)
+
+
+class FakeOptions:
+    def __init__(self, **kw):
+        self.kw = kw
+
+
+class FakeNtcore:
+    PubSubOptions = FakeOptions
+
+
+def _reader(**cfg_kw):
+    cfg = NetworkTablesConfig(**cfg_kw)
+    inst = FakeInstance()
+    clock = ClockOffsetTracker()
+    clock.update(offset_us=1_000_000.0, gap_us=1.0, now_mono=0.0)  # nt = mono*1e6 + 1 s
+    reader = TeamPoseReader(FakeNtcore, inst, cfg, clock)
+    return reader, inst
+
+
+def test_reader_subscribes_to_configured_topics_with_their_struct_types():
+    reader, inst = _reader(topic_pose="Custom/Pose", topic_speeds="Custom/Speeds")
+    assert inst.subs["Custom/Pose"].type_string == "struct:Pose2d"
+    assert inst.subs["Custom/Speeds"].type_string == "struct:ChassisSpeeds"
+
+
+def test_reader_turns_queued_pose_values_into_monotonic_samples():
+    reader, inst = _reader()
+    pose = inst.subs["DriveState/Pose"]
+    pose.queue = [Value(encode_pose2d(1.0, 2.0, 0.1), 11_000_000),
+                  Value(encode_pose2d(1.1, 2.0, 0.1), 11_004_000)]
+    samples = reader.drain(now_mono=10.01)
+    assert [s.pose.x for s in samples] == [1.0, 1.1]
+    # value time (ntcore us) minus the 1 s offset == Jetson monotonic
+    assert [s.t for s in samples] == pytest.approx([10.0, 10.004])
+    assert reader.drain(now_mono=10.02) == []  # drained
+
+
+def test_reader_counts_and_skips_malformed_payloads():
+    reader, inst = _reader()
+    inst.subs["DriveState/Pose"].queue = [Value(b"\x00" * 10, 11_000_000),
+                                          Value(encode_pose2d(3.0, 4.0, 0.0), 11_004_000)]
+    samples = reader.drain(now_mono=10.01)
+    assert [s.pose.x for s in samples] == [3.0]
+    assert reader.decode_errors == 1
+
+
+def test_reader_without_a_clock_offset_delivers_nothing():
+    cfg = NetworkTablesConfig()
+    inst = FakeInstance()
+    reader = TeamPoseReader(FakeNtcore, inst, cfg, ClockOffsetTracker())
+    inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1.0, 2.0, 0.0), 5)]
+    # Never stamp a sample in an unknown time base.
+    assert reader.drain(now_mono=1.0) == []
+    assert reader.unaligned_dropped == 1
+
+
+# -- the estimator takes samples already in monotonic time -------------------
+
+
+def test_pose_samples_go_straight_into_the_history_without_clock_alignment():
+    from frc_perception.config import LocalizationConfig
+    from frc_perception.localization import PoseEstimator
+    from frc_perception.types import Pose2d, PoseSample
+
+    est = PoseEstimator(LocalizationConfig(), None)
+    for i in range(5):
+        est.add_pose_sample(PoseSample(10.0 + 0.004 * i, Pose2d(1.0 + 0.01 * i, 2.0, 0.0)), now=10.05)
+    pose, why = est.odom_history.sample(10.008)
+    assert why == "" and pose.x == pytest.approx(1.02)
+    assert est.last_odom_time.domain == "nt_value_time"
+    # The same value seen twice is not a new sample.
+    est.add_pose_sample(PoseSample(10.016, Pose2d(9.0, 9.0, 0.0)), now=10.06)
+    assert est.odom_history.sample(10.016)[0].x == pytest.approx(1.04)
+
+
+def test_profiles_keep_their_odometry_source():
+    from frc_perception.config import load_config
+
+    for name in ("frc_dual_color", "frc_single_color", "rover_mono"):
+        assert load_config(name).networktables.legacy_odometry_topics is True
+    assert NetworkTablesConfig().legacy_odometry_topics is False
+
+
+def test_simulated_backend_can_play_the_team_pose_stream():
+    from frc_perception.nt_io import SimulatedNT
+
+    nt = SimulatedNT(pose_stream=True, start_pose=(1.0, 2.0, 0.0), velocity=(1.0, 0.0, 0.0))
+    assert nt.delivers_pose_samples
+    import time
+    time.sleep(0.01)
+    samples = nt.read_pose_samples()
+    assert len(samples) == 1 and samples[0].pose.x > 1.0
+    nt.freeze_odometry = True
+    time.sleep(0.01)
+    assert nt.read_pose_samples() == []
