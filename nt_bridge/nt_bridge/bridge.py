@@ -73,9 +73,9 @@ class Bridge:
                 self.nt.publish_table(str(msg.get("table", "")), _restore(msg.get("payload", {})))
                 self.forwarded_messages += 1
             elif kind == "jetson_outputs":
-                publish = getattr(self.nt, "publish_jetson_outputs", None)
-                if publish is not None:
-                    publish(msg.get("outputs", {}))
+                outputs = msg.get("outputs") or {}
+                if isinstance(outputs, dict) and "topics" in outputs:
+                    self.nt.publish_jetson_outputs(outputs, None)
                     self.forwarded_messages += 1
 
         # NT -> perception

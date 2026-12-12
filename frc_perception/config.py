@@ -1151,6 +1151,36 @@ class MechanismConfig:
 
 
 @dataclass
+class JetsonOutputConfig:
+    """K10/K11: what the Jetson publishes for the team's robot code (Option A).
+
+    The team's Autopilot (``commands/autopilot/Autopilot.java``) pathfinds
+    to ``Jetson/Goal`` while a driver holds the Jetson-drive button.  The
+    Jetson never drives; its goal is a suggestion the robot code may ignore.
+    Topic names are config values (``Jetson/*``; never a root ``Vision``
+    table, which the team does not use).
+    """
+
+    enabled: bool = True
+    topic_goal: str = "Jetson/Goal"            # struct:Pose2d, blue-origin field frame
+    topic_goal_valid: str = "Jetson/GoalValid"  # boolean
+    topic_goal_reason: str = "Jetson/GoalReason"  # string
+    topic_heartbeat: str = "Jetson/Heartbeat"  # integer, +1 every perception cycle
+    topic_robots: str = "Jetson/Robots"        # double[] [x0, y0, r0, x1, y1, r1, ...]
+    #: K11: Autopilot switches to a precise short-range align within 0.75 m
+    #: and stops within 5 cm, so a fuel goal is placed this far PAST the
+    #: pocket along the approach: the intake keeps moving through the fuel.
+    drive_through_m: float = 0.5
+    #: K11: re-publish only when the goal moves more than this (or turns
+    #: invalid), so PathPlanner is not re-planning every cycle.
+    goal_update_threshold_m: float = 0.5
+    #: Step used to pull a goal back toward the pocket out of a blocked cell.
+    blocked_pullback_step_m: float = 0.05
+    #: Radius published per robot when the track has none of its own.
+    default_robot_radius_m: float = 0.55
+
+
+@dataclass
 class AppConfig:
     """The whole configuration.  Build it with :func:`load_config`."""
 
@@ -1158,6 +1188,7 @@ class AppConfig:
     #: decide which platform preflight to run.
     #: Where a confirmed value came from, by dotted config field (K9).
     #: run.py --check reports every entry as PASS with its source.
+    jetson_outputs: JetsonOutputConfig = field(default_factory=JetsonOutputConfig)
     value_sources: Dict[str, str] = field(default_factory=dict)
     platform: str = "jetson_orin_nano_super"
 

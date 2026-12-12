@@ -165,6 +165,44 @@ class NTBackend:
         an APPLIED command."""
         return None
 
+    def publish_jetson_outputs(self, payload: Dict[str, Any], cfg: Any) -> None:
+        """K10: ``Jetson/*`` goal topics for the team's robot code.
+        ``payload`` is :meth:`GoalOutput.as_payload`; ``cfg`` the
+        :class:`JetsonOutputConfig` naming the topics.  Default: no-op."""
+        return None
+
+
+#: WPILib struct schemas (wpimath), registered so AdvantageScope and
+#: ``StructSubscriber<Pose2d>`` can decode ``Jetson/Goal``.
+POSE2D_SCHEMAS = (
+    ("struct:Translation2d", "double x;double y"),
+    ("struct:Rotation2d", "double value"),
+    ("struct:Pose2d", "Translation2d translation;Rotation2d rotation"),
+)
+
+
+def jetson_output_topics(cfg: Any) -> Dict[str, str]:
+    return {
+        "goal": nt_topic_name(cfg.topic_goal),
+        "goal_valid": nt_topic_name(cfg.topic_goal_valid),
+        "goal_reason": nt_topic_name(cfg.topic_goal_reason),
+        "heartbeat": nt_topic_name(cfg.topic_heartbeat),
+        "robots": nt_topic_name(cfg.topic_robots),
+    }
+
+
+def jetson_outputs_message(payload: Dict[str, Any], cfg: Any) -> Dict[str, Any]:
+    """The JSON-safe form sent to the bridge (the struct is re-encoded there)."""
+    goal = payload.get("goal") or [math.nan, math.nan, math.nan]
+    return {
+        "topics": jetson_output_topics(cfg),
+        "goal": [None if not math.isfinite(float(v)) else float(v) for v in goal],
+        "goal_valid": bool(payload.get("goal_valid", False)),
+        "goal_reason": str(payload.get("goal_reason", "")),
+        "heartbeat": int(payload.get("heartbeat", 0)),
+        "robots": [float(v) for v in payload.get("robots", [])],
+    }
+
 
 def nt_topic_name(name: str) -> str:
     """The absolute NT4 topic name for a configured name.
@@ -597,6 +635,46 @@ class NetworkTablesIO(NTBackend):
             except Exception:  # noqa: BLE001
                 pass
 
+    def publish_jetson_outputs(self, payload: Dict[str, Any], cfg: Any) -> None:
+        if not self._live:
+            return
+        msg = payload if "topics" in payload else jetson_outputs_message(payload, cfg)
+        topics = msg["topics"]
+        try:
+            if not getattr(self, "_schemas_added", False):
+                for name, schema in POSE2D_SCHEMAS:
+                    self._instance.addSchema(name, "structschema", schema)
+                self._schemas_added = True
+            goal = [math.nan if v is None else float(v) for v in msg["goal"]]
+            from .nt_structs import encode_pose2d
+
+            values = (
+                ("goal", "raw", encode_pose2d(*goal)),
+                ("goal_valid", "boolean", bool(msg["goal_valid"])),
+                ("goal_reason", "string", str(msg["goal_reason"])),
+                ("robots", "double[]", [float(v) for v in msg["robots"]]),
+                # Heartbeat last: a reader that sees it advance sees this goal.
+                ("heartbeat", "int", int(msg["heartbeat"])),
+            )
+            for key, kind, value in values:
+                name = topics[key]
+                pub = self._publishers.get("jetson::" + name)
+                if pub is None:
+                    if kind == "raw":
+                        pub = self._instance.getRawTopic(name).publish("struct:Pose2d")
+                    elif kind == "boolean":
+                        pub = self._instance.getBooleanTopic(name).publish()
+                    elif kind == "string":
+                        pub = self._instance.getStringTopic(name).publish()
+                    elif kind == "double[]":
+                        pub = self._instance.getDoubleArrayTopic(name).publish()
+                    else:
+                        pub = self._instance.getIntegerTopic(name).publish()
+                    self._publishers["jetson::" + name] = pub
+                pub.set(value)
+        except Exception as exc:  # noqa: BLE001 - publishing must not kill the loop
+            logger.debug("networktables: Jetson/* publish failed: %s", exc)
+
     def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
         if not self._live:
             return
@@ -653,6 +731,8 @@ class SimulatedNT(NTBackend):
         #: Set by a simulated receiver (``receiver_sim.py``); None == no receiver.
         self.receiver_feedback: Optional[Dict[str, Any]] = None
         self.publish_count = 0
+        #: K10: last Jetson/* values by absolute topic name.
+        self.jetson_outputs: Dict[str, Any] = {}
 
     @property
     def connected(self) -> bool:
@@ -706,6 +786,18 @@ class SimulatedNT(NTBackend):
 
     def read_receiver_feedback(self) -> Optional[Dict[str, Any]]:
         return None if self.receiver_feedback is None else dict(self.receiver_feedback)
+
+    def publish_jetson_outputs(self, payload: Dict[str, Any], cfg: Any) -> None:
+        from .nt_structs import encode_pose2d
+
+        msg = payload if "topics" in payload else jetson_outputs_message(payload, cfg)
+        t = msg["topics"]
+        goal = [math.nan if v is None else float(v) for v in msg["goal"]]
+        self.jetson_outputs = {
+            t["goal"]: encode_pose2d(*goal), t["goal_valid"]: bool(msg["goal_valid"]),
+            t["goal_reason"]: msg["goal_reason"], t["heartbeat"]: int(msg["heartbeat"]),
+            t["robots"]: list(msg["robots"]),
+        }
 
     def flush(self) -> None:
         return
@@ -854,6 +946,10 @@ class BridgeNT(NTBackend):
 
     def publish_controller(self, state: ControllerState) -> None:
         self.publish_table("VirtualController", state.as_dict())
+
+    def publish_jetson_outputs(self, payload: Dict[str, Any], cfg: Any) -> None:
+        if self.endpoint is not None:
+            self.endpoint.send("jetson_outputs", {"outputs": jetson_outputs_message(payload, cfg)})
 
     def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
         if self.endpoint is not None:

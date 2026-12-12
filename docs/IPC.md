@@ -79,7 +79,7 @@ supplied them.
 | `heartbeat` | `seq` | tracked as `perception_alive` |
 | `perception_status` | `payload`: the `Perception` table dict | published to `Perception/*`, unchanged |
 | `table` | `table`, `payload` | published to that table (e.g. `Perception/viz`, `VirtualControllerStatus`) |
-| `jetson_outputs` | `outputs` | the `Jetson/*` goal topics (phase 3) |
+| `jetson_outputs` | `outputs` | the `Jetson/*` goal topics (K10): `topics` (absolute names), `goal` [x, y, θ] (null = NaN), `goal_valid`, `goal_reason`, `heartbeat`, `robots` [x0, y0, r0, …]. The bridge encodes `goal` as a `struct:Pose2d` and registers the Pose2d/Translation2d/Rotation2d struct schemas. |
 
 ## Connected means
 

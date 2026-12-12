@@ -1,0 +1,175 @@
+"""K10/K11: the goal the Jetson suggests to the team's Autopilot (Option A).
+
+Pure Python (no numpy needed): importable on a laptop with nothing else.
+
+The team's ``Autopilot.goTo(goal)`` runs PathPlanner's pathfinder, then a
+precise short-range align that STOPS within 5 cm when it gets within
+0.75 m.  For fuel that would stop the intake on top of the pocket, so the
+goal is placed ``drive_through_m`` past the pocket along the approach
+(K11), clamped inside the field and out of navgrid-blocked cells.  It is
+re-published only when it moves more than ``goal_update_threshold_m`` or
+becomes invalid, so PathPlanner does not re-plan every cycle.
+
+Nothing here moves the robot.  The team's code decides whether to act on
+the goal (button held, goal valid, heartbeat advancing).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .config import JetsonOutputConfig
+from .nt_structs import encode_pose2d
+from .types import Pose2d
+
+Point = Tuple[float, float]
+
+
+@dataclass
+class GoalRequest:
+    """What the navigator wants this cycle."""
+
+    pose_valid: bool
+    robot: Pose2d
+    target: Optional[Point]
+    #: Where the approach comes from (the path point before the target, or
+    #: the robot): the drive-through continues along this direction.
+    approach_from: Optional[Point] = None
+    #: "fuel_pocket" (drive through) | "goal" (exact pose) | "search_point".
+    kind: str = "fuel_pocket"
+    final_heading: Optional[float] = None
+    reason: str = ""
+    #: (x, y, radius) of every robot the Jetson tracks (all alliances).
+    robots: Sequence[Tuple[float, float, float]] = ()
+    #: Set when something other than the pose makes the goal unusable
+    #: (localization recovery, no authorization, ...).
+    blocked_reason: str = ""
+
+
+@dataclass
+class GoalOutput:
+    goal: Optional[Pose2d]
+    valid: bool
+    reason: str
+    heartbeat: int
+    robots: List[float] = field(default_factory=list)
+    #: True when the published goal changed this cycle (new pose, or a
+    #: validity change).  Unchanged goals are not re-sent as new poses.
+    changed: bool = False
+    #: The pocket/pose the goal was derived from (for the decision view).
+    target: Optional[Point] = None
+    #: How far the published goal is past the target (m).
+    drive_through_m: float = 0.0
+
+    def as_payload(self) -> Dict[str, Any]:
+        g = self.goal or Pose2d(math.nan, math.nan, math.nan)
+        return {
+            "goal": [g.x, g.y, g.theta],
+            "goal_struct": encode_pose2d(g.x, g.y, g.theta),
+            "goal_valid": bool(self.valid),
+            "goal_reason": self.reason,
+            "heartbeat": int(self.heartbeat),
+            "robots": list(self.robots),
+            "changed": bool(self.changed),
+        }
+
+
+class GoalOutputBuilder:
+    def __init__(self, cfg: JetsonOutputConfig, field_size: Optional[Point] = None,
+                 robot_radius_m: float = 0.0, navgrid: Any = None) -> None:
+        self.cfg = cfg
+        self.field_size = field_size
+        self.robot_radius_m = max(0.0, float(robot_radius_m))
+        self.navgrid = navgrid
+        self.heartbeat = 0
+        self.published: Optional[Pose2d] = None
+        self.published_valid = False
+        self.last: Optional[GoalOutput] = None
+
+    # -- geometry ------------------------------------------------------------
+
+    def _clamp(self, x: float, y: float) -> Point:
+        if self.field_size is None:
+            return x, y
+        m = self.robot_radius_m
+        length, width = self.field_size
+        return min(max(x, m), length - m), min(max(y, m), width - m)
+
+    def _blocked(self, x: float, y: float) -> bool:
+        return self.navgrid is not None and bool(self.navgrid.blocked_at(x, y))
+
+    def _place(self, req: GoalRequest) -> Tuple[Optional[Pose2d], str, float]:
+        tx, ty = req.target  # type: ignore[misc]
+        if req.kind != "fuel_pocket":
+            x, y = self._clamp(tx, ty)
+            if self._blocked(x, y):
+                return None, f"goal ({x:.2f}, {y:.2f}) is in a navgrid-blocked cell", 0.0
+            heading = req.final_heading
+            if heading is None:
+                heading = math.atan2(ty - req.robot.y, tx - req.robot.x)
+            return Pose2d(x, y, heading), "", 0.0
+        fx, fy = req.approach_from if req.approach_from is not None else (req.robot.x, req.robot.y)
+        dx, dy = tx - fx, ty - fy
+        dist = math.hypot(dx, dy)
+        if dist < 1e-6:
+            ux, uy = math.cos(req.robot.theta), math.sin(req.robot.theta)
+        else:
+            ux, uy = dx / dist, dy / dist
+        heading = math.atan2(uy, ux)  # front intake faces the fuel
+        if self._blocked(*self._clamp(tx, ty)):
+            return None, f"fuel target ({tx:.2f}, {ty:.2f}) is in a navgrid-blocked cell", 0.0
+        step = max(1e-3, self.cfg.blocked_pullback_step_m)
+        d = max(0.0, self.cfg.drive_through_m)
+        while True:
+            x, y = self._clamp(tx + ux * d, ty + uy * d)
+            if not self._blocked(x, y):
+                return Pose2d(x, y, heading), "", math.hypot(x - tx, y - ty)
+            if d <= 0.0:
+                return None, "no free cell between the fuel and the drive-through point", 0.0
+            d = max(0.0, d - step)
+
+    # -- per cycle -----------------------------------------------------------
+
+    def update(self, req: GoalRequest, now: float) -> GoalOutput:
+        self.heartbeat += 1
+        robots: List[float] = []
+        for x, y, r in req.robots:
+            if all(math.isfinite(v) for v in (x, y, r)):
+                robots.extend((float(x), float(y), float(r)))
+
+        goal: Optional[Pose2d] = None
+        reason = req.reason
+        drive = 0.0
+        if not req.pose_valid:
+            reason = "pose invalid" + (f": {req.reason}" if req.reason else "")
+        elif req.blocked_reason:
+            reason = req.blocked_reason
+        elif req.target is None:
+            reason = req.reason or "no target"
+        else:
+            goal, why, drive = self._place(req)
+            if goal is None:
+                reason = why
+        valid = goal is not None
+
+        changed = False
+        if not valid:
+            changed = self.published_valid
+            self.published_valid = False
+            out_goal = self.published  # keep the last pose; GoalValid says false
+        else:
+            prev = self.published
+            if (not self.published_valid or prev is None
+                    or math.hypot(goal.x - prev.x, goal.y - prev.y) > self.cfg.goal_update_threshold_m):
+                self.published = goal
+                changed = True
+            self.published_valid = True
+            out_goal = self.published
+        if valid and not changed and self.last is not None:
+            drive = self.last.drive_through_m  # the held goal's offset
+        out = GoalOutput(out_goal, valid, reason, self.heartbeat, robots, changed,
+                         target=req.target if valid else None, drive_through_m=drive if valid else 0.0)
+        self.last = out
+        return out

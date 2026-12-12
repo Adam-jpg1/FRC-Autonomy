@@ -169,6 +169,9 @@ class PerceptionApp:
         #: Two most recent distinct odometry samples (for measured motion).
         self._odom_samples: deque = deque(maxlen=2)
         self._authorization: Dict[str, Any] = {}
+        #: K10/K11: goal output for the team's Autopilot.
+        self._goal_builder = None
+        self.goal_output = None
 
         self.projection_drops: Dict[str, int] = {}
         self.repeated_tag_frames = 0
@@ -642,6 +645,65 @@ class PerceptionApp:
         logger.info("navgrid: %s (%d x %d cells of %.2f m, %d blocked)",
                     path, nav.cols, nav.rows, nav.node_m, nav.blocked_count)
 
+    def goal_authorization(self) -> Dict[str, Any]:
+        """May ``Jetson/Goal`` be marked valid?  (K10, Option A.)
+
+        The team's PathPlanner routes to the goal using the team's navgrid,
+        so a loaded navgrid (K8) is the map that matters for the goal; it
+        authorizes the goal even when the Jetson's own geometry file is
+        unverified.  Without a navgrid the usual geometry rule applies.
+        This never authorizes the Jetson's own drive command
+        (:meth:`motion_authorization`).
+        """
+        if self.geometry is not None and getattr(self.geometry, "navgrid", None) is not None:
+            nav = self.geometry.navgrid
+            return {"authorized": True, "stop_reason": "",
+                    "why": f"team navgrid {nav.path or ''} ({nav.blocked_count} blocked cells)"}
+        return self.motion_authorization()
+
+    def _publish_goal(self, pose_estimate, motion: DesiredMotion, now: float) -> None:
+        """K10/K11: publish the goal the team's Autopilot may drive to."""
+        cfg = self.cfg.jetson_outputs
+        if not cfg.enabled:
+            return
+        if self._goal_builder is None:
+            from .goal_output import GoalOutputBuilder
+
+            size = None
+            if self.geometry is not None:
+                size = (self.geometry.length_m, self.geometry.width_m)
+            self._goal_builder = GoalOutputBuilder(
+                cfg, field_size=size, robot_radius_m=self.cfg.navigation.own_robot_radius_m,
+                navgrid=getattr(self.geometry, "navgrid", None))
+        from .goal_output import GoalRequest
+
+        active = getattr(self.navigator, "active", None)
+        target = approach = None
+        kind, heading = "fuel_pocket", None
+        if active is not None:
+            target = (active.target.x, active.target.y)
+            kind = active.target.kind
+            heading = getattr(active.target, "final_heading", None)
+            path = list(active.path or [])
+            approach = tuple(path[-2]) if len(path) >= 2 else None
+        blocked = ""
+        if getattr(pose_estimate, "recovery_state", "tracking") == "recovering":
+            blocked = "localization recovering: goal withheld"
+        else:
+            auth = self.goal_authorization()
+            if not auth["authorized"]:
+                blocked = f"not authorized: {auth['why']}"
+        radius = self.cfg.jetson_outputs.default_robot_radius_m
+        robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius) for t in self.world.robots(now)]
+        req = GoalRequest(
+            pose_valid=bool(pose_estimate.valid), robot=pose_estimate.pose, target=target,
+            approach_from=approach, kind=kind, final_heading=heading,
+            reason=motion.reason if active is not None else (motion.reason or "no target"),
+            robots=robots, blocked_reason=blocked)
+        out = self._goal_builder.update(req, now)
+        self.goal_output = out
+        self.nt.publish_jetson_outputs(out.as_payload(), cfg)
+
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.
 
@@ -828,6 +890,7 @@ class PerceptionApp:
         self.nt.publish_perception(payload)
         self.nt.publish_controller(controller_state)
         self.nt.publish_table(STATUS_TABLE, self._command_status())
+        self._publish_goal(pose_estimate, motion, now)
         flush = getattr(self.nt, "flush", None)
         if callable(flush):
             flush()
