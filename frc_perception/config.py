@@ -1008,6 +1008,16 @@ class ControllerConfig:
     full_scale_speed_mps: float = 2.0    # MUST INPUT: the speed your teleop maps to a fully deflected stick
     full_scale_omega_radps: float = 3.0  # MUST INPUT: the turn rate your teleop maps to a fully deflected stick
 
+    #: K12: the robot's teleop drives field-centric in OPERATOR perspective
+    #: (WPILib/CTRE: forward on the stick is away from the driver, so on
+    #: red it is field -X).  When True a blue-origin field command is
+    #: rotated 180 deg on red, and with the alliance unknown NO translation
+    #: is sent.
+    operator_perspective: bool = False
+    #: K12: the robot ignores translation requests below this speed (its
+    #: teleop deadband).  Smaller requests are refused (published as zero)
+    #: and logged, rather than sent and silently ignored.  0 disables.
+    translation_deadband_mps: float = 0.0
     #: Axis magnitudes below this publish as exactly 0.0.
     deadband: float = 0.03
     #: Hard clamp on every axis after scaling.
@@ -1359,6 +1369,13 @@ def _profile_frc_7447() -> AppConfig:
     # Teleop full stick: MAX_SPEED = 1.0 * kSpeedAt12Volts, MAX_ANGULAR_RATE = 1 rot/s.
     cfg.controller.full_scale_speed_mps = 4.94
     cfg.controller.full_scale_omega_radps = 2.0 * math.pi
+    # K12: the virtual controller stays DISABLED and is not compatible with
+    # the team's teleop (it reads only the physical Xbox controller on port
+    # 0); Option A (Jetson/Goal -> Autopilot) replaces it.  If ever enabled,
+    # it must match the team's FieldCentric request:
+    cfg.controller.field_oriented_drive = True
+    cfg.controller.operator_perspective = True
+    cfg.controller.translation_deadband_mps = 0.15 * 4.94
     # Autopilot's pathfinding constraints: the speeds PathPlanner will drive
     # the Jetson's goals at.
     cfg.navigation.max_speed_mps = 3.5
@@ -1372,6 +1389,10 @@ def _profile_frc_7447() -> AppConfig:
         "navigation.robot_top_speed_mps": f"{team} constants/TunerConstants.java: kSpeedAt12Volts 4.94 m/s",
         "controller.full_scale_speed_mps":
             f"{team} constants/Constants.java: Drivebase.MAX_SPEED = 1.0 * kSpeedAt12Volts",
+        "controller.operator_perspective":
+            f"{team} subsystems/CommandSwerveDrivetrain.java: setOperatorPerspectiveForward (red = Rotation2d.k180deg)",
+        "controller.translation_deadband_mps":
+            f"{team} constants/Constants.java: Drivebase.DRIVE_DEADBAND = MAX_SPEED * 0.15 = 0.741 m/s",
         "controller.full_scale_omega_radps":
             f"{team} constants/Constants.java: Drivebase.MAX_ANGULAR_RATE = 1 rot/s",
         "navigation.max_speed_mps":

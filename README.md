@@ -766,6 +766,17 @@ Stage 14 is where `invert_left_x` / `invert_left_y` / `invert_right_x` and
 
 ### The virtual controller is off by default
 
+**Team 7447: deprecated and not compatible with the team's teleop.** The
+team's robot code reads only the physical Xbox controller on port 0; nothing
+in it reads `VirtualController/*`. Use the goal output instead (`Jetson/Goal`
+→ the team's Autopilot, Option A; see `docs/NT_CONTRACT.md`). If the
+virtual controller is ever enabled with the `frc_7447` profile, it matches
+the team's `FieldCentric` request: field commands are rotated 180° on red
+(operator perspective), no translation is sent while the alliance is
+unknown, and translation below the team's 0.741 m/s deadband is refused
+(published as zero, with the reason) instead of being silently ignored by
+the robot.
+
 `controller.enabled = False`. While it is off, the adapter publishes a
 fully neutral gamepad — every axis 0.0, every trigger 0.0, every button
 False, POV −1, `enabled = false`.

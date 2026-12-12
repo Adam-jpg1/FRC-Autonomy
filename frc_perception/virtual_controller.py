@@ -29,6 +29,7 @@ the robot on blocks.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Optional, Tuple
 
 from .config import ControllerConfig
@@ -124,6 +125,7 @@ class VirtualController:
         self._last_update: Optional[float] = None
         self._logged_enabled: Optional[bool] = None
         self._warned_unmapped_mechanism = False
+        self._last_refusal = ""
         self.last_status = CommandStatus()
 
     @property
@@ -167,6 +169,7 @@ class VirtualController:
         now: float,
         pose_valid: bool = False,
         cycle: int = 0,
+        is_red: Optional[bool] = None,
     ) -> ControllerState:
         """Produce the gamepad state for this cycle.
 
@@ -225,6 +228,25 @@ class VirtualController:
 
         forward, left, ccw = self.command_axes(motion, robot_theta)
 
+        # K12: the robot's own teleop conventions.
+        refuse = ""
+        semantic_refused = ""
+        if self.cfg.operator_perspective and self.cfg.field_oriented_drive and (forward or left):
+            if is_red is None:
+                refuse = "alliance unknown: operator-perspective translation withheld"
+                semantic_refused = "alliance_unknown"
+            elif is_red:
+                forward, left = -forward, -left  # red driver: stick forward == field -X
+        speed = math.hypot(forward, left) * self.cfg.full_scale_speed_mps
+        if (not refuse and self.cfg.translation_deadband_mps > 0.0
+                and 0.0 < speed < self.cfg.translation_deadband_mps):
+            refuse = (f"translation {speed:.3f} m/s below the robot's teleop deadband "
+                      f"{self.cfg.translation_deadband_mps:.3f} m/s: refused (it would be ignored)")
+            semantic_refused = "below_team_deadband"
+        if refuse:
+            forward = left = 0.0
+            self._warn_refusal(semantic_refused, refuse)
+
         # Command space -> the robot's stick polarity.
         left_y = -forward if self.cfg.invert_left_y else forward
         left_x = -left if self.cfg.invert_left_x else left
@@ -240,6 +262,11 @@ class VirtualController:
             # the slew limiter for even one cycle.
             status.cleared_axes = self._clear("left_x", "left_y")
             status.semantic = "translation_inhibited"
+            left_x = left_y = 0.0
+        elif refuse:
+            status.cleared_axes = self._clear("left_x", "left_y")
+            status.semantic = semantic_refused
+            status.reason = refuse
             left_x = left_y = 0.0
         else:
             status.semantic = "drive"
@@ -264,6 +291,11 @@ class VirtualController:
         self._apply_mechanism(state, mechanism)
         self._finish(status, state)
         return state
+
+    def _warn_refusal(self, kind: str, message: str) -> None:
+        if self._last_refusal != kind:
+            logger.warning("virtual controller: %s", message)
+            self._last_refusal = kind
 
     def _finish(self, status: CommandStatus, state: ControllerState) -> None:
         status.published_enabled = state.enabled

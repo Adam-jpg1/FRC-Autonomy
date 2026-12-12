@@ -370,6 +370,7 @@ class PerceptionApp:
             lambda: self.controller.update(
                 motion, pose_estimate.pose.theta, moment, pose_estimate.valid,
                 cycle=self.stats.frame_counter,
+                is_red=(None if self.alliance is Alliance.UNKNOWN else self.alliance is Alliance.RED),
             ),
             self.controller.neutral(),
         )
