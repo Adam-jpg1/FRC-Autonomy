@@ -244,6 +244,7 @@ def build_perception_payload(
     detector_error: str,
     detector_latency_ms: float,
     preprocess_ms: float,
+    detector_recovery_attempts: int = 0,
     postprocess_ms: float,
     frames_skipped: int,
     stale_frames_dropped: int,
@@ -315,6 +316,8 @@ def build_perception_payload(
         "detector_classes_ok": bool(detector_classes_ok),
         "detector_error": detector_error,
         "detector_latency_ms": float(detector_latency_ms),
+        # Round-1 C8 (additive): probes let through while the detector was unhealthy.
+        "detector_recovery_attempts": int(detector_recovery_attempts),
         "preprocess_ms": float(preprocess_ms),
         "postprocess_ms": float(postprocess_ms),
         "frames_skipped": int(frames_skipped),

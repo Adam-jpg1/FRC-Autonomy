@@ -304,6 +304,34 @@ class YoloDetector:
         self._latency_total_ms += latency_ms
         self.last_latency_ms = latency_ms
         self._health.consecutive_failures = 0
+        if self._model is not None and not self._health.healthy:
+            logger.warning("detector: RECOVERED -- inference succeeded again after %d probe(s)",
+                           self._health.recovery_attempts)
+            self._health.healthy = True
+            self._health.last_error = ""
+
+    def note_recovery_probe(self) -> None:
+        """The scheduler is letting one frame through while unhealthy (C8)."""
+        self._health.recovery_attempts += 1
+
+    def maybe_reload(self, now: float) -> bool:
+        """After ``reload_after_failures`` consecutive failures, close and
+        reload the model once, at most every ``reload_min_interval_s`` (C8).
+        Returns True when a reload was attempted."""
+        if self._health.consecutive_failures < self.cfg.reload_after_failures:
+            return False
+        last = getattr(self, "_last_reload", None)
+        if last is not None and now - last < self.cfg.reload_min_interval_s:
+            return False
+        self._last_reload = now
+        self._health.reloads += 1
+        logger.warning("detector: %d consecutive failures -- closing and RELOADING the model (reload #%d)",
+                       self._health.consecutive_failures, self._health.reloads)
+        self.close()
+        ok = self.load()
+        if ok:
+            self._health.consecutive_failures = 0
+        return True
 
     def _record_failure(self, message: str) -> None:
         self._health.consecutive_failures += 1

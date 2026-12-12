@@ -849,6 +849,7 @@ class PerceptionApp:
             detector_classes_ok=detector_health.classes_ok,
             detector_error=detector_health.last_error,
             detector_latency_ms=self.stats.detector_latency_ms,
+            detector_recovery_attempts=getattr(detector_health, "recovery_attempts", 0),
             preprocess_ms=self.stats.preprocess_ms,
             postprocess_ms=self.stats.postprocess_ms,
             frames_skipped=self.stats.frames_skipped,

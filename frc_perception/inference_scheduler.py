@@ -123,6 +123,7 @@ class InferenceScheduler:
         }
         self._round_robin_start = 0
         self._rate_limiter = RateLimiter(cfg.logging.rate_limit_s)
+        self._last_probe: Optional[float] = None
 
     # -- diagnostics -------------------------------------------------------
 
@@ -211,11 +212,31 @@ class InferenceScheduler:
         cycle continues.  Time comes from ``self._clock`` throughout.
         """
         moment = self._clock()
+        frames = None
         if not self.backend.healthy():
-            return []
+            # Round-1 C8: an unhealthy detector is NOT given up on.  One
+            # frame every recovery_probe_interval_s goes through; a success
+            # restores health.  Persistent failure triggers a reload.
+            reload = getattr(self.backend, "maybe_reload", None)
+            if reload is not None and reload(moment) and self.backend.healthy():
+                self._last_probe = moment
+            else:
+                interval = getattr(self.cfg.detector, "recovery_probe_interval_s", None)
+                loaded = getattr(self.backend, "_model", True) is not None
+                if self._last_probe is None:
+                    self._last_probe = moment  # first probe one interval after failing
+                if interval is None or not loaded or moment - self._last_probe < interval:
+                    return []
+                self._last_probe = moment
+                probe = getattr(self.backend, "note_recovery_probe", None)
+                if probe is not None:
+                    probe()
+                frames = self.select_frames(moment)[:1]
 
+        if frames is None:
+            self._last_probe = None  # healthy: the next failure starts a fresh wait
         results: List[InferenceResult] = []
-        for frame in self.select_frames(moment):
+        for frame in (frames if frames is not None else self.select_frames(moment)):
             stats = self.stats_for(frame.camera_id)
             started = self._clock()
             try:

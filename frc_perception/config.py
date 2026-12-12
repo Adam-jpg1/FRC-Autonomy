@@ -270,6 +270,13 @@ class DetectorConfig:
     #: An unhealthy detector produces NO detections -- never fabricated or
     #: frozen ones -- so tracks age out and navigation degrades safely.
     failures_before_unhealthy: int = 5
+    #: Round-1 C8: while unhealthy, let one frame through this often to see
+    #: whether inference works again (a success restores health).
+    recovery_probe_interval_s: float = 1.0
+    #: ...and after this many consecutive failures, close and reload the
+    #: model once, at most every ``reload_min_interval_s``.
+    reload_after_failures: int = 20
+    reload_min_interval_s: float = 30.0
 
     #: Per-class minimum confidence, applied on top of conf_threshold. Robot
     #: bumpers are usually easier than small distant game pieces.

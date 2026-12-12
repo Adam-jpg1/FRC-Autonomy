@@ -262,6 +262,9 @@ class DetectorHealth:
     consecutive_failures: int = 0
     inferences: int = 0
     mean_latency_ms: float = 0.0
+    #: Round-1 C8: probes let through while unhealthy, and model reloads.
+    recovery_attempts: int = 0
+    reloads: int = 0
 
 
 @dataclass
