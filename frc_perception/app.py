@@ -58,7 +58,7 @@ from .localization import PoseEstimator
 from .logging_setup import RateLimiter, StateLogger
 from .navigation import FieldBounds, Navigator, filter_usable_tracks
 from .nt_io import (
-    STATUS_TABLE, VIZ_TABLE, NTBackend, NetworkTablesIO, build_perception_payload,
+    STATUS_TABLE, VIZ_TABLE, NTBackend, NetworkTablesIO, build_perception_payload, make_nt_backend,
 )
 from .planning_navigator import build_navigator
 from .types import (
@@ -145,7 +145,7 @@ class PerceptionApp:
                  and c.yaw_deg is not None],
                 cfg.world_model.expire_timeout_robot_s, cfg.world_model.clear_in_view_after_s)
         self.controller = VirtualController(cfg.controller)
-        self.nt: NTBackend = nt if nt is not None else NetworkTablesIO(cfg.networktables)
+        self.nt: NTBackend = nt if nt is not None else make_nt_backend(cfg.networktables)
         self.detector.mono_cameras = {cam.name for cam in cfg.cameras if cam.is_mono}
 
         # -- decision trace (off the critical path) --------------------------

@@ -32,8 +32,10 @@ import math
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import ipc
 from .config import NetworkTablesConfig
-from .types import ControllerState
+from .nt_time import ClockOffsetTracker, measure_offset_us
+from .types import ControllerState, Pose2d, PoseSample
 
 logger = logging.getLogger(__name__)
 
@@ -125,8 +127,23 @@ class NTBackend:
         raise NotImplementedError
 
     def read_odometry(self) -> Optional[Tuple[float, float, float, float]]:
-        """``(x, y, theta, rio_timestamp)`` or ``None`` if not published."""
+        """``(x, y, theta, rio_timestamp)`` or ``None`` if not published.
+
+        LEGACY four-topic ``Odometry/*`` read (``legacy_odometry_topics``).
+        New backends deliver :meth:`read_pose_samples` instead."""
         raise NotImplementedError
+
+    def read_pose_samples(self) -> List[PoseSample]:
+        """Every robot pose sample received since the last call, oldest
+        first, each stamped in Jetson ``time.monotonic()`` seconds.
+        Default: none (backends that only speak the legacy topics)."""
+        return []
+
+    @property
+    def delivers_pose_samples(self) -> bool:
+        """True when this backend reads the team pose stream
+        (:meth:`read_pose_samples`) instead of legacy ``Odometry/*``."""
+        return False
 
     def publish_perception(self, payload: Dict[str, Any]) -> None:
         raise NotImplementedError
@@ -304,6 +321,9 @@ class NetworkTablesIO(NTBackend):
         self._alliance_value: Optional[bool] = None
         self._alliance_changed_at: float = 0.0
         self._aux_tables: Dict[str, Any] = {}
+        #: ntcore time base (us) -> Jetson monotonic.  Never assume a shared epoch.
+        self.clock_offset = ClockOffsetTracker(cfg.clock_drift_alarm_us)
+        self._offset_logged_alarm = False
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -398,10 +418,35 @@ class NetworkTablesIO(NTBackend):
             self._subscribers.clear()
             self._instance = None
 
+    def measure_clock_offset(self, force: bool = False) -> None:
+        """Re-measure ``ntcore._now() - monotonic`` every
+        ``clock_offset_period_s`` (best of 10 back-to-back reads)."""
+        if not NT_AVAILABLE:
+            return
+        now = time.monotonic()
+        last = self.clock_offset.measured_at
+        if not force and last is not None and now - last < self.cfg.clock_offset_period_s:
+            return
+        offset, gap = measure_offset_us(ntcore._now, time.monotonic, samples=10)
+        self.clock_offset.update(offset, gap, now)
+        if self.clock_offset.measurements == 1:
+            logger.info("networktables: clock offset ntcore-monotonic = %.0f us (read gap %.1f us)",
+                        offset, gap)
+        if self.clock_offset.drift_alarm and not self._offset_logged_alarm:
+            self._offset_logged_alarm = True
+            logger.error("networktables: ntcore/monotonic offset DRIFTED %.0f us (> %.0f us); "
+                         "pose timestamps may be off by that much",
+                         self.clock_offset.max_drift_us, self.cfg.clock_drift_alarm_us)
+
+    def time_status(self) -> Dict[str, Any]:
+        return {"clock_" + k: v for k, v in self.clock_offset.as_dict().items()}
+
     def poll_connection(self) -> bool:
         """Log connect/disconnect transitions.  Returns the current state."""
         if not NT_AVAILABLE:
             return False  # NT disabled: no link to report transitions for
+        if self._live:
+            self.measure_clock_offset()
         state = self.connected
         if state != self._last_connected:
             if state:
@@ -604,12 +649,214 @@ class SimulatedNT(NTBackend):
         return
 
 
+class BridgeNT(NTBackend):
+    """NetworkTables through the localhost bridge (``nt_bridge/``).
+
+    The perception process never imports ntcore on this path.  The bridge
+    forwards robot pose samples (already converted to Jetson monotonic
+    time), the alliance and its own heartbeat; perception sends its
+    diagnostics tables and its heartbeat back.
+
+    CONNECTED means: a bridge heartbeat arrived within
+    ``bridge_timeout_s`` AND that heartbeat says the bridge's own NT client
+    is connected.  Anything else is disconnected, so the pose goes invalid
+    and no goal is published -- the bridge being unreachable is never
+    mistaken for a quiet robot.
+    """
+
+    def __init__(self, cfg: NetworkTablesConfig, clock=time.monotonic) -> None:
+        self.cfg = cfg
+        self.clock = clock
+        self.endpoint: Optional[ipc.Endpoint] = None
+        self.load_error = ""
+        self._last_heartbeat: Optional[float] = None
+        self._bridge_nt_connected = False
+        self._bridge_info: Dict[str, Any] = {}
+        self._alliance: Optional[bool] = None
+        self._alliance_at: Optional[float] = None
+        self._samples: List[PoseSample] = []
+        self._sent_heartbeat_at: Optional[float] = None
+        self._seq = 0
+        self.samples_received = 0
+        self._last_connected: Optional[bool] = None
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def connect(self) -> None:
+        try:
+            self.endpoint = ipc.Endpoint(
+                self.cfg.bridge_host, self.cfg.bridge_perception_port,
+                self.cfg.bridge_host, self.cfg.bridge_port)
+            logger.info("networktables: via BRIDGE udp %s:%d (listening on %d)",
+                        self.cfg.bridge_host, self.cfg.bridge_port,
+                        self.cfg.bridge_perception_port)
+        except OSError as exc:
+            self.load_error = f"bridge socket failed: {exc}"
+            logger.error("networktables: %s", self.load_error)
+            self.endpoint = None
+
+    def close(self) -> None:
+        if self.endpoint is not None:
+            self.endpoint.close()
+            self.endpoint = None
+
+    @property
+    def available(self) -> bool:
+        return self.endpoint is not None
+
+    @property
+    def bridge_alive(self) -> bool:
+        return (self._last_heartbeat is not None
+                and (self.clock() - self._last_heartbeat) <= self.cfg.bridge_timeout_s)
+
+    @property
+    def connected(self) -> bool:
+        self.poll()
+        return self.bridge_alive and self._bridge_nt_connected
+
+    def poll_connection(self) -> bool:
+        state = self.connected
+        if state != self._last_connected:
+            if state:
+                logger.info("networktables: CONNECTED via bridge")
+            elif self._last_connected is not None:
+                logger.warning("networktables: DISCONNECTED (%s)",
+                               "bridge NT client not connected" if self.bridge_alive
+                               else "no bridge heartbeat")
+            self._last_connected = state
+        return state
+
+    def status(self) -> Dict[str, Any]:
+        """Diagnostics: what the bridge last reported about itself."""
+        info = dict(self._bridge_info)
+        info.update(bridge_alive=self.bridge_alive, samples_received=self.samples_received,
+                    decode_errors=0 if self.endpoint is None else self.endpoint.decode_errors)
+        return info
+
+    # -- receive -------------------------------------------------------------
+
+    def poll(self) -> None:
+        if self.endpoint is None:
+            return
+        now = self.clock()
+        if (self._sent_heartbeat_at is None
+                or now - self._sent_heartbeat_at >= self.cfg.bridge_heartbeat_period_s):
+            self._seq += 1
+            self.endpoint.send("heartbeat", {"seq": self._seq})
+            self._sent_heartbeat_at = now
+        for msg in self.endpoint.receive_all():
+            kind = msg["type"]
+            if kind == "heartbeat":
+                self._last_heartbeat = now
+                self._bridge_nt_connected = bool(msg.get("nt_connected", False))
+                self._bridge_info = {k: v for k, v in msg.items() if k not in ("v", "type")}
+            elif kind == "alliance":
+                value = msg.get("is_red")
+                self._alliance = None if value is None else bool(value)
+                self._alliance_at = now
+            elif kind == "pose_samples":
+                for row in msg.get("samples", []):
+                    sample = PoseSample.from_row(row, received_at=now)
+                    if sample is not None:
+                        self._samples.append(sample)
+                        self.samples_received += 1
+        # Bounded: a stalled consumer must not grow this without limit.
+        if len(self._samples) > 4096:
+            del self._samples[:-4096]
+
+    def read_is_red_alliance(self) -> Optional[bool]:
+        if not self.connected:
+            return None
+        return self._alliance
+
+    def read_odometry(self) -> Optional[Tuple[float, float, float, float]]:
+        return None  # the bridge delivers pose samples, never the legacy topics
+
+    @property
+    def delivers_pose_samples(self) -> bool:
+        return True
+
+    def read_pose_samples(self) -> List[PoseSample]:
+        self.poll()
+        if not self.bridge_alive:
+            self._samples.clear()
+            return []
+        out, self._samples = self._samples, []
+        return out
+
+    # -- send ----------------------------------------------------------------
+
+    def publish_perception(self, payload: Dict[str, Any]) -> None:
+        if self.endpoint is not None:
+            self.endpoint.send("perception_status", {"payload": _jsonable(payload)})
+
+    def publish_controller(self, state: ControllerState) -> None:
+        self.publish_table("VirtualController", state.as_dict())
+
+    def publish_table(self, table: str, payload: Dict[str, Any]) -> None:
+        if self.endpoint is not None:
+            self.endpoint.send("table", {"table": table, "payload": _jsonable(payload)})
+
+    def flush(self) -> None:
+        return
+
+
+def _jsonable(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """NaN/inf become None: JSON cannot carry them and the bridge skips None."""
+    def clean(value: Any) -> Any:
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value]
+        if isinstance(value, dict):
+            return {str(k): clean(v) for k, v in value.items()}
+        return value
+    return {str(k): clean(v) for k, v in payload.items()}
+
+
+def resolve_backend(cfg: NetworkTablesConfig) -> str:
+    """Which NT path ``cfg.backend`` means on THIS interpreter."""
+    choice = (cfg.backend or "auto").strip().lower()
+    if choice not in ("auto", "direct", "bridge"):
+        raise ValueError(f"networktables.backend must be auto, direct or bridge; got {cfg.backend!r}")
+    if choice == "auto":
+        return "direct" if NT_AVAILABLE else "bridge"
+    return choice
+
+
+def make_nt_backend(cfg: NetworkTablesConfig) -> NTBackend:
+    """The real NT backend for this process (tests pass ``SimulatedNT``)."""
+    if resolve_backend(cfg) == "direct":
+        return NetworkTablesIO(cfg)
+    return BridgeNT(cfg)
+
+
+def probe_bridge(cfg: NetworkTablesConfig, timeout_s: float = 1.0) -> Dict[str, Any]:
+    """Listen for a bridge heartbeat for up to ``timeout_s`` (run.py --check)."""
+    nt = BridgeNT(cfg)
+    nt.connect()
+    try:
+        if nt.endpoint is None:
+            return {"reachable": False, "why": nt.load_error}
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            nt.poll()
+            if nt.bridge_alive:
+                return {"reachable": True, "nt_connected": nt.connected, **nt.status()}
+            time.sleep(0.01)
+        return {"reachable": False,
+                "why": f"no bridge heartbeat on udp {cfg.bridge_perception_port} within {timeout_s:.1f} s"}
+    finally:
+        nt.close()
+
+
 def missing_required_keys(payload: Dict[str, Any]) -> List[str]:
     """Contract check used by the tests and by ``run.py --check``."""
     return [key for key in REQUIRED_PERCEPTION_KEYS if key not in payload]
 
 
 __all__ = [
+    "BridgeNT",
     "NTBackend",
     "NT_AVAILABLE",
     "NT_IMPORT_ERROR",
@@ -620,6 +867,9 @@ __all__ = [
     "FEEDBACK_TABLE",
     "VIZ_TABLE",
     "build_perception_payload",
+    "make_nt_backend",
+    "probe_bridge",
+    "resolve_backend",
     "missing_required_keys",
     "nt_status",
     "warn_nt_unavailable",

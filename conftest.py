@@ -9,3 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# The NT bridge package lives in nt_bridge/nt_bridge (its own pyproject).
+# Put its parent first so ``import nt_bridge`` finds the package rather than
+# the outer project directory.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "nt_bridge"))

@@ -996,6 +996,29 @@ class NetworkTablesConfig:
     #: Log a state change if the connection flaps; this bounds retry noise.
     reconnect_log_period_s: float = 10.0
 
+    # -- How perception reaches NetworkTables --------------------------------
+    #: "auto": import ntcore directly when it is available (a laptop on
+    #: Python 3.11+), otherwise use the bridge.  "direct": ntcore in this
+    #: process only.  "bridge": always the localhost bridge (the Jetson:
+    #: pyntcore has no Python 3.10 wheel).  See docs/IPC.md.
+    backend: str = "auto"
+    #: Localhost UDP ports: the bridge listens on ``bridge_port`` and sends
+    #: to perception on ``bridge_perception_port``.
+    bridge_host: str = "127.0.0.1"
+    bridge_port: int = 5820
+    bridge_perception_port: int = 5821
+    #: No bridge heartbeat for this long == NetworkTables disconnected
+    #: (pose invalid, no goal).  A software threshold, not a measured one.
+    bridge_timeout_s: float = 0.5
+    #: Perception -> bridge heartbeat period.
+    bridge_heartbeat_period_s: float = 0.05
+    #: Bridge loop period: how often it drains NT queues and forwards them.
+    bridge_loop_period_s: float = 0.005
+    #: Re-measure the ntcore <-> monotonic offset this often (bridge and
+    #: direct path) and alarm when it drifts by more than this many us.
+    clock_offset_period_s: float = 5.0
+    clock_drift_alarm_us: float = 1000.0
+
 
 @dataclass
 class LoggingConfig:

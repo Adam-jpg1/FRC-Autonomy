@@ -694,3 +694,37 @@ class LoopStats:
     #: Frames the scheduler skipped in favor of a newer one from the same
     #: camera. Not an error -- this is the latest-frame policy working.
     frames_skipped: int = 0
+
+
+@dataclass
+class PoseSample:
+    """One robot pose sample from the team's pose stream.
+
+    ``t`` is the sample's NT value time converted to Jetson
+    ``time.monotonic()`` seconds -- never a roboRIO or CTRE clock.
+    ``speeds_robot`` is ``(vx, vy, omega)`` ROBOT-relative (m/s, rad/s)
+    when the speeds stream supplied it, else None.
+    """
+
+    t: float
+    pose: "Pose2d"
+    speeds_robot: Optional[Tuple[float, float, float]] = None
+    received_at: float = 0.0
+
+    def to_row(self) -> List[float]:
+        row = [self.t, self.pose.x, self.pose.y, self.pose.theta]
+        if self.speeds_robot is not None:
+            row.extend(self.speeds_robot)
+        return row
+
+    @staticmethod
+    def from_row(row: Any, received_at: float = 0.0) -> Optional["PoseSample"]:
+        try:
+            values = [float(v) for v in row]
+        except (TypeError, ValueError):
+            return None
+        if len(values) not in (4, 7) or not all(math.isfinite(v) for v in values):
+            return None
+        speeds = tuple(values[4:7]) if len(values) == 7 else None
+        return PoseSample(values[0], Pose2d(values[1], values[2], values[3]),
+                          speeds, received_at)  # type: ignore[arg-type]

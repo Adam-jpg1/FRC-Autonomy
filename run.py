@@ -394,11 +394,33 @@ def check_cameras(cfg: AppConfig, report: CheckReport, have_cv2: bool) -> None:
                 capture.release()
 
 
-def check_networktables(cfg: AppConfig, report: CheckReport) -> None:
-    from frc_perception.nt_io import NT_AVAILABLE, nt_status
+def check_networktables(cfg: AppConfig, report: CheckReport, probe_bridge_s: float = 1.0) -> None:
+    from frc_perception.nt_io import NT_AVAILABLE, nt_status, probe_bridge, resolve_backend
 
+    try:
+        path = resolve_backend(cfg.networktables)
+    except ValueError as exc:
+        report.add(FAIL, "networktables.backend", str(exc))
+        return
+    if path == "bridge":
+        nt = cfg.networktables
+        result = probe_bridge(nt, probe_bridge_s) if probe_bridge_s > 0 else {
+            "reachable": False, "why": "probe skipped"}
+        if result.get("reachable"):
+            report.add(PASS if result.get("nt_connected") else WARN, "networktables.bridge",
+                       f"bridge on udp {nt.bridge_port} is alive; its NT client is "
+                       + ("CONNECTED" if result.get("nt_connected") else "NOT connected to the robot"))
+        else:
+            # On the Jetson there is no other way to reach NetworkTables
+            # (pyntcore has no Python 3.10 wheel): no bridge == no pose, ever.
+            status = FAIL if cfg.platform == "jetson_orin_nano_super" else WARN
+            report.add(status, "networktables.bridge",
+                       f"backend={nt.backend} resolves to the bridge, which is NOT reachable "
+                       f"({result.get('why')}). Start it: see docs/IPC.md. Until then the pose "
+                       "stays INVALID and no goal is published.")
+        return
     if NT_AVAILABLE:
-        report.add(PASS, "networktables.available", nt_status())
+        report.add(PASS, "networktables.available", nt_status() + " (direct path)")
     else:
         report.add(
             WARN,

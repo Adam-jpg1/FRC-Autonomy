@@ -1,0 +1,23 @@
+[project]
+name = "frc-nt-bridge"
+version = "0.1.0"
+description = "Owns the Jetson's only NetworkTables connection; talks to the Python 3.10 perception process over localhost UDP (docs/IPC.md)"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    # The only aarch64 wheels are for CPython 3.11-3.14, hence this separate process.
+    "pyntcore==2026.2.2",
+    "frc-jetson-perception",
+]
+
+[tool.uv.sources]
+frc-jetson-perception = { path = "..", editable = true }
+
+[project.scripts]
+frc-nt-bridge = "nt_bridge.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nt_bridge"]
