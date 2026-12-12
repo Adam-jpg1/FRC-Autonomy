@@ -171,12 +171,23 @@ def test_bridge_message_carries_topics_and_the_goal_without_bytes():
     assert msg["goal"] == pytest.approx([8.5, 4.0, 0.0])
 
 
-def _app(profile="frc_7447"):
+def _app(profile="frc_7447", tmp_dir=None):
+    """frc_7447 with a navgrid, built here so the test does not depend on
+    the git-ignored copy scripts/sync_navgrid.py writes (CI has none).
+    The goal output is authorized by a loaded navgrid (goal_authorization)."""
+    import json
+    import tempfile
     from frc_perception.app import PerceptionApp
     from frc_perception.config import load_config
     from frc_perception.nt_io import SimulatedNT
 
     cfg = load_config(profile)
+    tmp_dir = tmp_dir or tempfile.mkdtemp()
+    path = f"{tmp_dir}/navgrid.json"
+    with open(path, "w") as f:   # 56 x 27 open cells of 0.3 m, like the team's file
+        json.dump({"field_size": {"x": 16.54, "y": 8.07}, "nodeSizeMeters": 0.3,
+                   "grid": [[False] * 56 for _ in range(27)]}, f)
+    cfg.navigation.navgrid_path = path
     return PerceptionApp(cfg, nt=SimulatedNT(pose_stream=True))
 
 
