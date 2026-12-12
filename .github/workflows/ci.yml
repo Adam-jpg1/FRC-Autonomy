@@ -1,0 +1,57 @@
+# Round 2 answer 9: pytest plus the bridge-path smoke test, no Java sim.
+#
+# * perception: the Jetson's perception process runs CPython 3.10
+#   (JetPack 6.2), so the suite runs on 3.10 to catch newer syntax.
+#   No GPU, torch or ultralytics: those tests skip themselves.
+# * bridge: pyntcore 2026.2.2 has wheels only for CPython 3.11-3.14, so
+#   the NT bridge runs on 3.12.  scripts/check.sh runs the real-ntcore
+#   tests, starts the bridge, and checks that run.py --check (on 3.10)
+#   reaches it over localhost UDP.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Perception Python 3.10
+        id: perception
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Bridge Python 3.12
+        id: bridge
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install perception test dependencies (3.10)
+        run: |
+          "${{ steps.perception.outputs.python-path }}" -m pip install --upgrade pip
+          "${{ steps.perception.outputs.python-path }}" -m pip install \
+            numpy opencv-python-headless pupil-apriltags pillow pytest
+
+      - name: Install bridge dependencies (3.12)
+        run: |
+          "${{ steps.bridge.outputs.python-path }}" -m venv nt_bridge/.venv
+          nt_bridge/.venv/bin/python -m pip install --upgrade pip
+          nt_bridge/.venv/bin/python -m pip install "pyntcore==2026.2.2" numpy pytest
+
+      - name: pytest, real-ntcore tests and bridge smoke test
+        env:
+          PYTHON: ${{ steps.perception.outputs.python-path }}
+        run: scripts/check.sh nt_bridge/.venv/bin/python
+
+      - name: Decision scenarios
+        run: |
+          "${{ steps.perception.outputs.python-path }}" test_decisions.py --scenario all

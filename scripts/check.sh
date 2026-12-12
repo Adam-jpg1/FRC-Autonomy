@@ -19,7 +19,7 @@ if [[ -z "$NTPY" ]]; then
   exit 0
 fi
 echo "== real-ntcore tests ($NTPY)"
-"$NTPY" -m pytest -o addopts="" -q -p no:cacheprovider tests/test_team_topics_ntcore.py
+"$NTPY" -m pytest -o addopts="" -q -p no:cacheprovider tests/test_team_topics_ntcore.py tests/test_goal_output_ntcore.py
 
 echo "== bridge smoke test"
 PYTHONPATH="$PWD:$PWD/nt_bridge${PYTHONPATH:+:$PYTHONPATH}" "$NTPY" -m nt_bridge --profile frc_7447 &
