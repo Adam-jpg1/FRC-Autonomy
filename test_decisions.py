@@ -194,6 +194,21 @@ def project_ground_point(
     return (float(u), float(v))
 
 
+FUEL_DIAMETER_M = 0.150  # 2026 manual 5.10
+
+
+def fuel_pixel_size(cam: CameraConfig, x_robot: float, y_robot: float) -> Optional[float]:
+    """Pixel width of a FUEL ball resting at a robot-frame ground point."""
+    fx, _fy, _cx, _cy = cam.effective_intrinsics()
+    dx = x_robot - (cam.mount_x_m or 0.0)
+    dy = y_robot - (cam.mount_y_m or 0.0)
+    dz = (cam.mount_z_m or 0.0) - FUEL_DIAMETER_M / 2.0
+    slant = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if slant <= 1e-6:
+        return None
+    return fx * FUEL_DIAMETER_M / slant
+
+
 def bbox_for_ground_point(
     cam: CameraConfig,
     x_robot: float,
@@ -458,8 +473,11 @@ class DetectionSpec:
     x_robot_m: Optional[float] = None
     y_robot_m: Optional[float] = None
     bbox: Optional[Tuple[float, float, float, float]] = None
-    pixel_width: float = 40.0
-    pixel_height: float = 40.0
+    #: None (default) == physical size: a FUEL box is as wide as a 0.150 m
+    #: ball at that distance through this camera (the production width
+    #: cross-check is mandatory for fuel, round-1 H7); other classes 40 px.
+    pixel_width: Optional[float] = None
+    pixel_height: Optional[float] = None
 
     def resolve_bbox(
         self, cam: Optional[CameraConfig]
@@ -468,9 +486,14 @@ class DetectionSpec:
             return tuple(self.bbox)  # type: ignore[return-value]
         if cam is None or self.x_robot_m is None or self.y_robot_m is None:
             return None
-        return bbox_for_ground_point(
-            cam, self.x_robot_m, self.y_robot_m, self.pixel_height, self.pixel_width
-        )
+        width, height = self.pixel_width, self.pixel_height
+        if width is None or height is None:
+            size = 40.0
+            if self.class_name == "fuel":
+                size = fuel_pixel_size(cam, self.x_robot_m, self.y_robot_m) or 40.0
+            width = size if width is None else width
+            height = size if height is None else height
+        return bbox_for_ground_point(cam, self.x_robot_m, self.y_robot_m, height, width)
 
     @staticmethod
     def from_dict(payload: Dict[str, Any]) -> "DetectionSpec":
@@ -480,8 +503,8 @@ class DetectionSpec:
             x_robot_m=_opt_float(payload.get("x_robot_m")),
             y_robot_m=_opt_float(payload.get("y_robot_m")),
             bbox=tuple(payload["bbox"]) if payload.get("bbox") else None,
-            pixel_width=float(payload.get("pixel_width", 40.0)),
-            pixel_height=float(payload.get("pixel_height", 40.0)),
+            pixel_width=(float(payload["pixel_width"]) if payload.get("pixel_width") is not None else None),
+            pixel_height=(float(payload["pixel_height"]) if payload.get("pixel_height") is not None else None),
         )
 
 

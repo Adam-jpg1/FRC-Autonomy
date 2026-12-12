@@ -91,6 +91,8 @@ class RangeRejection(Enum):
     OUTSIDE_USABLE_IMAGE = "outside_usable_image"
     WIDTH_DISAGREEMENT = "width_disagreement"
     BAD_INTRINSICS = "bad_intrinsics"
+    #: Round-1 H7: fuel inside or above a robot box in the same frame.
+    INSIDE_ROBOT_BOX = "inside_robot_box"
 
 
 # ---------------------------------------------------------------------------

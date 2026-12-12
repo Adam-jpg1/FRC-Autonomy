@@ -70,6 +70,7 @@ from .types import (
     LoopStats,
     ObjectRole,
     Pose2d,
+    RangeRejection,
     RobotObservation,
     TagObservation,
 )
@@ -174,6 +175,8 @@ class PerceptionApp:
         self.goal_output = None
 
         self.projection_drops: Dict[str, int] = {}
+        #: Range rejections by reason (round-1 H7 adds inside_robot_box).
+        self.range_rejections: Dict[str, int] = {}
         self.repeated_tag_frames = 0
         self._last_tag_frame: Dict[str, Any] = {}
         self._last_frames: Dict[str, Any] = {}
@@ -511,6 +514,9 @@ class PerceptionApp:
         self, detections: Sequence[Detection], cam
     ) -> List[RobotObservation]:
         results: List[RobotObservation] = []
+        robot_boxes = [d for d in detections
+                       if normalize_class(d.class_name, cam.is_mono)[0] != CLASS_FUEL]
+        margin = self.cfg.ranging.fuel_in_robot_margin_px
         for detection in detections:
             # v2: EVERY robot is kept -- teammates and unknowns included.
             # Colour is only a hint (none at all from a mono camera) and is
@@ -521,6 +527,9 @@ class PerceptionApp:
             else:
                 role = role_for_hint(hint, self.alliance)
 
+            if class_name == CLASS_FUEL and fuel_in_robot_box(detection, robot_boxes, margin):
+                self._count_rejection(RangeRejection.INSIDE_ROBOT_BOX)
+                continue
             known_width = (
                 self.cfg.detector.fuel_diameter_m
                 if class_name == CLASS_FUEL
@@ -531,6 +540,8 @@ class PerceptionApp:
                 contact = self.cfg.ranging.class_contact_height_m.get(class_name)
             estimate = _range_one(detection, cam, self.cfg.ranging, known_width, contact)
             if estimate is None or not estimate.valid:
+                if estimate is not None:
+                    self._count_rejection(estimate.rejection)
                 continue
             results.append(
                 RobotObservation(
@@ -549,6 +560,10 @@ class PerceptionApp:
                 )
             )
         return results
+
+    def _count_rejection(self, reason) -> None:
+        key = getattr(reason, "value", str(reason))
+        self.range_rejections[key] = self.range_rejections.get(key, 0) + 1
 
     def _update_detector_stats(self) -> None:
         """Copy the scheduler's and detector's counters into LoopStats."""
@@ -1302,6 +1317,21 @@ class PerceptionApp:
             self.stats.frames_skipped, self.stats.stale_results_dropped,
             self.stats.perception_latency_ms, motion.reason,
         )
+
+
+def fuel_in_robot_box(fuel: Detection, robots: Sequence[Detection], margin_px: float) -> bool:
+    """Round-1 H7: is this fuel box inside or above a robot box?
+
+    Fuel on the carpet in front of a robot appears BELOW the robot's bumper
+    bottom in the image.  Fuel whose box centre is over the robot box and
+    whose bottom edge is above the robot's bottom edge is in its hopper or
+    in the air over it: its ground-plane range would be wrong.
+    """
+    cx = 0.5 * (fuel.x1 + fuel.x2)
+    for r in robots:
+        if r.x1 - margin_px <= cx <= r.x2 + margin_px and fuel.y2 < r.y2 - margin_px:
+            return True
+    return False
 
 
 def _range_one(detection: Detection, cam, ranging, known_width, contact_height=None):

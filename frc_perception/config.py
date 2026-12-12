@@ -291,10 +291,12 @@ class DetectorConfig:
 
     # -- Physical sizes used by the pinhole-width range CROSS-CHECK --------
     # These are cross-checks only; the primary range is ray-to-ground.
-    # MUST INPUT: FUEL outside diameter in meters, from the official FRC 2026
-    # game manual. There is no safe default -- leave None to disable the
-    # width cross-check for fuel rather than inventing a number.
-    fuel_diameter_m: Optional[float] = None
+    # FUEL is a 5.91 in (0.150 m) foam ball: FRC 2026 game manual, section
+    # 5.10 (FUEL).  Published value, not a measurement of ours.  The width
+    # cross-check is MANDATORY for fuel (round-1 H7: fuel is shot through
+    # the air and sits in hoppers; the ground-plane range alone is wrong
+    # for both), so an unset or invalid value FAILs validation.
+    fuel_diameter_m: Optional[float] = 0.150
     # MUST INPUT: nominal width of an FRC robot's bumper face as it appears
     # to the camera, meters. Measure a real robot; bumper perimeter rules are
     # in the 2026 manual. Leave None to disable the cross-check for robots.
@@ -333,6 +335,11 @@ class RangingConfig:
     width_warn_ratio: float = 0.30
     #: Quality multiplier applied when the width cross-check merely warns.
     width_warn_quality: float = 0.5
+    #: Round-1 H7: fuel whose box centre lies over a robot box detected in
+    #: the same frame, with its bottom edge above the robot box's bottom
+    #: edge by more than this, is inside or above that robot (hopper, or
+    #: shot over it) and is not ranged.
+    fuel_in_robot_margin_px: float = 4.0
     #: Object center height above the floor, used as the ground plane for
     #: ray intersection. 0.0 == the box bottom touches the floor, which is
     #: the correct model for a game piece resting on the carpet.
@@ -1600,10 +1607,10 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
         if name not in known_classes:
             fail("detector.per_class_conf", f"unknown class {name!r}")
     if any_objects:
-        if det.fuel_diameter_m is None:
-            must("detector.fuel_diameter_m", "FUEL diameter from the FRC 2026 game manual (width cross-check disabled until set)")
-        elif det.fuel_diameter_m <= 0:
-            fail("detector.fuel_diameter_m", "must be positive")
+        if det.fuel_diameter_m is None or not (det.fuel_diameter_m > 0):
+            fail("detector.fuel_diameter_m",
+                 "must be the FUEL diameter (0.150 m, 2026 manual 5.10): the width cross-check is "
+                 "mandatory for fuel (airborne / in-robot fuel otherwise ranges as if on the floor)")
         if det.bumper_width_m is None:
             must("detector.bumper_width_m", "measured bumper face width of a real robot (width cross-check disabled until set)")
         robot_classes = [c for c in det.class_names if c in ROBOT_CLASSES]

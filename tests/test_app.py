@@ -360,7 +360,11 @@ class ScriptedDetector:
         return [
             Detection(
                 class_name="fuel", confidence=0.93,
-                x1=300.0, y1=330.0, x2=340.0, y2=370.0,
+                # A 0.150 m FUEL ball on the carpet 1.2 m ahead of the
+                # robot centre, as calibrated_camera() would see it. H7
+                # made the width cross-check mandatory for fuel, so the
+                # old 40 px box (a ball ~0.084 m wide) is now rejected.
+                x1=284.0, y1=290.0, x2=356.0, y2=362.0,
                 camera_id=frame.camera_id,
                 frame_sequence=frame.seq,
                 capture_timestamp=frame.timestamp,
