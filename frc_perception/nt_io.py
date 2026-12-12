@@ -458,7 +458,8 @@ class NetworkTablesIO(NTBackend):
         if reader is not None:
             out.update(pose_rate_hz=reader.rate_hz(), pose_samples_read=reader.samples_read,
                        pose_decode_errors=reader.decode_errors,
-                       pose_unaligned_dropped=reader.unaligned_dropped)
+                       pose_unaligned_dropped=reader.unaligned_dropped,
+                       ctre_timestamp_s=reader.ctre_timestamp())
         return out
 
     def poll_connection(self) -> bool:

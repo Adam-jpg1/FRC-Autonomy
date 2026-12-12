@@ -36,6 +36,10 @@ class TeamPoseReader:
         self.pose_sub = instance.getRawTopic(cfg.topic_pose).subscribe(POSE2D_TYPE, b"", options)
         self.speeds_sub = instance.getRawTopic(cfg.topic_speeds).subscribe(
             CHASSIS_SPEEDS_TYPE, b"", options)
+        # K4: CTRE's clock, for diagnostics only; never used to stamp samples.
+        get_double = getattr(instance, "getDoubleTopic", None)
+        self.ctre_timestamp_sub = (get_double(cfg.topic_drive_timestamp).subscribe(float("nan"))
+                                   if get_double is not None else None)
         self.decode_errors = 0
         self.unaligned_dropped = 0
         self.samples_read = 0
@@ -76,8 +80,20 @@ class TeamPoseReader:
         self._recent.extend(s.t for s in out)
         return out
 
+    def ctre_timestamp(self) -> Optional[float]:
+        """Latest ``DriveState/Timestamp`` (CTRE clock, s).  Diagnostic only."""
+        if self.ctre_timestamp_sub is None:
+            return None
+        try:
+            value = float(self.ctre_timestamp_sub.get())
+        except Exception:  # noqa: BLE001
+            return None
+        return value if value == value else None
+
     def close(self) -> None:
-        for sub in (self.pose_sub, self.speeds_sub):
+        for sub in (self.pose_sub, self.speeds_sub, self.ctre_timestamp_sub):
+            if sub is None:
+                continue
             try:
                 sub.close()
             except Exception:  # noqa: BLE001

@@ -216,3 +216,26 @@ def test_received_pose_rate_is_reported():
         reader.drain(now_mono=10.0 + 0.02 * k)
     # 25 samples whose value times span 96 ms -> ~250 Hz
     assert reader.rate_hz() == pytest.approx(250.0, rel=0.05)
+
+
+def test_ctre_timestamp_is_read_as_a_diagnostic_only():
+    class DoubleSub:
+        def get(self):
+            return 123.456
+
+        def close(self):
+            pass
+
+    class Topic:
+        def subscribe(self, default):
+            return DoubleSub()
+
+    inst = FakeInstance()
+    inst.getDoubleTopic = lambda name: Topic()
+    clock = ClockOffsetTracker()
+    clock.update(offset_us=1_000_000.0, gap_us=1.0, now_mono=0.0)
+    reader = TeamPoseReader(FakeNtcore, inst, NetworkTablesConfig(), clock)
+    assert reader.ctre_timestamp() == 123.456
+    inst.subs["DriveState/Pose"].queue = [Value(encode_pose2d(1.0, 2.0, 0.0), 11_000_000)]
+    (sample,) = reader.drain(now_mono=10.01)
+    assert sample.t == pytest.approx(10.0)  # the NT value time, NOT 123.456

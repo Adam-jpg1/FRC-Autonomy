@@ -348,7 +348,13 @@ class PoseEstimator:
 
     # -- inputs ------------------------------------------------------------
 
+    @property
+    def mode(self) -> str:
+        return self.cfg.mode
+
     def update_odometry(self, pose: Pose2d, rio_timestamp: float, now: float) -> None:
+        if self.cfg.mode == "tags_only":
+            return
         previous = self.odometry.reading
         self.odometry.update(pose, rio_timestamp, now)
         reading = self.odometry.reading
@@ -372,6 +378,8 @@ class PoseEstimator:
         stream restarted (robot code restart); it is handled like a RIO
         clock reset.
         """
+        if self.cfg.mode == "tags_only":
+            return
         previous = self.odometry.reading
         if previous is not None and sample.t == previous.rio_timestamp:
             return  # the same NT value seen twice
@@ -449,6 +457,11 @@ class PoseEstimator:
         never silent: the reason is logged as a state transition and the
         counters are published over NetworkTables.
         """
+        if self.cfg.mode == "external":
+            # The team's estimator already fuses their PhotonVision cameras;
+            # a second correction on top would fight it (K2).
+            self._last_tag_estimate = estimate
+            return self._reject_tag("external_mode")
         if estimate is None:
             return False
         keys = tuple(estimate.frame_keys or ())
@@ -836,6 +849,8 @@ class PoseEstimator:
         * tag and odometry have disagreed beyond the reject threshold for
           longer than ``disagreement_invalidate_after_s``.
         """
+        if self.cfg.mode == "external":
+            return self._update_external(now)
         odom = self.odometry.reading
         odometry_fresh = self.odometry.is_fresh(now)
         tag_recent = (
@@ -939,6 +954,51 @@ class PoseEstimator:
             recovery_state=rec.state,
             recovery_reason=rec.reason,
             pose_epoch=rec.pose_epoch,
+        )
+        self._last_estimate = estimate
+        return estimate
+
+    def _update_external(self, now: float) -> PoseEstimate:
+        """K2/K4: the team's pose, valid while its stream is fresh.
+
+        Freshness is the newest sample's NT VALUE time (converted to
+        Jetson monotonic), not when it arrived: a burst of old samples
+        arriving now is still old data.
+        """
+        cfg = self.cfg
+        odom = self.odometry.reading
+        pose = Pose2d()
+        reason = ""
+        fresh = False
+        if odom is None:
+            reason = "no team pose received (DriveState/Pose)"
+        else:
+            pose = odom.pose
+            age = now - odom.rio_timestamp
+            if age < -cfg.external_pose_future_tolerance_s:
+                reason = (f"team pose time is {-age * 1000:.0f} ms in the future "
+                          "(ntcore clock offset wrong?)")
+            elif age > cfg.external_pose_timeout_s:
+                reason = (f"team pose stale: newest sample {age * 1000:.0f} ms old "
+                          f"(limit {cfg.external_pose_timeout_s * 1000:.0f} ms)")
+            else:
+                fresh = True
+        valid = fresh
+        if valid and not pose.is_finite():
+            valid, reason = False, "pose is not finite"
+        if (valid and self.field_map is not None
+                and not self.field_map.contains_point(pose.x, pose.y, cfg.field_bounds_margin_m)):
+            valid, reason = False, f"pose ({pose.x:.2f}, {pose.y:.2f}) is outside the field"
+        source = LocalizationSource.EXTERNAL if valid else LocalizationSource.NONE
+        self._states.log("odometry_fresh", fresh, "team pose stream recovered",
+                         "TEAM POSE STALE (no new DriveState/Pose samples)")
+        self._states.log("pose_valid", valid, "pose valid (team pose): field-relative navigation enabled",
+                         f"POSE INVALID: {reason} -- field-relative navigation disabled")
+        self._states.log_value("localization_source", source.value, "localization source")
+        estimate = PoseEstimate(
+            pose=pose, valid=valid, source=source, timestamp=now, odometry_fresh=fresh,
+            quality=1.0 if valid else 0.0, invalid_reason="" if valid else reason,
+            recovery_state="tracking", recovery_reason="", pose_epoch=self.recovery.pose_epoch,
         )
         self._last_estimate = estimate
         return estimate

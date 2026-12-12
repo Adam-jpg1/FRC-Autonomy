@@ -63,6 +63,8 @@ class LocalizationSource(Enum):
     ODOMETRY_ONLY = "odometry_only"
     ODOMETRY_TAG_CORRECTED = "odometry_tag_corrected"
     TAG_ONLY = "tag_only"
+    #: The team's fused pose (DriveState/Pose), published as is (K2).
+    EXTERNAL = "external"
 
 
 class TrackFreshness(Enum):

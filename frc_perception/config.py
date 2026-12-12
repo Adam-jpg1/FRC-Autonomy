@@ -393,9 +393,29 @@ class AprilTagConfig:
     detect_every_n_frames: int = 1
 
 
+LOCALIZATION_MODES: Tuple[str, ...] = ("external", "fused", "tags_only")
+
+
 @dataclass
 class LocalizationConfig:
     # -- NetworkTables key names (see nt_io.py) ----------------------------
+    #: Where the pose comes from (K2).
+    #:   "external": the team's fused pose (CTRE Kalman estimator with their
+    #:       PhotonVision cameras, DriveState/Pose) is the truth and is
+    #:       published as is.  The Jetson's own AprilTag corrections and shove
+    #:       recovery are OFF; validity is freshness (K4) plus sanity.  The
+    #:       default profile frc_7447 uses this.
+    #:   "fused": odometry corrected by the Jetson's own AprilTag fixes, with
+    #:       shove recovery (the original behaviour; bench and rover).
+    #:   "tags_only": Jetson AprilTag fixes alone, no odometry (bench).
+    mode: str = "fused"
+    #: K4: in external mode the newest team pose sample's NT value time
+    #: must be no older than this (Jetson monotonic).  250 Hz publishing
+    #: gives ~25 samples per window.  A software threshold, not measured.
+    external_pose_timeout_s: float = 0.1
+    #: A sample stamped further than this in OUR future means the ntcore
+    #: clock offset is wrong; the pose is invalid until it is re-measured.
+    external_pose_future_tolerance_s: float = 0.05
     odometry_table: str = "Odometry"
     key_robot_x: str = "robot_x"
     key_robot_y: str = "robot_y"
@@ -1413,6 +1433,10 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
 
     # -- Localization -------------------------------------------------------
     loc = cfg.localization
+    if loc.mode not in LOCALIZATION_MODES:
+        fail("localization.mode", f"must be one of {LOCALIZATION_MODES}; got {loc.mode!r}")
+    if loc.external_pose_timeout_s <= 0:
+        fail("localization.external_pose_timeout_s", "must be positive")
     if loc.apriltag.tag_size_m is None:
         if any_tags:
             must("localization.apriltag.tag_size_m", "AprilTag edge length for FRC 2026, from the official game manual")
