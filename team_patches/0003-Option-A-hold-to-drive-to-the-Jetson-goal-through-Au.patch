@@ -1,0 +1,413 @@
+From a987e92dede4024adeff0b60d51b99ab19b53ce9 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Sat, 12 Dec 2026 01:52:34 +0000
+Subject: [PATCH 3/4] Option A: hold-to-drive to the Jetson goal through
+ Autopilot (off by default)
+
+Constants.Jetson.ENABLE_JETSON_DRIVE = false: on the robot nothing is read
+from NT and no binding exists, so behavior matches c2ba38a. In simulation
+only (ENABLE_IN_SIMULATION), the binding is created and the virtual button
+Sim/HoldJetsonDrive stands in for the driver button.
+
+- JetsonDrive reads Jetson/Goal (Pose2d struct), Jetson/GoalValid and
+  Jetson/Heartbeat at 20 ms and runs autopilot.goTo(goal), restarting only
+  when the goal changes.
+- Bound as held && teleopEnabled && usable, so it cancels on release, an
+  invalid goal, or a heartbeat that stops advancing for 200 ms; the default
+  teleop command then resumes.
+- Optional (FEED_DYNAMIC_OBSTACLES = false): Jetson/Robots to
+  Pathfinding.setDynamicObstacles as boxes.
+- DRIVER_BUTTON is a MUST INPUT placeholder (0 = unbound).
+- JetsonDriveTest: heartbeat staleness, goal-change detection, obstacle boxes.
+---
+ src/main/java/frc/robot/RobotContainer.java   |  21 ++
+ .../robot/commands/autopilot/JetsonDrive.java | 187 ++++++++++++++++++
+ .../java/frc/robot/constants/Constants.java   |  13 ++
+ src/main/java/frc/robot/sim/SimHarness.java   |  17 ++
+ .../commands/autopilot/JetsonDriveTest.java   |  72 +++++++
+ 5 files changed, 310 insertions(+)
+ create mode 100644 src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+ create mode 100644 src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
+
+diff --git a/src/main/java/frc/robot/RobotContainer.java b/src/main/java/frc/robot/RobotContainer.java
+index 97a8293..169487b 100644
+--- a/src/main/java/frc/robot/RobotContainer.java
++++ b/src/main/java/frc/robot/RobotContainer.java
+@@ -21,7 +21,9 @@ import edu.wpi.first.math.geometry.Rotation2d;
+ import edu.wpi.first.math.geometry.Translation2d;
+ import edu.wpi.first.math.kinematics.ChassisSpeeds;
+ import edu.wpi.first.units.measure.Time;
++import edu.wpi.first.networktables.NetworkTableInstance;
+ import edu.wpi.first.wpilibj.DriverStation;
++import edu.wpi.first.wpilibj.RobotBase;
+ import edu.wpi.first.wpilibj.Timer;
+ import edu.wpi.first.wpilibj.smartdashboard.Field2d;
+ import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
+@@ -31,8 +33,10 @@ import edu.wpi.first.wpilibj2.command.CommandScheduler;
+ import edu.wpi.first.wpilibj2.command.Commands;
+ import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
+ import edu.wpi.first.wpilibj2.command.button.RobotModeTriggers;
++import edu.wpi.first.wpilibj2.command.button.Trigger;
+ import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine.Direction;
+ import frc.robot.commands.autopilot.Autopilot;
++import frc.robot.commands.autopilot.JetsonDrive;
+ import frc.robot.commands.compositions.AutoAimTurretCommand;
+ import frc.robot.commands.compositions.ShootCommand;
+ import frc.robot.commands.intake.AntiJamPulse;
+@@ -110,6 +114,10 @@ public class RobotContainer {
+             m_ShooterSubsystem
+         ));
+         configureBindings();
++        if (Constants.Jetson.ENABLE_JETSON_DRIVE
++            || (RobotBase.isSimulation() && Constants.Jetson.ENABLE_IN_SIMULATION)) {
++            configureJetsonDrive();
++        }
+     }
+ 
+     private void registerNamedCommands() {
+@@ -484,6 +492,19 @@ public class RobotContainer {
+         return passback ? rawReadiness.forPassbackFeed() : (hub ? rawReadiness.forHubFeed(Constants.ShotMap.FEED_REQUIRE_TURRET_ALIGNMENT) : rawReadiness);
+     }
+ 
++    /** Hold-to-drive toward the Jetson's goal through Autopilot. Not called unless enabled. */
++    private void configureJetsonDrive() {
++        JetsonDrive jetson = new JetsonDrive(NetworkTableInstance.getDefault());
++        Trigger held = Constants.Jetson.DRIVER_BUTTON > 0
++            ? joystick.button(Constants.Jetson.DRIVER_BUTTON)
++            : new Trigger(() -> false);
++        if (RobotBase.isSimulation()) {
++            held = held.or(frc.robot.sim.SimHarness::jetsonDriveHeld);
++        }
++        held.and(DriverStation::isTeleopEnabled).and(jetson::usable)
++            .whileTrue(jetson.follow(autopilot, drivetrain, Constants.Jetson.FEED_DYNAMIC_OBSTACLES));
++    }
++
+     private Command createAutopilotCommand(Pose2d goal) {
+         return autopilot.goTo(goal);
+     }
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+new file mode 100644
+index 0000000..8350402
+--- /dev/null
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -0,0 +1,187 @@
++package frc.robot.commands.autopilot;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++import com.ctre.phoenix6.swerve.SwerveRequest;
++import com.pathplanner.lib.pathfinding.Pathfinding;
++
++import edu.wpi.first.math.Pair;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Translation2d;
++import edu.wpi.first.math.kinematics.ChassisSpeeds;
++import edu.wpi.first.networktables.BooleanSubscriber;
++import edu.wpi.first.networktables.DoubleArraySubscriber;
++import edu.wpi.first.networktables.IntegerSubscriber;
++import edu.wpi.first.networktables.NetworkTableInstance;
++import edu.wpi.first.networktables.PubSubOption;
++import edu.wpi.first.networktables.StructSubscriber;
++import edu.wpi.first.wpilibj.Timer;
++import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
++import edu.wpi.first.wpilibj2.command.Command;
++import frc.robot.constants.Constants;
++import frc.robot.subsystems.CommandSwerveDrivetrain;
++
++/**
++ * Proposed "Option A" integration: while the driver holds a button, drive to the goal the Jetson
++ * publishes, using the team's own {@link Autopilot#goTo(Pose2d)}.
++ *
++ * <p>Only constructed when {@code Constants.Jetson.ENABLE_JETSON_DRIVE} is true (or in simulation).
++ * The caller binds it as {@code held.and(teleop).and(jetson::usable).whileTrue(jetson.follow(...))},
++ * so it is cancelled the moment the button is released, the goal goes invalid, or the Jetson
++ * heartbeat stops advancing; the driver's default teleop command then takes over again. The robot
++ * code stays the last safety gate: nothing here trusts the Jetson beyond "valid and alive".
++ */
++public final class JetsonDrive {
++    private static final double GOAL_CHANGE_METERS = 0.01;
++    private static final double GOAL_CHANGE_RADIANS = Math.toRadians(1.0);
++
++    private final StructSubscriber<Pose2d> goal;
++    private final BooleanSubscriber goalValid;
++    private final IntegerSubscriber heartbeat;
++    private final DoubleArraySubscriber robots;
++    private final HeartbeatWatch watch = new HeartbeatWatch(Constants.Jetson.HEARTBEAT_TIMEOUT_S);
++
++    public JetsonDrive(NetworkTableInstance nt) {
++        // Ask for every update at 20 ms instead of NT's default 100 ms batching, so a live
++        // heartbeat cannot look stale against the 200 ms timeout.
++        PubSubOption fast = PubSubOption.periodic(0.02);
++        goal = nt.getStructTopic(Constants.Jetson.GOAL_TOPIC, Pose2d.struct).subscribe(new Pose2d(), fast);
++        goalValid = nt.getBooleanTopic(Constants.Jetson.GOAL_VALID_TOPIC).subscribe(false, fast);
++        heartbeat = nt.getIntegerTopic(Constants.Jetson.HEARTBEAT_TOPIC).subscribe(0, fast);
++        robots = nt.getDoubleArrayTopic(Constants.Jetson.ROBOTS_TOPIC).subscribe(new double[0], fast);
++    }
++
++    /** True while the Jetson reports a valid goal and its heartbeat advanced recently. */
++    public boolean usable() {
++        double now = Timer.getFPGATimestamp();
++        watch.observe(heartbeat.get(), now);
++        boolean ok = goalValid.get() && watch.isFresh(now);
++        SmartDashboard.putBoolean("JetsonDrive/GoalUsable", ok);
++        return ok;
++    }
++
++    public Command follow(Autopilot autopilot, CommandSwerveDrivetrain drivetrain, boolean feedObstacles) {
++        return new Follow(autopilot, drivetrain, feedObstacles);
++    }
++
++    /** Restarts Autopilot only when the published goal really changes. */
++    private final class Follow extends Command {
++        private final Autopilot autopilot;
++        private final CommandSwerveDrivetrain drivetrain;
++        private final boolean feedObstacles;
++        private final SwerveRequest.ApplyRobotSpeeds stop =
++            new SwerveRequest.ApplyRobotSpeeds().withSpeeds(new ChassisSpeeds());
++        private Command child;
++        private Pose2d childGoal;
++        private double[] lastRobots = new double[0];
++
++        Follow(Autopilot autopilot, CommandSwerveDrivetrain drivetrain, boolean feedObstacles) {
++            this.autopilot = autopilot;
++            this.drivetrain = drivetrain;
++            this.feedObstacles = feedObstacles;
++            addRequirements(drivetrain);
++        }
++
++        @Override
++        public void initialize() {
++            child = null;
++            childGoal = null;
++            lastRobots = new double[0];
++            SmartDashboard.putString("JetsonDrive/State", "FOLLOWING");
++        }
++
++        @Override
++        public void execute() {
++            if (feedObstacles) {
++                double[] r = robots.get();
++                if (!Arrays.equals(r, lastRobots)) {
++                    lastRobots = r;
++                    Pathfinding.setDynamicObstacles(
++                        obstacleBoxes(r), drivetrain.getState().Pose.getTranslation());
++                }
++            }
++            Pose2d g = goal.get();
++            if (goalChanged(childGoal, g)) {
++                if (child != null) {
++                    child.end(true);
++                }
++                child = autopilot.goTo(g);
++                child.initialize();
++                childGoal = g;
++                SmartDashboard.putNumberArray("JetsonDrive/ActiveGoal",
++                    new double[] {g.getX(), g.getY(), g.getRotation().getRadians()});
++            }
++            if (child == null) {
++                drivetrain.setControl(stop); // arrived; hold until the Jetson moves the goal
++                return;
++            }
++            child.execute();
++            if (child.isFinished()) {
++                child.end(false);
++                child = null; // keep childGoal so the same goal is not restarted
++                SmartDashboard.putString("JetsonDrive/State", "ARRIVED");
++            }
++        }
++
++        @Override
++        public void end(boolean interrupted) {
++            if (child != null) {
++                child.end(true);
++                child = null;
++            }
++            if (feedObstacles) {
++                Pathfinding.setDynamicObstacles(List.of(), drivetrain.getState().Pose.getTranslation());
++            }
++            SmartDashboard.putString("JetsonDrive/State", "IDLE");
++        }
++    }
++
++    static boolean goalChanged(Pose2d previous, Pose2d next) {
++        if (previous == null) {
++            return true;
++        }
++        return previous.getTranslation().getDistance(next.getTranslation()) > GOAL_CHANGE_METERS
++            || Math.abs(previous.getRotation().minus(next.getRotation()).getRadians()) > GOAL_CHANGE_RADIANS;
++    }
++
++    /** {@code [x0, y0, r0, x1, ...]} to PathPlanner boxes (two opposite corners each). */
++    static List<Pair<Translation2d, Translation2d>> obstacleBoxes(double[] flat) {
++        List<Pair<Translation2d, Translation2d>> boxes = new ArrayList<>();
++        for (int i = 0; i + 2 < flat.length; i += 3) {
++            double x = flat[i];
++            double y = flat[i + 1];
++            double r = flat[i + 2];
++            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(r) || r <= 0.0) {
++                continue;
++            }
++            boxes.add(Pair.of(new Translation2d(x - r, y - r), new Translation2d(x + r, y + r)));
++        }
++        return boxes;
++    }
++
++    /** Fresh only if the heartbeat value changed within the timeout. */
++    static final class HeartbeatWatch {
++        private final double timeoutS;
++        private boolean seen;
++        private long last;
++        private double lastAdvanceS = Double.NEGATIVE_INFINITY;
++
++        HeartbeatWatch(double timeoutS) {
++            this.timeoutS = timeoutS;
++        }
++
++        void observe(long value, double nowS) {
++            if (seen && value != last) {
++                lastAdvanceS = nowS;
++            }
++            seen = true;
++            last = value;
++        }
++
++        boolean isFresh(double nowS) {
++            return nowS - lastAdvanceS <= timeoutS;
++        }
++    }
++}
+diff --git a/src/main/java/frc/robot/constants/Constants.java b/src/main/java/frc/robot/constants/Constants.java
+index 4b0ced8..0b74c43 100644
+--- a/src/main/java/frc/robot/constants/Constants.java
++++ b/src/main/java/frc/robot/constants/Constants.java
+@@ -114,6 +114,19 @@ public final class Constants {
+         
+     }
+ 
++    /* Jetson coprocessor integration (proposed "Option A"; see docs in the Jetson repo). */
++    public static final class Jetson {
++        public static final boolean ENABLE_JETSON_DRIVE = false; // Off: no Jetson topics are read and no binding exists on the robot.
++        public static final boolean ENABLE_IN_SIMULATION = true; // Simulation only (RobotBase.isSimulation()); never applies on the robot.
++        public static final int DRIVER_BUTTON = 0; // MUST INPUT: Xbox button index the team chooses (0 = unbound placeholder).
++        public static final boolean FEED_DYNAMIC_OBSTACLES = false; // Also send Jetson/Robots to PathPlanner's dynamic obstacles.
++        public static final double HEARTBEAT_TIMEOUT_S = 0.2; // Cancel if Jetson/Heartbeat has not advanced for this long.
++        public static final String GOAL_TOPIC = "/Jetson/Goal"; // Pose2d struct, blue-origin field frame.
++        public static final String GOAL_VALID_TOPIC = "/Jetson/GoalValid";
++        public static final String HEARTBEAT_TOPIC = "/Jetson/Heartbeat";
++        public static final String ROBOTS_TOPIC = "/Jetson/Robots"; // [x0, y0, r0, x1, ...] meters.
++    }
++
+     public static final class Vision {
+         public static final AprilTagFieldLayout FIELD_LAYOUT_OBJECT = AprilTagFieldLayout.loadField(AprilTagFields.k2026RebuiltWelded); // Loaded welded-field AprilTag geometry used by pose estimation.
+         public static final boolean FORCE_ACCEPT_VISION_MEASUREMENTS = false; // Debug bypass of pose/ambiguity/age filters; timestamp sanity remains.
+diff --git a/src/main/java/frc/robot/sim/SimHarness.java b/src/main/java/frc/robot/sim/SimHarness.java
+index 8f10930..efe1062 100644
+--- a/src/main/java/frc/robot/sim/SimHarness.java
++++ b/src/main/java/frc/robot/sim/SimHarness.java
+@@ -52,6 +52,23 @@ public final class SimHarness {
+     private long appliedCount = 0;
+     private long lastResetSeq = 0;
+ 
++    private static BooleanSubscriber holdJetsonDrive;
++
++    /**
++     * Sim-only virtual "Jetson drive" button: NT boolean {@code Sim/HoldJetsonDrive}. Always false
++     * on a real robot, so the binding there depends only on the team's chosen button.
++     */
++    public static boolean jetsonDriveHeld() {
++        if (RobotBase.isReal()) {
++            return false;
++        }
++        if (holdJetsonDrive == null) {
++            holdJetsonDrive = NetworkTableInstance.getDefault()
++                .getBooleanTopic("/Sim/HoldJetsonDrive").subscribe(false);
++        }
++        return holdJetsonDrive.get();
++    }
++
+     public static void periodic(RobotContainer container) {
+         if (RobotBase.isReal()) {
+             return;
+diff --git a/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java b/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
+new file mode 100644
+index 0000000..1f86985
+--- /dev/null
++++ b/src/test/java/frc/robot/commands/autopilot/JetsonDriveTest.java
+@@ -0,0 +1,72 @@
++package frc.robot.commands.autopilot;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import java.util.List;
++
++import org.junit.jupiter.api.Test;
++
++import edu.wpi.first.math.Pair;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import edu.wpi.first.math.geometry.Translation2d;
++
++class JetsonDriveTest {
++    @Test
++    void heartbeatThatAdvancedRecentlyIsFresh() {
++        JetsonDrive.HeartbeatWatch watch = new JetsonDrive.HeartbeatWatch(0.2);
++        watch.observe(5, 10.00);
++        watch.observe(6, 10.10);
++        assertTrue(watch.isFresh(10.25));
++    }
++
++    @Test
++    void heartbeatThatStopsAdvancingFor200msIsStale() {
++        JetsonDrive.HeartbeatWatch watch = new JetsonDrive.HeartbeatWatch(0.2);
++        watch.observe(4, 9.98);
++        watch.observe(5, 10.00); // advanced at 10.00
++        watch.observe(5, 10.10); // same value re-read: not an advance
++        watch.observe(5, 10.19);
++        assertTrue(watch.isFresh(10.19));
++        assertFalse(watch.isFresh(10.21));
++    }
++
++    @Test
++    void heartbeatNeverSeenIsStale() {
++        JetsonDrive.HeartbeatWatch watch = new JetsonDrive.HeartbeatWatch(0.2);
++        assertFalse(watch.isFresh(0.0));
++        watch.observe(0, 1.0); // first value read; no advance seen yet
++        assertFalse(watch.isFresh(1.0));
++    }
++
++    @Test
++    void goalChangeIsDetectedOnlyWhenThePoseActuallyMoves() {
++        Pose2d a = new Pose2d(5.0, 2.0, Rotation2d.kZero);
++        assertTrue(JetsonDrive.goalChanged(null, a));
++        assertFalse(JetsonDrive.goalChanged(a, new Pose2d(5.0, 2.0, Rotation2d.kZero)));
++        assertTrue(JetsonDrive.goalChanged(a, new Pose2d(5.6, 2.0, Rotation2d.kZero)));
++        assertTrue(JetsonDrive.goalChanged(a, new Pose2d(5.0, 2.0, Rotation2d.fromDegrees(30.0))));
++    }
++
++    @Test
++    void robotsBecomeBoxesAroundEachCentre() {
++        List<Pair<Translation2d, Translation2d>> boxes =
++            JetsonDrive.obstacleBoxes(new double[] {4.0, 3.0, 0.6, 10.0, 5.0, 0.5});
++        assertEquals(2, boxes.size());
++        assertEquals(3.4, boxes.get(0).getFirst().getX(), 1e-9);
++        assertEquals(2.4, boxes.get(0).getFirst().getY(), 1e-9);
++        assertEquals(4.6, boxes.get(0).getSecond().getX(), 1e-9);
++        assertEquals(3.6, boxes.get(0).getSecond().getY(), 1e-9);
++        assertEquals(10.5, boxes.get(1).getSecond().getX(), 1e-9);
++    }
++
++    @Test
++    void malformedRobotArraysAreIgnoredNotGuessed() {
++        assertTrue(JetsonDrive.obstacleBoxes(new double[] {4.0, 3.0}).isEmpty());
++        assertEquals(1, JetsonDrive.obstacleBoxes(new double[] {4.0, 3.0, 0.6, 1.0}).size());
++        assertTrue(JetsonDrive.obstacleBoxes(new double[] {Double.NaN, 3.0, 0.6}).isEmpty());
++        assertTrue(JetsonDrive.obstacleBoxes(new double[] {4.0, 3.0, -1.0}).isEmpty());
++    }
++}
+-- 
+2.43.0
+

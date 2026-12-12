@@ -1,0 +1,650 @@
+From 34311b1c94033ef72273cc845bae9fad1460b141 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Sat, 12 Dec 2026 01:50:17 +0000
+Subject: [PATCH 2/4] Phase 5: PhotonVision sim, scripted robots, Sim/ ground
+ truth (simulation only)
+
+- SimVision: VisionSystemSim with the welded layout and PhotonCameraSims named
+  APRILTAG_LEFT/APRILTAG_RIGHT at Constants.Vision ROBOT_TO_CAM1/2, fed the
+  physics ground-truth pose. 1280x800, 70 deg HFOV, 20 FPS; latency and
+  calibration error are placeholder values (MUST INPUT).
+- SimRobots: up to 6 scripted maple-sim swerve robots (loop, chaser,
+  defender, parked) configured over Sim/Actors/Config, seeded, routed on the
+  team's navgrid (SimNavGrid, 8-connected A*). Publishes Sim/Robots
+  [x, y, heading, isRed].
+- Actors are commanded robot-relative using their true heading: maple-sim's
+  field-centric mode uses its own odometry, which ignores
+  setSimulationWorldPose, so robots placed facing red drove backwards.
+- Actors are detached from maple-sim's single static SimulatedBattery so they
+  cannot brown out our robot (reflection on 0.4.0-beta's private field; warns
+  and falls back if it is missing).
+- Arena2026Rebuilt(false): only the HUBs are solid. The default adds walls
+  over the BUMPs that the team navgrid marks drivable. BUMPs are flat floor
+  in this 2D sim.
+
+None of this runs on the real robot.
+---
+ src/main/java/frc/robot/sim/SimConstants.java |  22 ++
+ src/main/java/frc/robot/sim/SimNavGrid.java   | 167 ++++++++++
+ src/main/java/frc/robot/sim/SimRobots.java    | 291 ++++++++++++++++++
+ src/main/java/frc/robot/sim/SimVision.java    |  52 ++++
+ src/main/java/frc/robot/sim/SimWorld.java     |  19 +-
+ 5 files changed, 547 insertions(+), 4 deletions(-)
+ create mode 100644 src/main/java/frc/robot/sim/SimNavGrid.java
+ create mode 100644 src/main/java/frc/robot/sim/SimRobots.java
+ create mode 100644 src/main/java/frc/robot/sim/SimVision.java
+
+diff --git a/src/main/java/frc/robot/sim/SimConstants.java b/src/main/java/frc/robot/sim/SimConstants.java
+index 5d4e7f7..7570ae8 100644
+--- a/src/main/java/frc/robot/sim/SimConstants.java
++++ b/src/main/java/frc/robot/sim/SimConstants.java
+@@ -44,4 +44,26 @@ public final class SimConstants {
+      * not limited by it; the real hopper capacity will be lower.
+      */
+     public static final int INTAKE_CAPACITY = 60;
++
++    // -- PhotonVision tag cameras (APRILTAG_LEFT / APRILTAG_RIGHT, Arducam B0332, OV9281) ------
++    /** Round 2 task: 1280x800, 70 deg HFOV (team docs), FPS limit 20. */
++    public static final int TAG_CAMERA_WIDTH_PX = 1280;
++    public static final int TAG_CAMERA_HEIGHT_PX = 800;
++    public static final double TAG_CAMERA_HFOV_DEG = 70.0;
++    public static final double TAG_CAMERA_FPS = 20.0;
++    /**
++     * Error model, MUST INPUT from logs (scripts/compare_sim_to_real.py in the Jetson repo):
++     * pipeline latency and calibration (corner) error. Placeholder values.
++     */
++    public static final double TAG_LATENCY_AVG_MS = 35.0;
++    public static final double TAG_LATENCY_STD_MS = 5.0;
++    public static final double TAG_CALIB_ERROR_AVG_PX = 0.25;
++    public static final double TAG_CALIB_ERROR_STD_PX = 0.08;
++
++    // -- Other robots (scripted; generic FRC robots, not measured) ----------------------------
++    /** A typical full-weight robot with bumpers; these are not team 7447's values. */
++    public static final Mass OTHER_ROBOT_MASS = Kilograms.of(60.0);
++    public static final Distance OTHER_ROBOT_BUMPER = Meters.of(0.86);
++    /** Robot radius published in Sim/Robots consumers' convention (half the bumper diagonal). */
++    public static final double OTHER_ROBOT_RADIUS_M = 0.5 * Math.hypot(0.86, 0.86);
+ }
+diff --git a/src/main/java/frc/robot/sim/SimNavGrid.java b/src/main/java/frc/robot/sim/SimNavGrid.java
+new file mode 100644
+index 0000000..6f22ce9
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimNavGrid.java
+@@ -0,0 +1,167 @@
++package frc.robot.sim;
++
++import com.fasterxml.jackson.databind.JsonNode;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import edu.wpi.first.math.geometry.Translation2d;
++import edu.wpi.first.wpilibj.Filesystem;
++import java.io.File;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.PriorityQueue;
++
++/**
++ * Grid A* over the team's PathPlanner navgrid, so the scripted robots steer around the HUBs, BUMPs
++ * and walls the way a driver would (SIMULATION ONLY). Uses the same deploy/pathplanner/navgrid.json
++ * the team's own pathfinding uses.
++ */
++final class SimNavGrid {
++    private final double node;
++    private final int cols;
++    private final int rows;
++    private final boolean[][] blocked;
++
++    private SimNavGrid(double node, boolean[][] blocked) {
++        this.node = node;
++        this.blocked = blocked;
++        this.rows = blocked.length;
++        this.cols = blocked[0].length;
++    }
++
++    /** The deployed navgrid, or null if it is missing (actors then drive straight lines). */
++    static SimNavGrid loadDeployed() {
++        try {
++            File f = new File(Filesystem.getDeployDirectory(), "pathplanner/navgrid.json");
++            JsonNode root = new ObjectMapper().readTree(f);
++            JsonNode grid = root.path("grid");
++            boolean[][] b = new boolean[grid.size()][];
++            for (int r = 0; r < grid.size(); r++) {
++                b[r] = new boolean[grid.get(r).size()];
++                for (int c = 0; c < b[r].length; c++) {
++                    b[r][c] = grid.get(r).get(c).asBoolean();
++                }
++            }
++            return new SimNavGrid(root.path("nodeSizeMeters").asDouble(0.3), b);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private boolean free(int c, int r) {
++        return c >= 0 && r >= 0 && c < cols && r < rows && !blocked[r][c];
++    }
++
++    /** True when the point lies in a free navgrid cell. */
++    boolean isFree(Translation2d p) {
++        return free(col(p.getX()), row(p.getY()));
++    }
++
++    private int col(double x) {
++        return (int) Math.floor(x / node);
++    }
++
++    private int row(double y) {
++        return (int) Math.floor(y / node);
++    }
++
++    private Translation2d center(int c, int r) {
++        return new Translation2d((c + 0.5) * node, (r + 0.5) * node);
++    }
++
++    /** True when the straight segment stays in free cells (sampled every 0.1 m). */
++    boolean clear(Translation2d a, Translation2d b) {
++        double d = a.getDistance(b);
++        int n = Math.max(1, (int) Math.ceil(d / 0.1));
++        for (int i = 0; i <= n; i++) {
++            Translation2d p = a.interpolate(b, (double) i / n);
++            if (!free(col(p.getX()), row(p.getY()))) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    /** The farthest point along an A* path from {@code from} to {@code to} reachable in a line. */
++    Translation2d nextWaypoint(Translation2d from, Translation2d to) {
++        List<Translation2d> path = path(from, to);
++        if (path.isEmpty()) {
++            return to;
++        }
++        Translation2d best = path.get(0);
++        for (Translation2d p : path) {
++            if (!clear(from, p)) {
++                break;
++            }
++            best = p;
++        }
++        return best;
++    }
++
++    private List<Translation2d> path(Translation2d from, Translation2d to) {
++        int[] s = nearestFree(col(from.getX()), row(from.getY()));
++        int[] g = nearestFree(col(to.getX()), row(to.getY()));
++        if (s == null || g == null) {
++            return List.of();
++        }
++        double[] cost = new double[rows * cols];
++        int[] parent = new int[rows * cols];
++        Arrays.fill(cost, Double.POSITIVE_INFINITY);
++        Arrays.fill(parent, -1);
++        int start = s[1] * cols + s[0];
++        int goal = g[1] * cols + g[0];
++        cost[start] = 0;
++        PriorityQueue<double[]> open = new PriorityQueue<>((u, w) -> Double.compare(u[0], w[0]));
++        open.add(new double[] {0, start});
++        while (!open.isEmpty()) {
++            int cur = (int) open.poll()[1];
++            if (cur == goal) {
++                break;
++            }
++            int cc = cur % cols;
++            int cr = cur / cols;
++            for (int dc = -1; dc <= 1; dc++) {
++                for (int dr = -1; dr <= 1; dr++) {
++                    int nc = cc + dc;
++                    int nr = cr + dr;
++                    if ((dc == 0 && dr == 0) || !free(nc, nr)) {
++                        continue;
++                    }
++                    if (dc != 0 && dr != 0 && (!free(cc + dc, cr) || !free(cc, cr + dr))) {
++                        continue; // no corner cutting
++                    }
++                    int next = nr * cols + nc;
++                    double c = cost[cur] + Math.hypot(dc, dr);
++                    if (c < cost[next]) {
++                        cost[next] = c;
++                        parent[next] = cur;
++                        open.add(new double[] {c + Math.hypot(nc - g[0], nr - g[1]), next});
++                    }
++                }
++            }
++        }
++        if (parent[goal] == -1 && goal != start) {
++            return List.of();
++        }
++        List<Translation2d> out = new ArrayList<>();
++        for (int k = goal; k != -1; k = parent[k]) {
++            out.add(center(k % cols, k / cols));
++        }
++        Collections.reverse(out);
++        out.set(out.size() - 1, to);
++        return out;
++    }
++
++    private int[] nearestFree(int c, int r) {
++        for (int radius = 0; radius < 6; radius++) {
++            for (int dc = -radius; dc <= radius; dc++) {
++                for (int dr = -radius; dr <= radius; dr++) {
++                    if (free(c + dc, r + dr)) {
++                        return new int[] {c + dc, r + dr};
++                    }
++                }
++            }
++        }
++        return null;
++    }
++}
+diff --git a/src/main/java/frc/robot/sim/SimRobots.java b/src/main/java/frc/robot/sim/SimRobots.java
+new file mode 100644
+index 0000000..59182d1
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimRobots.java
+@@ -0,0 +1,291 @@
++package frc.robot.sim;
++
++import com.fasterxml.jackson.databind.JsonNode;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Pose3d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import edu.wpi.first.math.geometry.Translation2d;
++import edu.wpi.first.math.kinematics.ChassisSpeeds;
++import edu.wpi.first.networktables.DoubleArrayPublisher;
++import edu.wpi.first.networktables.IntegerSubscriber;
++import edu.wpi.first.networktables.NetworkTable;
++import edu.wpi.first.networktables.StringPublisher;
++import edu.wpi.first.networktables.StringSubscriber;
++import edu.wpi.first.wpilibj.DriverStation;
++import edu.wpi.first.wpilibj.DriverStation.Alliance;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Random;
++import org.ironmaple.simulation.SimulatedArena;
++import org.ironmaple.simulation.drivesims.COTS;
++import org.ironmaple.simulation.drivesims.SelfControlledSwerveDriveSimulation;
++import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
++import org.ironmaple.simulation.drivesims.configs.DriveTrainSimulationConfig;
++
++/**
++ * Scripted partner and opponent robots as maple-sim physics bodies (SIMULATION ONLY).
++ *
++ * <p>The scenario runner sets {@code Sim/Actors/Config} (JSON) and bumps {@code Sim/Actors/Seq}.
++ * Without a config the default match has 2 partners and 3 opponents. Each actor is a swerve body
++ * that collides with our robot, the FUEL and the field, and steers around field structures on the
++ * team's navgrid. Behaviours:
++ *
++ * <ul>
++ *   <li>{@code loop}: drive a waypoint loop ({@code waypoints: [[x, y], ...]}).
++ *   <li>{@code chaser}: drive at one of the 3 FUEL nearest to it, chosen with the seeded RNG.
++ *   <li>{@code defender}: hold a point {@code standoff} metres ahead of our robot.
++ *   <li>{@code parked}: stay at {@code start}.
++ * </ul>
++ *
++ * Alliance follows the role: partners take our alliance, opponents the other one. All randomness
++ * comes from {@code seed}. Published as {@code Sim/Robots}: [x, y, heading, isRed] per robot.
++ */
++final class SimRobots {
++    static final int MAX_ACTORS = 6;
++
++    private static final class Actor {
++        final SelfControlledSwerveDriveSimulation drive;
++        final Pose2d bench;
++        boolean active;
++        boolean partner;
++        String behavior = "parked";
++        Pose2d start = new Pose2d();
++        List<Translation2d> waypoints = new ArrayList<>();
++        int waypointIndex;
++        double speedMps = 2.5;
++        double standoffM = 1.2;
++        Translation2d chaseTarget;
++        double retargetAtS;
++        Translation2d steerPoint;
++        double resteerAtS;
++
++        Actor(SelfControlledSwerveDriveSimulation drive, Pose2d bench) {
++            this.drive = drive;
++            this.bench = bench;
++        }
++    }
++
++    private final List<Actor> actors = new ArrayList<>();
++    private final StringSubscriber config;
++    private final IntegerSubscriber seq;
++    private final DoubleArrayPublisher robots;
++    private final DoubleArrayPublisher debug;
++    private final List<Double> debugFlat = new ArrayList<>();
++    private final StringPublisher applied;
++    private final ObjectMapper json = new ObjectMapper();
++    private long lastSeq = -1;
++    private Random random = new Random(0);
++    private double timeS;
++    private final SimNavGrid nav = SimNavGrid.loadDeployed();
++
++    SimRobots(SimulatedArena arena, NetworkTable sim) {
++        DriveTrainSimulationConfig cfg = DriveTrainSimulationConfig.Default()
++                .withRobotMass(SimConstants.OTHER_ROBOT_MASS)
++                .withBumperSize(SimConstants.OTHER_ROBOT_BUMPER, SimConstants.OTHER_ROBOT_BUMPER)
++                .withGyro(COTS.ofPigeon2())
++                .withSwerveModule(COTS.ofMark4(
++                        SimConstants.DRIVE_MOTOR, SimConstants.DRIVE_MOTOR, SimConstants.WHEEL_COF, 2));
++        int appliancesBefore = batteryAppliances() == null ? -1 : batteryAppliances().size();
++        for (int i = 0; i < MAX_ACTORS; i++) {
++            // Off-field bench positions for unused actors (maple-sim's "queening" idea).
++            Pose2d bench = new Pose2d(-3.0 - 1.5 * i, -3.0, new Rotation2d());
++            SwerveDriveSimulation body = new SwerveDriveSimulation(cfg, bench);
++            arena.addDriveTrainSimulation(body);
++            actors.add(new Actor(new SelfControlledSwerveDriveSimulation(body), bench));
++        }
++        detachFromOurBattery(appliancesBefore);
++        NetworkTable t = sim.getSubTable("Actors");
++        config = t.getStringTopic("Config").subscribe("");
++        seq = t.getIntegerTopic("Seq").subscribe(0);
++        applied = t.getStringTopic("Applied").publish();
++        robots = sim.getDoubleArrayTopic("Robots").publish();
++        debug = t.getDoubleArrayTopic("Debug").publish();
++    }
++
++    void update(Pose2d ourPose, Pose3d[] fuel, double dtS) {
++        timeS += dtS;
++        if (seq.get() != lastSeq) {
++            lastSeq = seq.get();
++            configure(config.get());
++        }
++        boolean weAreRed = DriverStation.getAlliance().orElse(Alliance.Blue) == Alliance.Red;
++        List<Double> flat = new ArrayList<>();
++        debugFlat.clear();
++        for (Actor a : actors) {
++            // No a.drive.periodic(): it only updates the actor's own odometry estimate (unused;
++            // actors steer by their true pose) and reads module caches that the CTRE Notifier
++            // thread rewrites during arena sub-ticks, which raced and crashed the robot program.
++            if (!a.active) {
++                a.drive.runChassisSpeeds(new ChassisSpeeds(), new Translation2d(), false, false);
++                continue;
++            }
++            drive(a, ourPose, fuel);
++            Pose2d p = a.drive.getActualPoseInSimulationWorld();
++            boolean red = a.partner == weAreRed;
++            flat.add(p.getX());
++            flat.add(p.getY());
++            flat.add(p.getRotation().getRadians());
++            flat.add(red ? 1.0 : 0.0);
++        }
++        robots.set(flat.stream().mapToDouble(Double::doubleValue).toArray());
++        // Per active actor: goal x, y, steer x, y, commanded speed (m/s).
++        debug.set(debugFlat.stream().mapToDouble(Double::doubleValue).toArray());
++    }
++
++    private void drive(Actor a, Pose2d ourPose, Pose3d[] fuel) {
++        Pose2d p = a.drive.getActualPoseInSimulationWorld();
++        Translation2d target;
++        switch (a.behavior) {
++            case "loop":
++                if (a.waypoints.isEmpty()) {
++                    target = a.start.getTranslation();
++                    break;
++                }
++                target = a.waypoints.get(a.waypointIndex);
++                if (p.getTranslation().getDistance(target) < 0.3) {
++                    a.waypointIndex = (a.waypointIndex + 1) % a.waypoints.size();
++                    target = a.waypoints.get(a.waypointIndex);
++                }
++                break;
++            case "chaser":
++                if (a.chaseTarget == null || timeS >= a.retargetAtS
++                        || p.getTranslation().getDistance(a.chaseTarget) < 0.3) {
++                    a.chaseTarget = pickFuel(p.getTranslation(), fuel);
++                    a.retargetAtS = timeS + 3.0;
++                }
++                target = a.chaseTarget == null ? a.start.getTranslation() : a.chaseTarget;
++                break;
++            case "defender":
++                target = ourPose.getTranslation().plus(
++                        new Translation2d(a.standoffM, ourPose.getRotation()));
++                break;
++            default:
++                target = a.start.getTranslation();
++        }
++        Translation2d goal = target;
++        // Route around the HUBs, BUMPs and walls on the team's navgrid (re-planned 4x a second).
++        if (nav != null) {
++            if (a.steerPoint == null || timeS >= a.resteerAtS) {
++                a.steerPoint = nav.nextWaypoint(p.getTranslation(), target);
++                a.resteerAtS = timeS + 0.25;
++            }
++            target = a.steerPoint;
++        }
++        Translation2d error = target.minus(p.getTranslation());
++        double distance = error.getNorm();
++        double speed = Math.min(a.speedMps, 2.0 * distance);
++        Translation2d v = distance < 1e-6 ? new Translation2d() : error.times(speed / distance);
++        double desiredHeading = distance > 0.2 ? error.getAngle().getRadians() : p.getRotation().getRadians();
++        double headingError = Rotation2d.fromRadians(desiredHeading).minus(p.getRotation()).getRadians();
++        // Robot-relative, rotated by the TRUE heading: maple-sim's field-centric mode rotates by
++        // its own odometry estimate, which does not follow setSimulationWorldPose or collisions.
++        a.drive.runChassisSpeeds(
++                ChassisSpeeds.fromFieldRelativeSpeeds(
++                        new ChassisSpeeds(v.getX(), v.getY(), 3.0 * headingError), p.getRotation()),
++                new Translation2d(), false, false);
++        debugFlat.addAll(List.of(goal.getX(), goal.getY(), target.getX(), target.getY(), speed));
++    }
++
++    /**
++     * maple-sim 0.4.0-beta has ONE static SimulatedBattery for the whole arena, and each
++     * SwerveModuleSimulation registers its motors' current with it. Our TalonFX sim supply voltage
++     * is SimulatedBattery.getBatteryVoltage(), so five other robots would brown out OUR robot. No
++     * public API removes an appliance, so remove the entries the actors just added by reflection
++     * (verified against 0.4.0-beta's private static field "electricalAppliances"). If that fails,
++     * warn and leave the battery shared.
++     */
++    private static void detachFromOurBattery(int before) {
++        List<?> list = batteryAppliances();
++        if (list == null || before < 0) {
++            DriverStation.reportWarning(
++                    "[SimRobots] could not detach other robots from the simulated battery; "
++                            + "our robot's voltage includes their current draw", false);
++            return;
++        }
++        while (list.size() > before) {
++            list.remove(list.size() - 1);
++        }
++    }
++
++    private static List<?> batteryAppliances() {
++        try {
++            java.lang.reflect.Field f = org.ironmaple.simulation.motorsims.SimulatedBattery.class
++                    .getDeclaredField("electricalAppliances");
++            f.setAccessible(true);
++            return (List<?>) f.get(null);
++        } catch (ReflectiveOperationException | RuntimeException e) {
++            return null;
++        }
++    }
++
++    private Translation2d pickFuel(Translation2d from, Pose3d[] fuel) {
++        if (fuel.length == 0) {
++            return null;
++        }
++        List<Translation2d> nearest = new ArrayList<>();
++        for (Pose3d f : fuel) {
++            Translation2d t = f.toPose2d().getTranslation();
++            // Skip FUEL outside the field or inside structures (e.g. in the outposts).
++            if (f.getZ() < 0.2 && (nav == null || nav.isFree(t))) {
++                nearest.add(t);
++            }
++        }
++        if (nearest.isEmpty()) {
++            return null;
++        }
++        nearest.sort((u, w) -> Double.compare(u.getDistance(from), w.getDistance(from)));
++        return nearest.get(random.nextInt(Math.min(3, nearest.size())));
++    }
++
++    private void configure(String text) {
++        for (Actor a : actors) {
++            a.active = false;
++            a.drive.setSimulationWorldPose(a.bench);
++            a.drive.resetOdometry(a.bench);
++        }
++        String spec = text.isBlank() ? DEFAULT_CONFIG : text;
++        try {
++            JsonNode root = json.readTree(spec);
++            random = new Random(root.path("seed").asLong(0));
++            int i = 0;
++            for (JsonNode n : root.path("actors")) {
++                if (i >= actors.size()) {
++                    break;
++                }
++                Actor a = actors.get(i++);
++                a.active = true;
++                a.partner = "partner".equals(n.path("role").asText("opponent"));
++                a.behavior = n.path("behavior").asText("parked");
++                JsonNode s = n.path("start");
++                a.start = new Pose2d(s.path(0).asDouble(), s.path(1).asDouble(), new Rotation2d(s.path(2).asDouble()));
++                a.speedMps = n.path("speed").asDouble(2.5);
++                a.standoffM = n.path("standoff").asDouble(1.2);
++                a.waypoints = new ArrayList<>();
++                for (JsonNode w : n.path("waypoints")) {
++                    a.waypoints.add(new Translation2d(w.path(0).asDouble(), w.path(1).asDouble()));
++                }
++                a.waypointIndex = 0;
++                a.chaseTarget = null;
++                a.steerPoint = null;
++                a.drive.setSimulationWorldPose(a.start);
++                a.drive.resetOdometry(a.start);
++            }
++            applied.set(spec);
++        } catch (Exception e) {
++            DriverStation.reportWarning("Sim/Actors/Config is not valid JSON: " + e.getMessage(), false);
++            applied.set("error: " + e.getMessage());
++        }
++    }
++
++    /** 2 partners and 3 opponents; positions are illustrative, in the blue-origin field frame. */
++    static final String DEFAULT_CONFIG = "{\"seed\": 1, \"actors\": ["
++            + "{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [2.0, 2.2, 0],"
++            + " \"waypoints\": [[2.0, 2.2], [7.5, 2.2], [7.5, 6.0], [2.0, 6.0]], \"speed\": 2.0},"
++            + "{\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [2.0, 6.5, 0], \"speed\": 2.0},"
++            + "{\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [14.5, 6.5, 3.14], \"speed\": 2.5},"
++            + "{\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10.0, 1.0, 3.14],"
++            + " \"waypoints\": [[10.0, 1.0], [10.0, 7.0]], \"speed\": 2.5},"
++            + "{\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9.0, 4.0, 3.14], \"speed\": 2.0}"
++            + "]}";
++}
+diff --git a/src/main/java/frc/robot/sim/SimVision.java b/src/main/java/frc/robot/sim/SimVision.java
+new file mode 100644
+index 0000000..a3be051
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimVision.java
+@@ -0,0 +1,52 @@
++package frc.robot.sim;
++
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import frc.robot.constants.Constants;
++import org.photonvision.PhotonCamera;
++import org.photonvision.simulation.PhotonCameraSim;
++import org.photonvision.simulation.SimCameraProperties;
++import org.photonvision.simulation.VisionSystemSim;
++
++/**
++ * PhotonVision simulation for the team's two AprilTag cameras (SIMULATION ONLY).
++ *
++ * <p>Uses the exact camera names and ROBOT_TO_CAM transforms from {@link Constants.Vision}, so the
++ * team's unchanged VisionSubsystem reads simulated results from the same NetworkTables topics it
++ * reads on the robot. It is fed the GROUND-TRUTH physics pose, never the estimated pose: the
++ * team's estimator must correct odometry drift from these results the way it does on a field.
++ */
++final class SimVision {
++    private final VisionSystemSim system = new VisionSystemSim("main");
++
++    SimVision() {
++        system.addAprilTags(Constants.Vision.FIELD_LAYOUT_OBJECT);
++        SimCameraProperties props = properties();
++        system.addCamera(
++                new PhotonCameraSim(new PhotonCamera(Constants.Vision.APRILTAG_CAM1), props),
++                Constants.Vision.ROBOT_TO_CAM1);
++        system.addCamera(
++                new PhotonCameraSim(new PhotonCamera(Constants.Vision.APRILTAG_CAM2), props),
++                Constants.Vision.ROBOT_TO_CAM2);
++    }
++
++    /** Camera model: Arducam B0332 (OV9281), 1280x800, 70 deg HFOV, 20 FPS limit. */
++    private static SimCameraProperties properties() {
++        double fxPixels = (SimConstants.TAG_CAMERA_WIDTH_PX / 2.0)
++                / Math.tan(Math.toRadians(SimConstants.TAG_CAMERA_HFOV_DEG) / 2.0);
++        double halfDiagonalPixels = Math.hypot(
++                SimConstants.TAG_CAMERA_WIDTH_PX / 2.0, SimConstants.TAG_CAMERA_HEIGHT_PX / 2.0);
++        Rotation2d diagonalFov = Rotation2d.fromRadians(2.0 * Math.atan(halfDiagonalPixels / fxPixels));
++        return new SimCameraProperties()
++                .setCalibration(
++                        SimConstants.TAG_CAMERA_WIDTH_PX, SimConstants.TAG_CAMERA_HEIGHT_PX, diagonalFov)
++                .setCalibError(SimConstants.TAG_CALIB_ERROR_AVG_PX, SimConstants.TAG_CALIB_ERROR_STD_PX)
++                .setFPS(SimConstants.TAG_CAMERA_FPS)
++                .setAvgLatencyMs(SimConstants.TAG_LATENCY_AVG_MS)
++                .setLatencyStdDevMs(SimConstants.TAG_LATENCY_STD_MS);
++    }
++
++    void update(Pose2d truePose) {
++        system.update(truePose);
++    }
++}
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+index dbc5a70..b30485b 100644
+--- a/src/main/java/frc/robot/sim/SimWorld.java
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -44,6 +44,8 @@ public final class SimWorld {
+     private final IntegerArrayPublisher score;
+     private final BooleanPublisher intakeRunning;
+     private final BooleanSubscriber intakeAlwaysOn;
++    private final SimVision vision;
++    private final SimRobots robots;
+     private long collected = 0;
+     private int lastInHopper = 0;
+ 
+@@ -53,9 +55,11 @@ public final class SimWorld {
+      */
+     public static synchronized void installArena() {
+         if (arena == null) {
+-            // true (the default): the BUMPs and TRENCH supports are solid obstacles. maple-sim
+-            // is 2D, so the robot cannot drive over a BUMP in simulation.
+-            arena = new Arena2026Rebuilt(true);
++            // false: only the HUB itself is solid. With true (maple-sim's default) each HUB gets
++            // a 47 in x 217 in wall covering both BUMPs, but the team's navgrid marks the BUMPs
++            // drivable, so PathPlanner and the scripted robots would route into a wall.
++            // Limit: maple-sim is 2D, so a BUMP here is flat floor (no ramp, no slowdown).
++            arena = new Arena2026Rebuilt(false);
+             SimulatedArena.overrideInstance(arena);
+         }
+     }
+@@ -113,6 +117,9 @@ public final class SimWorld {
+         var always = sim.getBooleanTopic("IntakeAlwaysOn");
+         always.publish().set(false);
+         intakeAlwaysOn = always.subscribe(false);
++
++        vision = new SimVision();
++        robots = new SimRobots(arena, sim);
+     }
+ 
+     private void update() {
+@@ -130,8 +137,12 @@ public final class SimWorld {
+         }
+         lastInHopper = inHopper;
+ 
+-        truePose.set(drive.getSimulatedDriveTrainPose());
++        Pose2d ground = drive.getSimulatedDriveTrainPose();
++        truePose.set(ground);
++        // PhotonVision sees the field from where the robot REALLY is.
++        vision.update(ground);
+         Pose3d[] pieces = arena.getGamePiecesArrayByType("Fuel");
++        robots.update(ground, pieces, 0.02);
+         double[] flat = new double[pieces.length * 3];
+         for (int i = 0; i < pieces.length; i++) {
+             flat[3 * i] = pieces[i].getX();
+-- 
+2.43.0
+

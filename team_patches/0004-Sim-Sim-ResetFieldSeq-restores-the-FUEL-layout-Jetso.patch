@@ -1,0 +1,90 @@
+From c127bc4b2d03dae93630c2cb280b4c265d1c3620 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Sat, 12 Dec 2026 02:18:07 +0000
+Subject: [PATCH 4/4] Sim: Sim/ResetFieldSeq restores the FUEL layout;
+ JetsonDrive state shows FOLLOWING on each new goal
+
+- SimWorld (simulation only): each change of Sim/ResetFieldSeq calls
+  arena.resetFieldForAuto(), empties the simulated hopper and zeroes the
+  collected count, so scenario runs start from the standard layout.
+- JetsonDrive: JetsonDrive/State went to ARRIVED after the first goal and
+  never went back while later goals were followed. It is now set to
+  FOLLOWING whenever a new goal starts. Dashboard label only.
+---
+ .../robot/commands/autopilot/JetsonDrive.java |  1 +
+ src/main/java/frc/robot/sim/SimWorld.java     | 20 ++++++++++++++++++-
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index 8350402..2fee276 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -110,6 +110,7 @@ public final class JetsonDrive {
+                 child = autopilot.goTo(g);
+                 child.initialize();
+                 childGoal = g;
++                SmartDashboard.putString("JetsonDrive/State", "FOLLOWING");
+                 SmartDashboard.putNumberArray("JetsonDrive/ActiveGoal",
+                     new double[] {g.getX(), g.getY(), g.getRotation().getRadians()});
+             }
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+index b30485b..35c53e5 100644
+--- a/src/main/java/frc/robot/sim/SimWorld.java
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -11,6 +11,7 @@ import edu.wpi.first.networktables.BooleanSubscriber;
+ import edu.wpi.first.networktables.DoubleArrayPublisher;
+ import edu.wpi.first.networktables.IntegerArrayPublisher;
+ import edu.wpi.first.networktables.IntegerPublisher;
++import edu.wpi.first.networktables.IntegerSubscriber;
+ import edu.wpi.first.networktables.NetworkTable;
+ import edu.wpi.first.networktables.NetworkTableInstance;
+ import edu.wpi.first.networktables.StructPublisher;
+@@ -47,6 +48,10 @@ public final class SimWorld {
+     private final SimVision vision;
+     private final SimRobots robots;
+     private long collected = 0;
++    private final Set<GamePieceOnFieldSimulation> taken =
++            Collections.newSetFromMap(new IdentityHashMap<>());
++    private IntegerSubscriber resetFieldSeq;
++    private long lastResetFieldSeq = 0;
+     private int lastInHopper = 0;
+ 
+     /**
+@@ -103,7 +108,6 @@ public final class SimWorld {
+         // maple-sim 0.4.0-beta counts a piece once per contact BEGIN, and one ball can start
+         // several contacts before it is removed (seen: 60 counted, 30 removed from the field).
+         // The custom condition runs before each count, so accept each physical piece once.
+-        Set<GamePieceOnFieldSimulation> taken = Collections.newSetFromMap(new IdentityHashMap<>());
+         intake.setCustomIntakeCondition(taken::add);
+         intake.register(arena);
+ 
+@@ -117,12 +121,26 @@ public final class SimWorld {
+         var always = sim.getBooleanTopic("IntakeAlwaysOn");
+         always.publish().set(false);
+         intakeAlwaysOn = always.subscribe(false);
++        // Sim/ResetFieldSeq: each change puts the standard FUEL layout back, empties the hopper
++        // and zeroes the collected count and scores, so every scenario run starts fresh.
++        var reset = sim.getIntegerTopic("ResetFieldSeq");
++        reset.publish().set(0);
++        resetFieldSeq = reset.subscribe(0);
+ 
+         vision = new SimVision();
+         robots = new SimRobots(arena, sim);
+     }
+ 
+     private void update() {
++        long seq = resetFieldSeq.get();
++        if (seq != lastResetFieldSeq) {
++            lastResetFieldSeq = seq;
++            arena.resetFieldForAuto();
++            intake.setGamePiecesCount(0);
++            taken.clear();
++            collected = 0;
++            lastInHopper = 0;
++        }
+         // The intake collects while the team's intake rollers run, or while the harness says a
+         // driver would be running it (Sim/IntakeAlwaysOn).
+         boolean run = container.m_IntakeSubsystem.isRollerEnabled() || intakeAlwaysOn.get();
+-- 
+2.43.0
+

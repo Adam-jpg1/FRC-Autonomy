@@ -1,0 +1,835 @@
+From 6dd8f4c27dc4dea6c8c5ad256a52696055ba1a2f Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Sat, 12 Dec 2026 01:38:30 +0000
+Subject: [PATCH 1/4] sim: maple-sim 0.4.0-beta physics, 2026 arena, fuel and
+ intake (simulation only)
+
+- vendordeps/maple-sim.json: local copy pinned to 0.4.0-beta. The published
+  vendordep names 0.4.0-beta-obstacles-fix, which no listed Maven repo has.
+- frc.robot.sim.MapleSimSwerveDrivetrain: maple-sim's CTRE adapter
+  (CTRE-Swerve-MapleSim @ 2b4b1e6), adapted to the 0.4.0-beta API and
+  keeping this robot's real steer gear ratio.
+- CommandSwerveDrivetrain: startSimThread() (simulation only) uses maple-sim
+  instead of CTRE's simple sim; module constants pass through
+  regulateModuleConstantsForSimulation(), which returns immediately on the
+  real robot; resetPose() also moves the physics body, only when it exists.
+- SimWorld: Arena2026Rebuilt with its standard FUEL layout, a placeholder
+  front intake (bumper width, MUST INPUT), Sim/* ground truth topics.
+  Works around maple-sim counting one ball once per contact.
+- SimHarness: Sim/Harness/* drives DriverStationSim (enable, mode,
+  alliance station, Xbox axes/buttons, reset pose) for the scenario runner.
+
+Verified in simulation: real teleop drives the physics robot; half stick
+forward through the neutral zone collected 36 FUEL (36 left the field).
+./gradlew build -x test passes; ./gradlew test fails only the 3 baseline
+tests (FieldTargetsTest, RobustShotModelTest,
+ShotEvaluatorFixtureParityTest).
+---
+ src/main/java/frc/robot/Robot.java            |  13 +-
+ .../robot/sim/MapleSimSwerveDrivetrain.java   | 277 ++++++++++++++++++
+ src/main/java/frc/robot/sim/SimConstants.java |  47 +++
+ src/main/java/frc/robot/sim/SimHarness.java   | 120 ++++++++
+ src/main/java/frc/robot/sim/SimWorld.java     | 155 ++++++++++
+ .../subsystems/CommandSwerveDrivetrain.java   |  57 +++-
+ vendordeps/maple-sim.json                     |  30 ++
+ 7 files changed, 684 insertions(+), 15 deletions(-)
+ create mode 100644 src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
+ create mode 100644 src/main/java/frc/robot/sim/SimConstants.java
+ create mode 100644 src/main/java/frc/robot/sim/SimHarness.java
+ create mode 100644 src/main/java/frc/robot/sim/SimWorld.java
+ create mode 100644 vendordeps/maple-sim.json
+
+diff --git a/src/main/java/frc/robot/Robot.java b/src/main/java/frc/robot/Robot.java
+index 2953fba..ca55b1d 100644
+--- a/src/main/java/frc/robot/Robot.java
++++ b/src/main/java/frc/robot/Robot.java
+@@ -4,6 +4,9 @@
+ 
+ package frc.robot;
+ 
++import frc.robot.sim.SimHarness;
++import frc.robot.sim.SimWorld;
++
+ import com.ctre.phoenix6.HootAutoReplay;
+ import edu.wpi.first.wpilibj.TimedRobot;
+ import edu.wpi.first.wpilibj2.command.Command;
+@@ -80,7 +83,13 @@ public class Robot extends TimedRobot {
+     public void testExit() {}
+ 
+     @Override
+-    public void simulationInit() {}
++    public void simulationInit() {
++        // jetson-sim: maple-sim field, intake and Sim/* ground truth (simulation only).
++        SimWorld.init(m_robotContainer);
++    }
+     @Override
+-    public void simulationPeriodic() {}
++    public void simulationPeriodic() {
++        SimHarness.periodic(m_robotContainer);
++        SimWorld.periodic();
++    }
+ }
+diff --git a/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java b/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
+new file mode 100644
+index 0000000..f264299
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/MapleSimSwerveDrivetrain.java
+@@ -0,0 +1,277 @@
++package frc.robot.sim;
++
++// Copyright 2021-2025 Iron Maple 5516
++// Original Source:
++// https://github.com/Shenzhen-Robotics-Alliance/maple-sim/blob/main/templates/CTRE%20Swerve%20with%20maple-sim/src/main/java/frc/robot/utils/simulation/MapleSimSwerveDrivetrain.java
++//
++// This code is licensed under MIT license (see https://mit-license.org/)
++//
++// Copied for team 7447's jetson-sim branch from
++// Shenzhen-Robotics-Alliance/CTRE-Swerve-MapleSim @ 2b4b1e6 (written for
++// maple-sim 0.3.8). Changes for maple-sim 0.4.0-beta and this robot:
++//   1. DriveTrainSimulationConfig.withSwerveModule() takes a
++//      Supplier<SwerveModuleSimulation> in 0.4.0-beta (checked with javap
++//      against maplesim-java-0.4.0-beta.jar).
++//   2. The simulated arena must exist before getInstance(): SimWorld
++//      installs Arena2026Rebuilt first.
++//   3. regulateModuleConstantForSimulation keeps the team's real steer gear
++//      ratio instead of the template's 16.0 (simulation accuracy).
++// SIMULATION ONLY: nothing here runs on the real robot.
++
++import static edu.wpi.first.units.Units.*;
++
++import com.ctre.phoenix6.configs.CANcoderConfiguration;
++import com.ctre.phoenix6.configs.Slot0Configs;
++import com.ctre.phoenix6.configs.TalonFXConfiguration;
++import com.ctre.phoenix6.hardware.CANcoder;
++import com.ctre.phoenix6.hardware.Pigeon2;
++import com.ctre.phoenix6.hardware.TalonFX;
++import com.ctre.phoenix6.signals.StaticFeedforwardSignValue;
++import com.ctre.phoenix6.sim.CANcoderSimState;
++import com.ctre.phoenix6.sim.Pigeon2SimState;
++import com.ctre.phoenix6.sim.TalonFXSimState;
++import com.ctre.phoenix6.swerve.SwerveDrivetrain;
++import com.ctre.phoenix6.swerve.SwerveModule;
++import com.ctre.phoenix6.swerve.SwerveModuleConstants;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Translation2d;
++import edu.wpi.first.math.system.plant.DCMotor;
++import edu.wpi.first.units.measure.*;
++import edu.wpi.first.wpilibj.RobotBase;
++import org.ironmaple.simulation.SimulatedArena;
++import org.ironmaple.simulation.drivesims.COTS;
++import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
++import org.ironmaple.simulation.drivesims.SwerveModuleSimulation;
++import org.ironmaple.simulation.drivesims.configs.DriveTrainSimulationConfig;
++import org.ironmaple.simulation.drivesims.configs.SwerveModuleSimulationConfig;
++import org.ironmaple.simulation.motorsims.SimulatedBattery;
++import org.ironmaple.simulation.motorsims.SimulatedMotorController;
++
++/**
++ *
++ *
++ * <h2>Injects Maple-Sim simulation data into a CTRE swerve drivetrain.</h2>
++ *
++ * <p>This class retrieves simulation data from Maple-Sim and injects it into the CTRE
++ * {@link com.ctre.phoenix6.swerve.SwerveDrivetrain} instance.
++ *
++ * <p>It replaces the {@link com.ctre.phoenix6.swerve.SimSwerveDrivetrain} class.
++ */
++public class MapleSimSwerveDrivetrain {
++    private final Pigeon2SimState pigeonSim;
++    private final SimSwerveModule[] simModules;
++    public final SwerveDriveSimulation mapleSimDrive;
++
++    /**
++     *
++     *
++     * <h2>Constructs a drivetrain simulation using the specified parameters.</h2>
++     *
++     * @param simPeriod the time period of the simulation
++     * @param robotMassWithBumpers the total mass of the robot, including bumpers
++     * @param bumperLengthX the length of the bumper along the X-axis (influences the collision space of the robot)
++     * @param bumperWidthY the width of the bumper along the Y-axis (influences the collision space of the robot)
++     * @param driveMotorModel the {@link DCMotor} model for the drive motor, typically <code>DCMotor.getKrakenX60Foc()
++     *     </code>
++     * @param steerMotorModel the {@link DCMotor} model for the steer motor, typically <code>DCMotor.getKrakenX60Foc()
++     *     </code>
++     * @param wheelCOF the coefficient of friction of the drive wheels
++     * @param moduleLocations the locations of the swerve modules on the robot, in the order <code>FL, FR, BL, BR</code>
++     * @param pigeon the {@link Pigeon2} IMU used in the drivetrain
++     * @param modules the {@link SwerveModule}s, typically obtained via {@link SwerveDrivetrain#getModules()}
++     * @param moduleConstants the constants for the swerve modules
++     */
++    public MapleSimSwerveDrivetrain(
++            Time simPeriod,
++            Mass robotMassWithBumpers,
++            Distance bumperLengthX,
++            Distance bumperWidthY,
++            DCMotor driveMotorModel,
++            DCMotor steerMotorModel,
++            double wheelCOF,
++            Translation2d[] moduleLocations,
++            Pigeon2 pigeon,
++            SwerveModule<TalonFX, TalonFX, CANcoder>[] modules,
++            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>...
++                    moduleConstants) {
++        this.pigeonSim = pigeon.getSimState();
++        simModules = new SimSwerveModule[moduleConstants.length];
++        DriveTrainSimulationConfig simulationConfig = DriveTrainSimulationConfig.Default()
++                .withRobotMass(robotMassWithBumpers)
++                .withBumperSize(bumperLengthX, bumperWidthY)
++                .withGyro(COTS.ofPigeon2())
++                .withCustomModuleTranslations(moduleLocations)
++                .withSwerveModule(() -> new SwerveModuleSimulation(new SwerveModuleSimulationConfig(
++                        driveMotorModel,
++                        steerMotorModel,
++                        moduleConstants[0].DriveMotorGearRatio,
++                        moduleConstants[0].SteerMotorGearRatio,
++                        Volts.of(moduleConstants[0].DriveFrictionVoltage),
++                        Volts.of(moduleConstants[0].SteerFrictionVoltage),
++                        Meters.of(moduleConstants[0].WheelRadius),
++                        KilogramSquareMeters.of(moduleConstants[0].SteerInertia),
++                        wheelCOF)));
++        mapleSimDrive = new SwerveDriveSimulation(simulationConfig, new Pose2d());
++
++        SwerveModuleSimulation[] moduleSimulations = mapleSimDrive.getModules();
++        for (int i = 0; i < this.simModules.length; i++)
++            simModules[i] = new SimSwerveModule(moduleConstants[0], moduleSimulations[i], modules[i]);
++
++        SimWorld.installArena();
++        SimulatedArena.overrideSimulationTimings(simPeriod, 1);
++        SimulatedArena.getInstance().addDriveTrainSimulation(mapleSimDrive);
++    }
++
++    /**
++     *
++     *
++     * <h2>Update the simulation.</h2>
++     *
++     * <p>Updates the Maple-Sim simulation and injects the results into the simulated CTRE devices, including motors and
++     * the IMU.
++     */
++    public void update() {
++        SimulatedArena.getInstance().simulationPeriodic();
++        pigeonSim.setRawYaw(
++                mapleSimDrive.getSimulatedDriveTrainPose().getRotation().getMeasure());
++        pigeonSim.setAngularVelocityZ(RadiansPerSecond.of(
++                mapleSimDrive.getDriveTrainSimulatedChassisSpeedsRobotRelative().omegaRadiansPerSecond));
++    }
++
++    /**
++     *
++     *
++     * <h1>Represents the simulation of a single {@link SwerveModule}.</h1>
++     */
++    protected static class SimSwerveModule {
++        public final SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
++                moduleConstant;
++        public final SwerveModuleSimulation moduleSimulation;
++
++        public SimSwerveModule(
++                SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> moduleConstant,
++                SwerveModuleSimulation moduleSimulation,
++                SwerveModule<TalonFX, TalonFX, CANcoder> module) {
++            this.moduleConstant = moduleConstant;
++            this.moduleSimulation = moduleSimulation;
++            moduleSimulation.useDriveMotorController(new TalonFXMotorControllerSim(module.getDriveMotor()));
++            moduleSimulation.useSteerMotorController(
++                    new TalonFXMotorControllerWithRemoteCanCoderSim(module.getSteerMotor(), module.getEncoder()));
++        }
++    }
++
++    // Static utils classes
++    public static class TalonFXMotorControllerSim implements SimulatedMotorController {
++        public final int id;
++
++        private final TalonFXSimState talonFXSimState;
++
++        public TalonFXMotorControllerSim(TalonFX talonFX) {
++            this.id = talonFX.getDeviceID();
++            this.talonFXSimState = talonFX.getSimState();
++        }
++
++        @Override
++        public Voltage updateControlSignal(
++                Angle mechanismAngle,
++                AngularVelocity mechanismVelocity,
++                Angle encoderAngle,
++                AngularVelocity encoderVelocity) {
++            talonFXSimState.setRawRotorPosition(encoderAngle);
++            talonFXSimState.setRotorVelocity(encoderVelocity);
++            talonFXSimState.setSupplyVoltage(SimulatedBattery.getBatteryVoltage());
++
++            return talonFXSimState.getMotorVoltageMeasure();
++        }
++    }
++
++    public static class TalonFXMotorControllerWithRemoteCanCoderSim extends TalonFXMotorControllerSim {
++        private final int encoderId;
++        private final CANcoderSimState remoteCancoderSimState;
++
++        public TalonFXMotorControllerWithRemoteCanCoderSim(TalonFX talonFX, CANcoder cancoder) {
++            super(talonFX);
++            this.remoteCancoderSimState = cancoder.getSimState();
++
++            this.encoderId = cancoder.getDeviceID();
++        }
++
++        @Override
++        public Voltage updateControlSignal(
++                Angle mechanismAngle,
++                AngularVelocity mechanismVelocity,
++                Angle encoderAngle,
++                AngularVelocity encoderVelocity) {
++            remoteCancoderSimState.setSupplyVoltage(SimulatedBattery.getBatteryVoltage());
++            remoteCancoderSimState.setRawPosition(mechanismAngle);
++            remoteCancoderSimState.setVelocity(mechanismVelocity);
++
++            return super.updateControlSignal(mechanismAngle, mechanismVelocity, encoderAngle, encoderVelocity);
++        }
++    }
++
++    /**
++     *
++     *
++     * <h2>Regulates all {@link SwerveModuleConstants} for a drivetrain simulation.</h2>
++     *
++     * <p>This method processes an array of {@link SwerveModuleConstants} to apply necessary adjustments for simulation
++     * purposes, ensuring compatibility and avoiding known bugs.
++     *
++     * @see #regulateModuleConstantForSimulation(SwerveModuleConstants)
++     */
++    public static SwerveModuleConstants<?, ?, ?>[] regulateModuleConstantsForSimulation(
++            SwerveModuleConstants<?, ?, ?>[] moduleConstants) {
++        for (SwerveModuleConstants<?, ?, ?> moduleConstant : moduleConstants)
++            regulateModuleConstantForSimulation(moduleConstant);
++
++        return moduleConstants;
++    }
++
++    /**
++     *
++     *
++     * <h2>Regulates the {@link SwerveModuleConstants} for a single module.</h2>
++     *
++     * <p>This method applies specific adjustments to the {@link SwerveModuleConstants} for simulation purposes. These
++     * changes have no effect on real robot operations and address known simulation bugs:
++     *
++     * <ul>
++     *   <li><strong>Inverted Drive Motors:</strong> Prevents drive PID issues caused by inverted configurations.
++     *   <li><strong>Non-zero CanCoder Offsets:</strong> Fixes potential module state optimization issues.
++     *   <li><strong>Steer Motor PID:</strong> Adjusts PID values tuned for real robots to improve simulation
++     *       performance.
++     * </ul>
++     *
++     * <h4>Note:This function is skipped when running on a real robot, ensuring no impact on constants used on real
++     * robot hardware.</h4>
++     */
++    private static void regulateModuleConstantForSimulation(SwerveModuleConstants<?, ?, ?> moduleConstants) {
++        // Skip regulation if running on a real robot
++        if (RobotBase.isReal()) return;
++
++        // Apply simulation-specific adjustments to module constants
++        moduleConstants
++                // Disable encoder offsets
++                .withEncoderOffset(0)
++                // Disable motor inversions for drive and steer motors
++                .withDriveMotorInverted(false)
++                .withSteerMotorInverted(false)
++                // Disable CanCoder inversion
++                .withEncoderInverted(false)
++                // Adjust steer motor PID gains for simulation
++                .withSteerMotorGains(new Slot0Configs()
++                        .withKP(70)
++                        .withKI(0)
++                        .withKD(4.5)
++                        .withKS(0)
++                        .withKV(1.91)
++                        .withKA(0)
++                        .withStaticFeedforwardSign(StaticFeedforwardSignValue.UseClosedLoopSign))
++                // Adjust friction voltages
++                .withDriveFrictionVoltage(Volts.of(0.1))
++                .withSteerFrictionVoltage(Volts.of(0.05))
++                // Adjust steer inertia
++                .withSteerInertia(KilogramSquareMeters.of(0.05));
++    }
++}
+diff --git a/src/main/java/frc/robot/sim/SimConstants.java b/src/main/java/frc/robot/sim/SimConstants.java
+new file mode 100644
+index 0000000..5d4e7f7
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimConstants.java
+@@ -0,0 +1,47 @@
++package frc.robot.sim;
++
++import static edu.wpi.first.units.Units.*;
++
++import edu.wpi.first.math.system.plant.DCMotor;
++import edu.wpi.first.units.measure.Distance;
++import edu.wpi.first.units.measure.Mass;
++
++/**
++ * Physical values used ONLY by the desktop simulation (jetson-sim branch).
++ *
++ * <p>Confirmed values name their source in the team's own files. Values marked MUST INPUT are
++ * placeholders so the simulation can run; measure them on the robot before trusting results that
++ * depend on them. Nothing in this class is read on the real robot.
++ */
++public final class SimConstants {
++    private SimConstants() {}
++
++    // -- Drivetrain (deploy/pathplanner/settings.json, constants/TunerConstants.java) --------
++    /** settings.json robotMass. */
++    public static final Mass ROBOT_MASS_WITH_BUMPERS = Kilograms.of(63.5);
++    /** settings.json robotLength (front-back, X). */
++    public static final Distance BUMPER_LENGTH_X = Meters.of(0.86);
++    /** settings.json robotWidth (side-side, Y). */
++    public static final Distance BUMPER_WIDTH_Y = Meters.of(0.84);
++    /** settings.json wheelCOF. */
++    public static final double WHEEL_COF = 1.2;
++    /** Kraken X60 drive motors (Round 2 task, confirmed). */
++    public static final DCMotor DRIVE_MOTOR = DCMotor.getKrakenX60(1);
++    /**
++     * MUST INPUT: TunerConstants only says the steer motor is a TalonFX. Assumed to be a Kraken
++     * X60 like the drive motors. Steer dynamics barely affect path following in simulation.
++     */
++    public static final DCMotor STEER_MOTOR = DCMotor.getKrakenX60(1);
++
++    // -- Intake -------------------------------------------------------------------------------
++    /**
++     * MUST INPUT (Round 2 answer 4): placeholder intake, front-mounted, inside the frame, as wide
++     * as the bumpers. Replace with the measured intake width and extension.
++     */
++    public static final Distance INTAKE_WIDTH = BUMPER_WIDTH_Y;
++    /**
++     * MUST INPUT: how much FUEL the robot holds. Placeholder large enough that a simulated run is
++     * not limited by it; the real hopper capacity will be lower.
++     */
++    public static final int INTAKE_CAPACITY = 60;
++}
+diff --git a/src/main/java/frc/robot/sim/SimHarness.java b/src/main/java/frc/robot/sim/SimHarness.java
+new file mode 100644
+index 0000000..8f10930
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimHarness.java
+@@ -0,0 +1,120 @@
++package frc.robot.sim;
++
++import edu.wpi.first.hal.AllianceStationID;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import edu.wpi.first.networktables.BooleanSubscriber;
++import edu.wpi.first.networktables.DoubleArraySubscriber;
++import edu.wpi.first.networktables.IntegerPublisher;
++import edu.wpi.first.networktables.IntegerSubscriber;
++import edu.wpi.first.networktables.NetworkTable;
++import edu.wpi.first.networktables.NetworkTableInstance;
++import edu.wpi.first.networktables.StringSubscriber;
++import edu.wpi.first.wpilibj.RobotBase;
++import edu.wpi.first.wpilibj.simulation.DriverStationSim;
++import frc.robot.RobotContainer;
++
++/**
++ * Lets the scenario runner drive the Driver Station from NetworkTables (SIMULATION ONLY).
++ *
++ * <p>Nothing happens until the runner sets {@code Sim/Harness/Active}; until then the WPILib
++ * simulation GUI keeps control. While active, every robot loop copies these topics into {@link
++ * DriverStationSim}:
++ *
++ * <ul>
++ *   <li>{@code Sim/Harness/Enabled} (boolean) and {@code Sim/Harness/Mode} ("teleop", "auto",
++ *       "test")
++ *   <li>{@code Sim/Harness/Station} ("Blue1" ... "Red3")
++ *   <li>{@code Sim/Harness/Axes} (double[6], Xbox controller on port 0) and {@code
++ *       Sim/Harness/Buttons} (bitmask, button 1 = bit 0)
++ *   <li>{@code Sim/Harness/ResetPose} ([x, y, heading rad], blue-origin field frame): applied
++ *       through the drivetrain's own resetPose() whenever {@code Sim/Harness/ResetSeq} changes, so
++ *       the physics body and the pose estimate move together, like a real robot placed on the
++ *       field and seeded by an auto.
++ * </ul>
++ *
++ * The robot code reads the controller exactly as it reads the real one, so teleop runs unchanged.
++ * {@code Sim/Harness/Applied} counts the loops the harness applied, so the runner can wait for it.
++ */
++public final class SimHarness {
++    private static SimHarness instance;
++
++    private final BooleanSubscriber active;
++    private final BooleanSubscriber enabled;
++    private final StringSubscriber mode;
++    private final StringSubscriber station;
++    private final DoubleArraySubscriber axes;
++    private final IntegerSubscriber buttons;
++    private final IntegerPublisher applied;
++    private final DoubleArraySubscriber resetPose;
++    private final IntegerSubscriber resetSeq;
++    private final RobotContainer container;
++    private long appliedCount = 0;
++    private long lastResetSeq = 0;
++
++    public static void periodic(RobotContainer container) {
++        if (RobotBase.isReal()) {
++            return;
++        }
++        if (instance == null) {
++            instance = new SimHarness(container);
++        }
++        instance.apply();
++    }
++
++    private SimHarness(RobotContainer container) {
++        this.container = container;
++        NetworkTable t = NetworkTableInstance.getDefault().getTable("Sim").getSubTable("Harness");
++        active = t.getBooleanTopic("Active").subscribe(false);
++        enabled = t.getBooleanTopic("Enabled").subscribe(false);
++        mode = t.getStringTopic("Mode").subscribe("teleop");
++        station = t.getStringTopic("Station").subscribe("Blue1");
++        axes = t.getDoubleArrayTopic("Axes").subscribe(new double[6]);
++        buttons = t.getIntegerTopic("Buttons").subscribe(0);
++        applied = t.getIntegerTopic("Applied").publish();
++        resetPose = t.getDoubleArrayTopic("ResetPose").subscribe(new double[0]);
++        resetSeq = t.getIntegerTopic("ResetSeq").subscribe(0);
++    }
++
++    private void apply() {
++        if (!active.get()) {
++            return;
++        }
++        long seq = resetSeq.get();
++        double[] p = resetPose.get();
++        if (seq != lastResetSeq && p.length == 3) {
++            lastResetSeq = seq;
++            container.drivetrain.resetPose(new Pose2d(p[0], p[1], new Rotation2d(p[2])));
++        }
++        DriverStationSim.setDsAttached(true);
++        DriverStationSim.setAllianceStationId(stationId(station.get()));
++        String m = mode.get();
++        DriverStationSim.setAutonomous("auto".equals(m));
++        DriverStationSim.setTest("test".equals(m));
++        DriverStationSim.setEnabled(enabled.get());
++
++        double[] a = axes.get();
++        DriverStationSim.setJoystickAxisCount(0, 6);
++        for (int i = 0; i < 6; i++) {
++            DriverStationSim.setJoystickAxis(0, i, i < a.length ? a[i] : 0.0);
++        }
++        DriverStationSim.setJoystickButtonCount(0, 10);
++        DriverStationSim.setJoystickButtons(0, (int) buttons.get());
++        DriverStationSim.setJoystickPOVCount(0, 1);
++        DriverStationSim.setJoystickPOV(0, 0, -1);
++        DriverStationSim.setJoystickIsXbox(0, true);
++        DriverStationSim.notifyNewData();
++        applied.set(++appliedCount);
++    }
++
++    private static AllianceStationID stationId(String name) {
++        switch (name) {
++            case "Blue2": return AllianceStationID.Blue2;
++            case "Blue3": return AllianceStationID.Blue3;
++            case "Red1": return AllianceStationID.Red1;
++            case "Red2": return AllianceStationID.Red2;
++            case "Red3": return AllianceStationID.Red3;
++            default: return AllianceStationID.Blue1;
++        }
++    }
++}
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+new file mode 100644
+index 0000000..dbc5a70
+--- /dev/null
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -0,0 +1,155 @@
++package frc.robot.sim;
++
++import java.util.Collections;
++import java.util.IdentityHashMap;
++import java.util.Set;
++
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Pose3d;
++import edu.wpi.first.networktables.BooleanPublisher;
++import edu.wpi.first.networktables.BooleanSubscriber;
++import edu.wpi.first.networktables.DoubleArrayPublisher;
++import edu.wpi.first.networktables.IntegerArrayPublisher;
++import edu.wpi.first.networktables.IntegerPublisher;
++import edu.wpi.first.networktables.NetworkTable;
++import edu.wpi.first.networktables.NetworkTableInstance;
++import edu.wpi.first.networktables.StructPublisher;
++import edu.wpi.first.wpilibj.DriverStation.Alliance;
++import edu.wpi.first.wpilibj.RobotBase;
++import frc.robot.RobotContainer;
++import org.ironmaple.simulation.IntakeSimulation;
++import org.ironmaple.simulation.SimulatedArena;
++import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
++import org.ironmaple.simulation.gamepieces.GamePieceOnFieldSimulation;
++import org.ironmaple.simulation.seasonspecific.rebuilt2026.Arena2026Rebuilt;
++
++/**
++ * The simulated field around the team's robot code (jetson-sim branch, SIMULATION ONLY).
++ *
++ * <p>Owns the maple-sim 2026 REBUILT arena, the placeholder intake, and the {@code Sim/*}
++ * ground-truth topics. Ground truth is for the simulation harness and the Jetson's simulated
++ * camera only; the robot code never reads it.
++ */
++public final class SimWorld {
++    private static Arena2026Rebuilt arena;
++    private static SimWorld instance;
++
++    private final RobotContainer container;
++    private final SwerveDriveSimulation drive;
++    private final IntakeSimulation intake;
++    private final StructPublisher<Pose2d> truePose;
++    private final DoubleArrayPublisher fuel;
++    private final IntegerPublisher fuelCollected;
++    private final IntegerPublisher fuelInHopper;
++    private final IntegerArrayPublisher score;
++    private final BooleanPublisher intakeRunning;
++    private final BooleanSubscriber intakeAlwaysOn;
++    private long collected = 0;
++    private int lastInHopper = 0;
++
++    /**
++     * Installs the 2026 REBUILT arena as maple-sim's arena. Must run before anything calls
++     * {@link SimulatedArena#getInstance()} (which throws if no arena was installed).
++     */
++    public static synchronized void installArena() {
++        if (arena == null) {
++            // true (the default): the BUMPs and TRENCH supports are solid obstacles. maple-sim
++            // is 2D, so the robot cannot drive over a BUMP in simulation.
++            arena = new Arena2026Rebuilt(true);
++            SimulatedArena.overrideInstance(arena);
++        }
++    }
++
++    /** Called once from Robot.simulationInit(). Does nothing on the real robot. */
++    public static void init(RobotContainer container) {
++        if (RobotBase.isReal() || instance != null) {
++            return;
++        }
++        SwerveDriveSimulation drive = container.drivetrain.getMapleSimDrive();
++        if (drive == null) {
++            return;
++        }
++        instance = new SimWorld(container, drive);
++    }
++
++    /** Called from Robot.simulationPeriodic(). */
++    public static void periodic() {
++        if (instance != null) {
++            instance.update();
++        }
++    }
++
++    public static SimWorld get() {
++        return instance;
++    }
++
++    private SimWorld(RobotContainer container, SwerveDriveSimulation drive) {
++        installArena();
++        this.container = container;
++        this.drive = drive;
++        // Standard FUEL layout for the start of a match.
++        arena.resetFieldForAuto();
++
++        intake = IntakeSimulation.InTheFrameIntake(
++                "Fuel",
++                drive,
++                SimConstants.INTAKE_WIDTH,
++                IntakeSimulation.IntakeSide.FRONT,
++                SimConstants.INTAKE_CAPACITY);
++        // maple-sim 0.4.0-beta counts a piece once per contact BEGIN, and one ball can start
++        // several contacts before it is removed (seen: 60 counted, 30 removed from the field).
++        // The custom condition runs before each count, so accept each physical piece once.
++        Set<GamePieceOnFieldSimulation> taken = Collections.newSetFromMap(new IdentityHashMap<>());
++        intake.setCustomIntakeCondition(taken::add);
++        intake.register(arena);
++
++        NetworkTable sim = NetworkTableInstance.getDefault().getTable("Sim");
++        truePose = sim.getStructTopic("TruePose", Pose2d.struct).publish();
++        fuel = sim.getDoubleArrayTopic("Fuel").publish();
++        fuelCollected = sim.getIntegerTopic("FuelCollected").publish();
++        fuelInHopper = sim.getIntegerTopic("FuelInHopper").publish();
++        score = sim.getIntegerArrayTopic("Score").publish();
++        intakeRunning = sim.getBooleanTopic("IntakeRunning").publish();
++        var always = sim.getBooleanTopic("IntakeAlwaysOn");
++        always.publish().set(false);
++        intakeAlwaysOn = always.subscribe(false);
++    }
++
++    private void update() {
++        // The intake collects while the team's intake rollers run, or while the harness says a
++        // driver would be running it (Sim/IntakeAlwaysOn).
++        boolean run = container.m_IntakeSubsystem.isRollerEnabled() || intakeAlwaysOn.get();
++        if (run && !intake.isRunning()) {
++            intake.startIntake();
++        } else if (!run && intake.isRunning()) {
++            intake.stopIntake();
++        }
++        int inHopper = intake.getGamePiecesAmount();
++        if (inHopper > lastInHopper) {
++            collected += inHopper - lastInHopper;
++        }
++        lastInHopper = inHopper;
++
++        truePose.set(drive.getSimulatedDriveTrainPose());
++        Pose3d[] pieces = arena.getGamePiecesArrayByType("Fuel");
++        double[] flat = new double[pieces.length * 3];
++        for (int i = 0; i < pieces.length; i++) {
++            flat[3 * i] = pieces[i].getX();
++            flat[3 * i + 1] = pieces[i].getY();
++            flat[3 * i + 2] = pieces[i].getZ();
++        }
++        fuel.set(flat);
++        fuelCollected.set(collected);
++        fuelInHopper.set(inHopper);
++        score.set(new long[] {arena.getScore(Alliance.Blue), arena.getScore(Alliance.Red)});
++        intakeRunning.set(intake.isRunning());
++    }
++
++    public SwerveDriveSimulation drive() {
++        return drive;
++    }
++
++    public long fuelCollected() {
++        return collected;
++    }
++}
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index 06c2277..fb85255 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -25,7 +25,12 @@ import edu.wpi.first.wpilibj2.command.Command;
+ import edu.wpi.first.wpilibj2.command.Subsystem;
+ import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
+ 
++import frc.robot.constants.TunerConstants;
+ import frc.robot.constants.TunerConstants.TunerSwerveDrivetrain;
++import frc.robot.sim.MapleSimSwerveDrivetrain;
++import frc.robot.sim.SimConstants;
++import org.ironmaple.simulation.drivesims.SwerveDriveSimulation;
++import edu.wpi.first.wpilibj.Timer;
+ import frc.robot.constants.Constants;
+ import frc.robot.util.sotm.ShotMotionEstimator;
+ 
+@@ -132,7 +137,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         SwerveDrivetrainConstants drivetrainConstants,
+         SwerveModuleConstants<?, ?, ?>... modules
+     ) {
+-        super(drivetrainConstants, modules);
++        super(drivetrainConstants, MapleSimSwerveDrivetrain.regulateModuleConstantsForSimulation(modules));
+         if (Utils.isSimulation()) {
+             startSimThread();
+         }
+@@ -156,7 +161,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         double odometryUpdateFrequency,
+         SwerveModuleConstants<?, ?, ?>... modules
+     ) {
+-        super(drivetrainConstants, odometryUpdateFrequency, modules);
++        super(drivetrainConstants, odometryUpdateFrequency, MapleSimSwerveDrivetrain.regulateModuleConstantsForSimulation(modules));
+         if (Utils.isSimulation()) {
+             startSimThread();
+         }
+@@ -188,7 +193,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         Matrix<N3, N1> visionStandardDeviation,
+         SwerveModuleConstants<?, ?, ?>... modules
+     ) {
+-        super(drivetrainConstants, odometryUpdateFrequency, odometryStandardDeviation, visionStandardDeviation, modules);
++        super(drivetrainConstants, odometryUpdateFrequency, odometryStandardDeviation, visionStandardDeviation, MapleSimSwerveDrivetrain.regulateModuleConstantsForSimulation(modules));
+         if (Utils.isSimulation()) {
+             startSimThread();
+         }
+@@ -250,21 +255,47 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         }
+     }
+ 
+-    private void startSimThread() {
+-        m_lastSimTime = Utils.getCurrentTimeSeconds();
++    /* jetson-sim: maple-sim physics replaces CTRE's simple simulation (simulation only). */
++    private MapleSimSwerveDrivetrain mapleSimSwerveDrivetrain = null;
+ 
++    private void startSimThread() {
++        mapleSimSwerveDrivetrain = new MapleSimSwerveDrivetrain(
++            Seconds.of(kSimLoopPeriod),
++            SimConstants.ROBOT_MASS_WITH_BUMPERS,
++            SimConstants.BUMPER_LENGTH_X,
++            SimConstants.BUMPER_WIDTH_Y,
++            SimConstants.DRIVE_MOTOR,
++            SimConstants.STEER_MOTOR,
++            SimConstants.WHEEL_COF,
++            getModuleLocations(),
++            getPigeon2(),
++            getModules(),
++            TunerConstants.FrontLeft,
++            TunerConstants.FrontRight,
++            TunerConstants.BackLeft,
++            TunerConstants.BackRight
++        );
+         /* Run simulation at a faster rate so PID gains behave more reasonably */
+-        m_simNotifier = new Notifier(() -> {
+-            final double currentTime = Utils.getCurrentTimeSeconds();
+-            double deltaTime = currentTime - m_lastSimTime;
+-            m_lastSimTime = currentTime;
+-
+-            /* use the measured time delta, get battery voltage from WPILib */
+-            updateSimState(deltaTime, RobotController.getBatteryVoltage());
+-        });
++        m_simNotifier = new Notifier(mapleSimSwerveDrivetrain::update);
+         m_simNotifier.startPeriodic(kSimLoopPeriod);
+     }
+ 
++    /** The maple-sim drivetrain body, or null on the real robot. */
++    public SwerveDriveSimulation getMapleSimDrive() {
++        return mapleSimSwerveDrivetrain == null ? null : mapleSimSwerveDrivetrain.mapleSimDrive;
++    }
++
++    @Override
++    public void resetPose(Pose2d pose) {
++        if (mapleSimSwerveDrivetrain != null) {
++            /* Simulation only: move the physics body too, then let the gyro catch up so the
++             * odometry does not see the jump as a rotation. Never runs on the real robot. */
++            mapleSimSwerveDrivetrain.mapleSimDrive.setSimulationWorldPose(pose);
++            Timer.delay(0.1);
++        }
++        super.resetPose(pose);
++    }
++
+     /**
+      * Adds a vision measurement to the Kalman Filter. This will correct the odometry pose estimate
+      * while still accounting for measurement noise.
+diff --git a/vendordeps/maple-sim.json b/vendordeps/maple-sim.json
+new file mode 100644
+index 0000000..c1a71c5
+--- /dev/null
++++ b/vendordeps/maple-sim.json
+@@ -0,0 +1,30 @@
++{
++    "fileName": "maple-sim.json",
++    "name": "maplesim",
++    "version": "0.4.0-beta",
++    "frcYear": "2026",
++    "uuid": "c39481e8-4a63-4a4c-9df6-48d91e4da37b",
++    "mavenUrls": [
++        "https://shenzhen-robotics-alliance.github.io/maple-sim/vendordep/repos/releases",
++        "https://repo1.maven.org/maven2"
++    ],
++    "jsonUrl": "https://shenzhen-robotics-alliance.github.io/maple-sim/vendordep/maple-sim.json",
++    "javaDependencies": [
++        {
++            "groupId": "org.ironmaple",
++            "artifactId": "maplesim-java",
++            "version": "0.4.0-beta"
++        },
++        {
++            "groupId": "org.dyn4j",
++            "artifactId": "dyn4j",
++            "version": "5.0.2"
++        }
++    ],
++    "jniDependencies": [
++
++    ],
++    "cppDependencies": [
++
++    ]
++}
+-- 
+2.43.0
+
