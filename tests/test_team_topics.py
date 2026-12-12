@@ -80,9 +80,23 @@ class FakeTopic:
         return sub
 
 
+class _TopicDict(dict):
+    """Real ntcore names topics absolutely ("/DriveState/Pose"); tests may
+    look them up with or without the slash."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__("/" + key.lstrip("/"), value)
+
+    def __getitem__(self, key):
+        return super().__getitem__("/" + key.lstrip("/"))
+
+    def __contains__(self, key):
+        return super().__contains__("/" + str(key).lstrip("/"))
+
+
 class FakeInstance:
     def __init__(self):
-        self.subs = {}
+        self.subs = _TopicDict()
 
     def getRawTopic(self, name):
         return FakeTopic(self, name)
@@ -270,3 +284,15 @@ def test_a_pose_waits_for_the_tick_of_its_own_call():
     inst.subs["DriveState/Timestamp"].queue = [Value(1.004, 11_000_030)]
     (sample,) = reader.drain(now_mono=10.002)
     assert sample.pose.x == 1.0 and sample.speeds_robot == (2.5, 0.0, 0.0)
+
+
+def test_topic_names_are_absolute_like_the_team_tables():
+    """The team publishes through ``inst.getTable("DriveState")``, which names
+    the topic "/DriveState/Pose".  NT4 topic names are literal: subscribing
+    to "DriveState/Pose" (no slash) is a DIFFERENT topic and never receives
+    anything.  Config may be written with or without the slash."""
+    from frc_perception.nt_io import nt_topic_name
+
+    assert nt_topic_name("DriveState/Pose") == "/DriveState/Pose"
+    assert nt_topic_name("/DriveState/Pose") == "/DriveState/Pose"
+    assert nt_topic_name("Jetson/Goal") == "/Jetson/Goal"

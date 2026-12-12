@@ -35,8 +35,10 @@ class TeamPoseReader:
         self.cfg = cfg
         self.clock = clock
         options = ntcore.PubSubOptions(**self.subscribe_options(cfg))
-        self.pose_sub = instance.getRawTopic(cfg.topic_pose).subscribe(POSE2D_TYPE, b"", options)
-        self.speeds_sub = instance.getRawTopic(cfg.topic_speeds).subscribe(
+        from .nt_io import nt_topic_name
+
+        self.pose_sub = instance.getRawTopic(nt_topic_name(cfg.topic_pose)).subscribe(POSE2D_TYPE, b"", options)
+        self.speeds_sub = instance.getRawTopic(nt_topic_name(cfg.topic_speeds)).subscribe(
             CHASSIS_SPEEDS_TYPE, b"", options)
         # DriveState/Timestamp: its VALUE (CTRE's clock) is a diagnostic only
         # and never stamps a sample.  Its NT ARRIVAL TIMES are the stream's
@@ -46,7 +48,7 @@ class TeamPoseReader:
         # 2026.2.2: ten identical sets deliver one value).  It is set after
         # the pose and speeds in the same call.
         get_double = getattr(instance, "getDoubleTopic", None)
-        self.ctre_timestamp_sub = (get_double(cfg.topic_drive_timestamp).subscribe(float("nan"), options)
+        self.ctre_timestamp_sub = (get_double(nt_topic_name(cfg.topic_drive_timestamp)).subscribe(float("nan"), options)
                                    if get_double is not None else None)
         self._last_ctre_value: Optional[float] = None
         self._ticks: Deque[float] = deque(maxlen=512)

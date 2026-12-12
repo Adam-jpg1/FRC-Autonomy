@@ -166,6 +166,17 @@ class NTBackend:
         return None
 
 
+def nt_topic_name(name: str) -> str:
+    """The absolute NT4 topic name for a configured name.
+
+    Robot code publishes through ``inst.getTable("DriveState")``, which
+    names topics "/DriveState/Pose".  NT4 names are literal strings, so
+    "DriveState/Pose" without the slash is a different topic that nobody
+    publishes.  Config may be written either way.
+    """
+    return "/" + name.lstrip("/")
+
+
 #: Auxiliary tables published by v2 (all additive).
 STATUS_TABLE = "VirtualControllerStatus"
 FEEDBACK_TABLE = "VirtualControllerFeedback"

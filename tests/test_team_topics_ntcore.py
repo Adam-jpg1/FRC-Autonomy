@@ -46,9 +46,12 @@ def test_every_published_pose_arrives_with_a_monotonic_value_time(server):
     inst, port = server
     io = _client(port)
     try:
-        pose = inst.getRawTopic("DriveState/Pose").publish("struct:Pose2d")
-        speeds = inst.getRawTopic("DriveState/Speeds").publish("struct:ChassisSpeeds")
-        stamp = inst.getDoubleTopic("DriveState/Timestamp").publish()
+        # Exactly as the team's Telemetry.java: inst.getTable("DriveState")
+        # -> topics are "/DriveState/Pose" (leading slash).
+        table = inst.getTable("DriveState")
+        pose = table.getRawTopic("Pose").publish("struct:Pose2d")
+        speeds = table.getRawTopic("Speeds").publish("struct:ChassisSpeeds")
+        stamp = table.getDoubleTopic("Timestamp").publish()
         sent_at = []
         for i in range(40):  # 250 Hz, like CTRE's odometry thread (telemeterize order)
             sent_at.append(time.monotonic())
@@ -77,8 +80,9 @@ def test_a_stationary_robot_stays_fresh_although_ntcore_drops_repeats(server):
     inst, port = server
     io = _client(port)
     try:
-        pose = inst.getRawTopic("DriveState/Pose").publish("struct:Pose2d")
-        stamp = inst.getDoubleTopic("DriveState/Timestamp").publish()
+        table = inst.getTable("DriveState")
+        pose = table.getRawTopic("Pose").publish("struct:Pose2d")
+        stamp = table.getDoubleTopic("Timestamp").publish()
         for i in range(40):
             pose.set(encode_pose2d(3.0, 4.0, 0.0))  # identical every call: suppressed
             stamp.set(2000.0 + 0.004 * i)
