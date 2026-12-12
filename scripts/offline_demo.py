@@ -14,8 +14,8 @@ intake/possession sensor and the score action.  No camera, GPU, robot or
 network is used.  Nothing here shows that a real rover moves.
 
 Scenario (practice-synthetic map, profile ``rover_mono``, differential):
-two fuel targets; on the second drive to the scoring pose, a temporary
-blockage of both corridors past the crate (an explicit no-route hold), then
+two fuel targets; on the drive to the scoring pose that passes the crate, a
+temporary blockage of both corridors past the crate (an explicit no-route hold), then
 a robot that crosses the route ahead (a replan), then an odometry dropout
 while driving (pose loss).  The routine runs drive-to-staging ->
 acquire -> confirm possession -> drive to score -> score, twice.
@@ -249,7 +249,10 @@ def run(out_dir: str, seconds: float, seed: int) -> dict:
         state = routine.status.state
         plan = (app.last_snapshot.get("navigation") or {}).get("plan") if app.last_snapshot else None
         crossing_done = world.crossing is not None and t > world.crossing[0] + world.crossing[5] + 1.0
-        if state == DRIVE_TO_SCORE and runs == 2 and world.blockage_until is None and plan:
+        # The blockage is keyed to the drive to score that must pass the
+        # crate (starting west of it), whichever fuel the selector took
+        # first -- not to a fixed run number.
+        if state == DRIVE_TO_SCORE and plant.x < 3.4 and world.blockage_until is None and plan:
             # Two robots stop in BOTH corridors past the crate: for 6 s there
             # is no route at all, and the rover must hold and say why.
             world.robots["blockage_top"] = (4.0, 3.8)
@@ -261,7 +264,7 @@ def run(out_dir: str, seconds: float, seed: int) -> dict:
             world.robots.pop("blockage_top", None)
             world.robots.pop("blockage_low", None)
             world.events.append({"t": t, "event": "blockage removed"})
-        if state == DRIVE_TO_SCORE and runs == 2 and world.crossing is None and plan \
+        if state == DRIVE_TO_SCORE and world.crossing is None and plan \
                 and world.blockage_until is not None and t > world.blockage_until + 0.5 \
                 and abs(nt.published_controller.get("left_y", 0.0)) >= 0.3:
             world.plan_crossing(t, plan["path"], plant.x, plant.y, app.geometry)

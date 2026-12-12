@@ -530,6 +530,8 @@ class WorldModel:
             if state.track.track_id not in matched_ids:
                 state.track.misses += 1
             state.track.age = now - state.created
+            # Display value only: decay is recomputed from
+            # confidence_at_last_seen on every read, never compounded (H1).
             state.track.confidence = self._decayed_confidence(state.track, now)
 
         self._expire(now)
@@ -646,6 +648,7 @@ class WorldModel:
             x=observation.x_field_m,
             y=observation.y_field_m,
             confidence=observation.confidence * observation.quality,
+            confidence_at_last_seen=observation.confidence * observation.quality,
             last_seen=observation.timestamp,
             age=0.0,
             hit_count=1,
@@ -666,10 +669,12 @@ class WorldModel:
         alpha = self.cfg.position_alpha
         track.x += alpha * (observation.x_field_m - track.x)
         track.y += alpha * (observation.y_field_m - track.y)
+        decayed = self._decayed_confidence(track, observation.timestamp)
         track.last_seen = observation.timestamp
         track.hit_count += 1
         track.misses = 0
-        track.confidence = max(track.confidence, observation.confidence * observation.quality)
+        track.confidence_at_last_seen = max(decayed, observation.confidence * observation.quality)
+        track.confidence = track.confidence_at_last_seen
         track.observed_x, track.observed_y = observation.x_field_m, observation.y_field_m
         track.last_frame = (observation.camera_id, observation.frame_sequence)
         self._add_vote(track, observation)
@@ -753,7 +758,10 @@ class WorldModel:
         staleness = max(0.0, track.staleness(now))
         if expire_limit <= 0.0:
             return 0.0
-        return max(0.0, track.confidence * (1.0 - staleness / expire_limit))
+        base = track.confidence_at_last_seen
+        if base is None:
+            base = track.confidence
+        return max(0.0, base * (1.0 - staleness / expire_limit))
 
     def clear_seen_empty(self, views: Sequence[Tuple[float, float, float, float]], now: float,
                          occluded=None) -> List[int]:

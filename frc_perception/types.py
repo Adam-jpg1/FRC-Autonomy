@@ -465,7 +465,12 @@ class Track:
     y: float
     vx: float = 0.0
     vy: float = 0.0
+    #: DISPLAY value: confidence_at_last_seen decayed to the last update.
     confidence: float = 0.0
+    #: Confidence when last observed.  Decay is always computed from this
+    #: (linear in time unseen); it is never compounded (round-1 H1).
+    #: ``None`` (a Track built elsewhere) falls back to ``confidence``.
+    confidence_at_last_seen: Optional[float] = None
     #: ``time.monotonic()`` of the most recent associated observation.
     last_seen: float = 0.0
     #: Seconds since the track was created.
