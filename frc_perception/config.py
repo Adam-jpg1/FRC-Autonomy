@@ -416,6 +416,21 @@ class LocalizationConfig:
     #: A sample stamped further than this in OUR future means the ntcore
     #: clock offset is wrong; the pose is invalid until it is re-measured.
     external_pose_future_tolerance_s: float = 0.05
+    #: K6: a step between consecutive team pose samples larger than
+    #: ``max_robot_speed_mps * dt + pose_jump_tolerance_m`` is a reset
+    #: (auto-start resetPose), not motion.  6.2 m/s = the team's
+    #: kSpeedAt12Volts 4.94 m/s plus 25% (given in the Round 2 task).
+    #: The tolerance must exceed a Kalman vision step: TUNE from steps
+    #: measured in simulation and on the robot.
+    max_robot_speed_mps: float = 6.2
+    pose_jump_tolerance_m: float = 0.25
+    #: A heading step beyond ``pose_heading_jump_limit_rad +
+    #: max_robot_omega_radps * dt`` is a re-seed (seedFieldCentric).
+    #: 11.8 rad/s = Autopilot's 540 deg/s pathfinding limit
+    #: (commands/autopilot/Autopilot.java) plus the same 25% margin; the
+    #: robot's true yaw-rate limit is not measured.
+    pose_heading_jump_limit_rad: float = math.radians(20.0)
+    max_robot_omega_radps: float = math.radians(540.0) * 1.25
     odometry_table: str = "Odometry"
     key_robot_x: str = "robot_x"
     key_robot_y: str = "robot_y"

@@ -331,6 +331,9 @@ class PoseEstimator:
         self._seen_keys: Deque[Tuple[Any, ...]] = deque(maxlen=max(16, cfg.recovery_seen_frames))
         self._seen_set: set = set()
         self._last_speeds: Optional[Tuple[float, float, float]] = None
+        #: K6: the last reset detected in the team pose stream (or None).
+        self.last_discontinuity: Optional[Dict[str, Any]] = None
+        self.discontinuities = 0
         self._last_estimate = PoseEstimate(
             pose=Pose2d(), valid=False, source=LocalizationSource.NONE, timestamp=0.0,
             invalid_reason="not initialized",
@@ -395,9 +398,54 @@ class PoseEstimator:
             return  # rejected (non-finite)
         if previous is not None and sample.t < previous.rio_timestamp:
             self._on_clock_reset(sample.t)
+        elif previous is not None and self.cfg.mode == "external":
+            self._check_discontinuity(previous.pose, previous.rio_timestamp, sample, now)
         self.last_odom_time = AlignedTime(sample.t, "nt_value_time", 0.0)
         self.odom_history.add(sample.t, sample.pose)
         self._last_speeds = sample.speeds_robot
+
+    def _check_discontinuity(self, old: Pose2d, old_t: float, sample: PoseSample, now: float) -> None:
+        """K6: is this step motion, or did the team reset their pose?
+
+        Translation beyond what the robot can drive in ``dt`` is a NEW
+        ORIGIN (auto-start resetPose): field-frame tracks are meaningless
+        and get cleared.  A heading step alone is a RE-SEED of the same
+        physical robot (seedFieldCentric): tracks are rotated with the
+        frame.  Either way the history is cleared (never interpolate across
+        a reset) and the pose epoch advances, so the route is re-planned.
+        """
+        cfg = self.cfg
+        dt = max(0.0, sample.t - old_t)
+        jump_m = math.hypot(sample.pose.x - old.x, sample.pose.y - old.y)
+        jump_rad = abs(math.atan2(math.sin(sample.pose.theta - old.theta),
+                                  math.cos(sample.pose.theta - old.theta)))
+        allow_m = cfg.max_robot_speed_mps * dt + cfg.pose_jump_tolerance_m
+        allow_rad = cfg.pose_heading_jump_limit_rad + cfg.max_robot_omega_radps * dt
+        if jump_m <= allow_m and jump_rad <= allow_rad:
+            return
+        kind = "new_origin" if jump_m > allow_m else "reseed"
+        delta = se2_correction_between(sample.pose, old)
+        rec = self.recovery
+        rec.pose_epoch += 1
+        reset = {
+            "t": now, "epoch": rec.pose_epoch, "cause": "team_pose_discontinuity", "kind": kind,
+            "from": [round(old.x, 3), round(old.y, 3), round(old.theta, 4)],
+            "to": [round(sample.pose.x, 3), round(sample.pose.y, 3), round(sample.pose.theta, 4)],
+            "jump_m": jump_m, "jump_rad": jump_rad, "dt_s": dt,
+            "allow_m": allow_m, "allow_rad": allow_rad,
+            "delta": [delta.x, delta.y, delta.theta], "suspect_since": None,
+        }
+        self.last_discontinuity = reset
+        rec.last_reset = reset
+        self.discontinuities += 1
+        self.odom_history.clear()
+        logger.warning(
+            "localization: team pose %s: jumped %.2f m / %.1f deg in %.0f ms (allowed %.2f m / %.1f deg); "
+            "history cleared, tracks %s, route re-planned",
+            "NEW ORIGIN (resetPose?)" if kind == "new_origin" else "RE-SEEDED (seedFieldCentric?)",
+            jump_m, math.degrees(jump_rad), dt * 1000, allow_m, math.degrees(allow_rad),
+            "cleared" if kind == "new_origin" else "rotated with the frame",
+        )
 
     def _on_clock_reset(self, rio_timestamp: float) -> None:
         """The RIO clock went backwards (robot code restarted).

@@ -653,16 +653,23 @@ class PerceptionApp:
         return held
 
     def _on_pose_epoch(self, pose_estimate, now: float) -> None:
-        """The estimator RESET the odometry-to-field correction (shove
-        recovery).  Everything placed in the old frame is moved or dropped,
+        """The pose frame was reset: shove recovery replaced the
+        odometry-to-field correction, or (K6, external mode) the team reset
+        their pose.  Everything placed in the old frame is moved or dropped,
         and the route is re-planned from scratch."""
         epoch = getattr(pose_estimate, "pose_epoch", 0)
         if epoch == self._pose_epoch:
             return
         self._pose_epoch = epoch
         reset = dict(self.estimator.recovery.last_reset or {})
-        delta = reset.get("delta") or [0.0, 0.0, 0.0]
-        result = self.world.reproject(tuple(delta), reset.get("suspect_since"))
+        if reset.get("kind") == "new_origin":
+            # K6: the team reset their field origin (auto start): positions
+            # placed in the old frame have no meaning in the new one.
+            self.world.clear()
+            result = {"cleared": True}
+        else:
+            delta = reset.get("delta") or [0.0, 0.0, 0.0]
+            result = self.world.reproject(tuple(delta), reset.get("suspect_since"))
         if self.navigator is not None and hasattr(self.navigator, "invalidate_route"):
             self.navigator.invalidate_route("localization_reset")
         reset.update(result, cycle=self.stats.frame_counter)
