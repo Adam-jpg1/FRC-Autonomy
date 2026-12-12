@@ -24,6 +24,8 @@ from frc_perception.nt_io import NetworkTablesIO
 
 logger = logging.getLogger("nt_bridge")
 
+#: The bridge's own diagnostics table (inside the existing Perception tree).
+STATUS_TABLE = "Perception/bridge"
 #: Pose rows per datagram; 7 floats each stays far below ipc.MAX_DATAGRAM.
 BATCH = 64
 
@@ -42,6 +44,7 @@ class Bridge:
         self.forwarded_samples = 0
         self.forwarded_messages = 0
         self._last_alliance_sent: Optional[float] = None
+        self._last_status_published: Optional[float] = None
 
     def start(self) -> None:
         self.nt.connect()
@@ -93,6 +96,13 @@ class Bridge:
         }
         beat.update(self.nt.time_status())
         self.endpoint.send("heartbeat", beat)
+        if self._last_status_published is None or now - self._last_status_published >= 0.1:
+            # Diagnostics for AdvantageScope: received pose rate (K5), clock
+            # offset/drift, and whether perception is alive.
+            self.nt.publish_table(STATUS_TABLE, {
+                k: (float("nan") if v is None else v) for k, v in beat.items()
+                if isinstance(v, (bool, int, float)) or v is None})
+            self._last_status_published = now
         self.nt.flush()
 
 

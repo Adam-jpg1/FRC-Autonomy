@@ -1010,6 +1010,13 @@ class NetworkTablesConfig:
     #: timestamp``), kept for the practice rover's receiver project and the
     #: original profiles.  Off for the team's robot.
     legacy_odometry_topics: bool = False
+    #: K5: subscription options for the pose and speeds topics.  The
+    #: robot publishes at 250 Hz (CTRE odometry thread); NT's default
+    #: (0.1 s, latest value only) would deliver 10 Hz and drop the rest.
+    #: 64 slots hold 0.25 s of 250 Hz samples between drains.
+    subscribe_periodic_s: float = 0.01
+    subscribe_send_all: bool = True
+    subscribe_poll_storage: int = 64
 
     # -- How perception reaches NetworkTables --------------------------------
     #: "auto": import ntcore directly when it is available (a laptop on

@@ -182,3 +182,37 @@ def test_simulated_backend_can_play_the_team_pose_stream():
     nt.freeze_odometry = True
     time.sleep(0.01)
     assert nt.read_pose_samples() == []
+
+
+# -- K5: subscription options ---------------------------------------------------
+
+
+def test_pose_and_speeds_subscriptions_ask_for_every_value_every_10_ms():
+    reader, inst = _reader()
+    for name in ("DriveState/Pose", "DriveState/Speeds"):
+        kw = inst.subs[name].options.kw
+        # NT's default is periodic=0.1 s and latest-value-only: 10 Hz, samples lost.
+        assert kw == {"periodic": 0.01, "sendAll": True, "pollStorage": 64}
+
+
+def test_three_queued_samples_become_three_history_entries():
+    from frc_perception.config import LocalizationConfig
+    from frc_perception.localization import PoseEstimator
+
+    reader, inst = _reader()
+    inst.subs["DriveState/Pose"].queue = [
+        Value(encode_pose2d(1.0 + 0.1 * i, 2.0, 0.0), 11_000_000 + 4_000 * i) for i in range(3)]
+    est = PoseEstimator(LocalizationConfig(), None)
+    for sample in reader.drain(now_mono=10.02):
+        est.add_pose_sample(sample, now=10.02)
+    assert len(est.odom_history) == 3
+
+
+def test_received_pose_rate_is_reported():
+    reader, inst = _reader()
+    for k in range(5):
+        inst.subs["DriveState/Pose"].queue = [
+            Value(encode_pose2d(1.0, 2.0, 0.0), 11_000_000 + 4_000 * (5 * k + i)) for i in range(5)]
+        reader.drain(now_mono=10.0 + 0.02 * k)
+    # 25 samples whose value times span 96 ms -> ~250 Hz
+    assert reader.rate_hz() == pytest.approx(250.0, rel=0.05)

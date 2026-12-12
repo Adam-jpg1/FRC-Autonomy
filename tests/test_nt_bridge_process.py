@@ -77,6 +77,8 @@ def test_bridge_forwards_both_ways_end_to_end():
         assert fake.perception[0]["pose_valid"] is False
         assert fake.perception[0]["robot_x"] != fake.perception[0]["robot_x"]  # NaN restored
         assert bridge.perception_alive
+        status = dict(fake.tables)["Perception/bridge"]
+        assert status["nt_connected"] is True and "clock_offset_us" in status
 
         fake.connected = False  # roboRIO link lost: perception must see disconnected
         deadline = time.monotonic() + 1.0

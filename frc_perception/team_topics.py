@@ -16,7 +16,8 @@ time base.  ``DriveState/Timestamp`` (CTRE's clock) is NOT used for time.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional
 
 from .config import NetworkTablesConfig
 from .nt_structs import POSE2D_TYPE, CHASSIS_SPEEDS_TYPE, StructDecodeError, decode_pose2d
@@ -38,10 +39,22 @@ class TeamPoseReader:
         self.decode_errors = 0
         self.unaligned_dropped = 0
         self.samples_read = 0
+        self._recent: Deque[float] = deque(maxlen=256)
 
     @staticmethod
     def subscribe_options(cfg: NetworkTablesConfig) -> Dict[str, Any]:
-        return {}
+        """K5: NT's default is a 0.1 s update period that keeps only the
+        LATEST value, i.e. a 250 Hz stream arrives at 10 Hz.  sendAll keeps
+        every value and pollStorage bounds the queue between drains."""
+        return {"periodic": cfg.subscribe_periodic_s, "sendAll": cfg.subscribe_send_all,
+                "pollStorage": cfg.subscribe_poll_storage}
+
+    def rate_hz(self) -> Optional[float]:
+        """Received pose rate over the recent window, from value times."""
+        if len(self._recent) < 2:
+            return None
+        span = self._recent[-1] - self._recent[0]
+        return (len(self._recent) - 1) / span if span > 0 else None
 
     def drain(self, now_mono: float) -> List[PoseSample]:
         """Every pose value queued since the last call, oldest first."""
@@ -60,6 +73,7 @@ class TeamPoseReader:
             out.append(PoseSample(t, Pose2d(x, y, theta), None, now_mono))
         self.speeds_sub.readQueue()  # paired with poses in K7; drain so it cannot overflow
         self.samples_read += len(out)
+        self._recent.extend(s.t for s in out)
         return out
 
     def close(self) -> None:

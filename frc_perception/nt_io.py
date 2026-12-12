@@ -453,7 +453,13 @@ class NetworkTablesIO(NTBackend):
                          self.clock_offset.max_drift_us, self.cfg.clock_drift_alarm_us)
 
     def time_status(self) -> Dict[str, Any]:
-        return {"clock_" + k: v for k, v in self.clock_offset.as_dict().items()}
+        out = {"clock_" + k: v for k, v in self.clock_offset.as_dict().items()}
+        reader = self._team_reader
+        if reader is not None:
+            out.update(pose_rate_hz=reader.rate_hz(), pose_samples_read=reader.samples_read,
+                       pose_decode_errors=reader.decode_errors,
+                       pose_unaligned_dropped=reader.unaligned_dropped)
+        return out
 
     def poll_connection(self) -> bool:
         """Log connect/disconnect transitions.  Returns the current state."""
