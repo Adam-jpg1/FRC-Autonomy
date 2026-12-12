@@ -43,7 +43,7 @@ from .crossing import CrossingEvaluator, MovingRobot, moving_robots
 from .field_geometry import FieldGeometry, NamedPose
 from .follower import FollowCommand, make_follower, stopping_speed
 from .geometry import wrap_angle
-from .navigation import FuelPocket, cluster_fuel, search_rotation
+from .navigation import FuelPocket, cluster_fuel, fuel_density, pocket_count, search_rotation
 from .planner import CircleObstacle, GridPlanner, PlanResult, path_length, remaining_path
 from .types import DesiredMotion, PoseEstimate, Track
 
@@ -996,21 +996,23 @@ class PlanningNavigator:
             return [c]
 
         candidates: List[Candidate] = []
+        density = fuel_density(fuel_tracks, cfg.pocket_cell_m)
         for cluster in cluster_fuel(fuel_tracks, cfg.cluster_radius_m):
             weights = [max(t.confidence, 1e-6) for t in cluster]
             total = sum(weights)
             x = sum(t.x * w for t, w in zip(cluster, weights)) / total
             y = sum(t.y * w for t, w in zip(cluster, weights)) / total
             ids = sorted(t.track_id for t in cluster)
+            count = max(1, pocket_count(density, cfg.pocket_cell_m, x, y, cfg.cluster_radius_m))
             c = Candidate("fuel:" + ",".join(map(str, ids)), "fuel_pocket", x, y,
-                          count=len(cluster), track_ids=ids,
+                          count=count, track_ids=ids,
                           tolerance_m=cfg.arrive_tolerance_m)
             c.mean_confidence = sum(t.confidence for t in cluster) / len(cluster)
             c.distance_m = math.hypot(x - pose.x, y - pose.y)
             c.heading_error_rad = abs(wrap_angle(math.atan2(y - pose.y, x - pose.x) - pose.theta))
             # Desirability: NO obstacle terms.  Feasibility is separate.
             c.terms = {
-                "density": cfg.weight_density * (len(cluster) - 1),
+                "density": cfg.weight_density * (count - 1),
                 "freshness": cfg.weight_freshness * c.mean_confidence,
                 "distance": -cfg.weight_distance * c.distance_m,
                 "heading": -cfg.weight_heading * c.heading_error_rad,

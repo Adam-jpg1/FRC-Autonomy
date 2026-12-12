@@ -159,7 +159,7 @@ target choice:
 | `red_alliance_red_bumper_is_teammate_obstacle` | **CHANGED REQUIREMENT** (was `..._is_friendly`): a confirmed teammate is counted as a teammate, never as an opponent, but it **is** tracked and avoided |
 | `unknown_alliance_treats_robots_as_obstacles` | conservative with no FMS data |
 | `dense_cluster_beats_isolated_piece` | density outweighs distance |
-| `adjacent_objects_merge_within_radius` | **documents a finding — see §7** |
+| `adjacent_objects_merge_within_radius` | same-camera fuel never merges (finding §7, fixed) |
 | `opponent_blocking_path_is_penalized` | blocked pocket flagged and penalized (runs the legacy `reactive` navigator) |
 | `opponent_near_robot_pushes_command_sideways` | repulsion fires inside the safe radius (legacy `reactive` navigator) |
 | `planner_routes_around_robot_on_straight_path` | robot (3,4), fuel (8,4), robot at (6.4,4): a plan exists, clears the inflated robot, and the trace cycle id matches the display snapshot |
@@ -326,11 +326,15 @@ bring-up fills in `frc_perception/config.py` from
 
 ### Production finding: same-camera detections are merged
 
-> **STATUS: OPEN — production behavior deliberately unchanged.**
-> Last reviewed 2026-10-22. No code change has been made, and none should
-> be made without the team deciding the trade-off below. The behavior is
-> pinned by the `adjacent_objects_merge_within_radius` scenario so a
-> future change shows up as a deliberate test edit, not a silent drift.
+> **STATUS: DECIDED AND FIXED (round-1 audit H2, approved 2026-12).**
+> Game pieces from the same camera never merge; across cameras, matching
+> is one-to-one and complete-link (no transitive chains). Robots from one
+> camera may still merge within `merge_distance_robot_same_camera_m` (two
+> bumper faces of one robot). Pocket counts come from a density grid
+> (`navigation.pocket_cell_m`). The scenario now asserts three tracks, and
+> `test_merging_is_transitive_across_a_chain` became
+> `test_no_transitive_chain_and_no_same_camera_merge`. The text below is
+> the original finding, kept for the record.
 >
 > Reproduce it in one command, no hardware:
 > ```bash

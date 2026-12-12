@@ -60,8 +60,11 @@ def merge_observations(
 
     Two observations merge when they are the same physical KIND (game piece
     or robot -- colour ignored, so two cameras disagreeing about a bumper's
-    colour still see ONE robot) and lie within the kind's merge radius.  Merging is single-link (transitive) so three
-    overlapping sightings become one object rather than two.
+    colour still see ONE robot) and lie within the kind's merge radius.
+    Game pieces from the SAME camera never merge (a pile stays a pile).
+    Across cameras matching is one-to-one and complete-link: a group holds
+    at most one sighting per camera and every pair in it is within the
+    radius, so there are no transitive chains (round-1 H2).
 
     The merged position is a confidence-weighted mean, which lets a
     confident close-range sighting dominate a marginal distant one, and
@@ -75,34 +78,66 @@ def merge_observations(
     robots driving past each other are about one bumper width (0.8-0.9 m)
     apart centre to centre and must stay two objects.
     """
-    remaining = list(observations)
-    merged: List[FieldObservation] = []
+    def radius(a: FieldObservation, b: FieldObservation) -> float:
+        base = merge_distance_game_piece_m if a.role is ObjectRole.GAME_PIECE else merge_distance_robot_m
+        return _pair_radius(a, b, base, merge_distance_robot_same_camera_m)
 
-    while remaining:
-        seed = remaining.pop(0)
-        group = [seed]
-        radius = (
-            merge_distance_game_piece_m
-            if seed.role is ObjectRole.GAME_PIECE
-            else merge_distance_robot_m
-        )
-        changed = True
-        while changed:
-            changed = False
-            for candidate in list(remaining):
-                if _kind(candidate) != _kind(seed):
+    # 1. Same camera.  Game pieces NEVER merge: one camera cannot see the
+    #    same ball twice in a frame, so close balls are a pile (round-1 H2).
+    #    Robots may: one camera can see two bumper faces of one robot
+    #    (within the same-camera robot radius).
+    groups: List[List[FieldObservation]] = []
+    by_camera: Dict[str, List[FieldObservation]] = {}
+    for obs in observations:
+        by_camera.setdefault(obs.camera_id, []).append(obs)
+    for cam_obs in by_camera.values():
+        robots = [o for o in cam_obs if _kind(o) == "robot"]
+        groups.extend([o] for o in cam_obs if _kind(o) != "robot")
+        groups.extend(_join_groups([[o] for o in robots], radius, one_per_camera=False))
+
+    # 2. Across cameras: one-to-one gated matching.  Groups join greedily
+    #    by distance, only if they share no camera and EVERY pair of
+    #    members is within the radius (complete link: no transitive chains).
+    return [_combine(g) for g in _join_groups(groups, radius)]
+
+
+def _cameras(group: List[FieldObservation]) -> set:
+    cams: set = set()
+    for o in group:
+        cams.update(o.camera_id.split("+"))
+    return cams
+
+
+def _join_groups(groups: List[List[FieldObservation]], radius,
+                 one_per_camera: bool = True) -> List[List[FieldObservation]]:
+    groups = [list(g) for g in groups]
+    while True:
+        best = None
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                a, b = groups[i], groups[j]
+                if _kind(a[0]) != _kind(b[0]):
                     continue
-                if any(
-                    math.hypot(candidate.x_field_m - member.x_field_m,
-                               candidate.y_field_m - member.y_field_m)
-                    <= _pair_radius(candidate, member, radius, merge_distance_robot_same_camera_m)
-                    for member in group
-                ):
-                    group.append(candidate)
-                    remaining.remove(candidate)
-                    changed = True
-        merged.append(_combine(group))
-    return merged
+                if one_per_camera and _cameras(a) & _cameras(b):
+                    continue
+                worst = 0.0
+                ok = True
+                for m in a:
+                    for n in b:
+                        d = math.hypot(m.x_field_m - n.x_field_m, m.y_field_m - n.y_field_m)
+                        if d > radius(m, n):
+                            ok = False
+                            break
+                        worst = max(worst, d)
+                    if not ok:
+                        break
+                if ok and (best is None or worst < best[0]):
+                    best = (worst, i, j)
+        if best is None:
+            return groups
+        _, i, j = best
+        groups[i].extend(groups[j])
+        del groups[j]
 
 
 def _pair_radius(a: FieldObservation, b: FieldObservation, radius: float,

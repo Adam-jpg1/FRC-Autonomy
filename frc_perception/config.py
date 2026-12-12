@@ -677,6 +677,10 @@ class NavigationConfig:
     # -- Fuel target selection --------------------------------------------
     #: Fuel tracks within this radius of each other form one "pocket".
     cluster_radius_m: float = 1.00
+    #: Round-1 H2: a pocket's COUNT is the number of confirmed fuel tracks
+    #: in density-grid cells of this size within ``cluster_radius_m`` of the
+    #: pocket centre -- meaningful even when association is imperfect.
+    pocket_cell_m: float = 0.25
     #: Score weights. Higher total score wins.
     weight_density: float = 1.0        # per additional piece in the pocket
     weight_distance: float = 0.35      # subtracted per meter to the pocket

@@ -1898,13 +1898,12 @@ def builtin_scenarios() -> List[ScenarioSpec]:
         ScenarioSpec(
             name="adjacent_objects_merge_within_radius",
             description="""
-                DOCUMENTS CURRENT BEHAVIOR -- see the findings section of
-                TESTING_DECISIONS.md. Three fuels from ONE camera, two of them
+                FIXED (round-1 H2). Three fuels from ONE camera, two of them
                 0.32 m apart (inside merge_distance_game_piece_m = 0.40).
-                merge_observations() merges them even though they came from the
-                same camera, so three real pieces become two tracks and the
-                pocket under-counts. This test pins the behavior rather than
-                asserting it is correct; the production code is unchanged.
+                This scenario used to pin the bug: merge_observations()
+                merged the pair although one camera cannot see one ball
+                twice, so three pieces became two tracks and the pocket
+                under-counted. Same-camera game pieces now never merge.
             """,
             cameras=["cam0"],
             cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
@@ -1914,9 +1913,8 @@ def builtin_scenarios() -> List[ScenarioSpec]:
             ])])],
             expect={
                 "observations": 3,
-                # Three detections, two tracks: the 0.32 m pair was merged.
-                "fuel_tracks": 2,
-                "target_pocket_count": 2,
+                "fuel_tracks": 3,
+                "target_pocket_count": 3,
             },
         ),
         ScenarioSpec(

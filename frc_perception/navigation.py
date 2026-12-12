@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .config import NavigationConfig
 from .field_map import FieldMap
@@ -102,6 +102,32 @@ def cluster_fuel(tracks: Sequence[Track], radius_m: float) -> List[List[Track]]:
                     changed = True
         clusters.append(cluster)
     return clusters
+
+
+def fuel_density(tracks: Sequence[Track], cell_m: float) -> Dict[Tuple[int, int], int]:
+    """Confirmed fuel tracks per grid cell (round-1 H2)."""
+    cell = max(1e-3, float(cell_m))
+    grid: Dict[Tuple[int, int], int] = {}
+    for t in tracks:
+        key = (int(math.floor(t.x / cell)), int(math.floor(t.y / cell)))
+        grid[key] = grid.get(key, 0) + 1
+    return grid
+
+
+def pocket_count(grid: Dict[Tuple[int, int], int], cell_m: float, x: float, y: float,
+                 radius_m: float) -> int:
+    """Fuel within ``radius_m`` of (x, y), counted from the density grid
+    (cells whose centre lies within the radius)."""
+    cell = max(1e-3, float(cell_m))
+    reach = int(math.ceil(radius_m / cell)) + 1
+    cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+    total = 0
+    for i in range(cx - reach, cx + reach + 1):
+        for j in range(cy - reach, cy + reach + 1):
+            n = grid.get((i, j))
+            if n and math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - y) <= radius_m:
+                total += n
+    return total
 
 
 def path_clearance(
@@ -218,6 +244,7 @@ class Navigator:
         pockets: List[FuelPocket] = []
         safe_distance = self._safe_distance_m
 
+        density = fuel_density(fuel_tracks, self.cfg.pocket_cell_m)
         for cluster in cluster_fuel(fuel_tracks, self.cfg.cluster_radius_m):
             weights = [max(track.confidence, 1e-6) for track in cluster]
             total = sum(weights)
@@ -243,9 +270,10 @@ class Navigator:
                 else (safe_distance - clearance) / max(safe_distance, 1e-6)
             )
             mean_confidence = sum(t.confidence for t in cluster) / len(cluster)
+            count = max(1, pocket_count(density, self.cfg.pocket_cell_m, x, y, self.cfg.cluster_radius_m))
 
             score = (
-                self.cfg.weight_density * (len(cluster) - 1)
+                self.cfg.weight_density * (count - 1)
                 + self.cfg.weight_freshness * mean_confidence
                 - self.cfg.weight_distance * distance
                 - self.cfg.weight_heading * heading_error
@@ -256,7 +284,7 @@ class Navigator:
                 FuelPocket(
                     x=x,
                     y=y,
-                    count=len(cluster),
+                    count=count,
                     mean_confidence=mean_confidence,
                     distance_m=distance,
                     heading_error_rad=heading_error,

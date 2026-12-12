@@ -66,13 +66,22 @@ def test_separated_balls_stay_separate():
     assert len(merged) == 2
 
 
-def test_merging_is_transitive_across_a_chain():
-    """Three overlapping sightings are one object, not two."""
-    merged = merge_observations(
+def test_no_transitive_chain_and_no_same_camera_merge():
+    """CHANGED REQUIREMENT (round-1 H2, approved): this test used to assert
+    that three overlapping sightings from ONE camera chain into one object.
+    One camera cannot see the same ball twice, so a same-camera chain is a
+    pile of three; across cameras, groups are complete-link (no chains)."""
+    same = merge_observations(
         [fuel_observation(0.0, 0.0), fuel_observation(0.3, 0.0), fuel_observation(0.6, 0.0)],
         0.40, 0.90,
     )
-    assert len(merged) == 1
+    assert len(same) == 3
+    cross = merge_observations(
+        [fuel_observation(0.0, 0.0, camera="cam0"), fuel_observation(0.3, 0.0, camera="cam1"),
+         fuel_observation(0.6, 0.0, camera="cam2")],
+        0.40, 0.90,
+    )
+    assert len(cross) == 2
 
 
 def test_different_classes_never_merge():
@@ -85,8 +94,9 @@ def test_different_classes_never_merge():
 def test_merged_position_is_pulled_toward_the_more_confident_sighting():
     merged = merge_observations(
         [
-            fuel_observation(4.0, 0.0, confidence=0.95),
-            fuel_observation(4.3, 0.0, confidence=0.20),
+            # Two cameras (round-1 H2: one camera's sightings never merge).
+            fuel_observation(4.0, 0.0, confidence=0.95, camera="cam0"),
+            fuel_observation(4.3, 0.0, confidence=0.20, camera="cam1"),
         ],
         0.40, 0.90,
     )
