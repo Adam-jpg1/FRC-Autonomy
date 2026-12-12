@@ -81,9 +81,23 @@ def test_goal_is_pulled_back_out_of_a_blocked_navgrid_cell():
     assert out.valid
     assert not grid.blocked_at(out.goal.x, out.goal.y)
     assert 8.4 <= out.goal.x < 8.5
-    # pocket itself inside a blocked cell -> invalid, says why
+    # Requirement changed by the first closed loop (FUEL against a HUB sits
+    # in a blocked cell, yet the front intake reaches it): a pocket inside a
+    # blocked cell but within intake reach of free floor is approached from
+    # that free edge, facing it ...
     b2 = GoalOutputBuilder(JetsonOutputConfig(), field_size=FIELD, robot_radius_m=0.6, navgrid=grid)
     out = b2.update(_req((8.7, 4.0), (5.0, 4.0)), now=1.0)
+    assert out.valid, out.reason
+    assert not grid.blocked_at(out.goal.x, out.goal.y)
+    assert 8.7 - out.goal.x <= JetsonOutputConfig().blocked_target_reach_m + 1e-9
+    assert out.goal.theta == pytest.approx(0.0)
+    # ... but one deeper than the reach is still invalid, and says why.
+    deep = NavGrid.from_dict({
+        "field_size": {"x": 16.54, "y": 8.07}, "nodeSizeMeters": 0.5,
+        "grid": [[c in (17, 18, 19) for c in range(34)] for _ in range(17)],
+    })
+    b3 = GoalOutputBuilder(JetsonOutputConfig(), field_size=FIELD, robot_radius_m=0.6, navgrid=deep)
+    out = b3.update(_req((9.6, 4.0), (5.0, 4.0)), now=1.0)
     assert not out.valid and "blocked" in out.reason
 
 
@@ -247,3 +261,64 @@ def test_goal_authorization_follows_the_team_navgrid():
     app.geometry.navgrid = None
     auth = app.goal_authorization()
     assert not auth["authorized"] and auth["stop_reason"] == "geometry_unverified"
+
+
+# -- search: turn in place through Autopilot (found by the first closed loop) --
+
+
+def _search_req(theta, direction=1, valid=True):
+    return GoalRequest(pose_valid=valid, robot=Pose2d(11.0, 0.9, theta), target=None,
+                       kind="search_turn", search_direction=direction,
+                       reason="no fuel known; rotating in place to search")
+
+
+def test_search_publishes_a_turn_in_place_goal_at_the_robot():
+    b = _builder(search_turn_step_deg=60.0)
+    out = b.update(_search_req(0.0, +1), 1.0)
+    assert out.valid, out.reason
+    assert (out.goal.x, out.goal.y) == pytest.approx((11.0, 0.9))
+    assert out.goal.theta == pytest.approx(math.radians(60.0))
+    assert "search" in out.reason
+
+
+def test_search_goal_is_held_until_reached_then_steps_on():
+    b = _builder(search_turn_step_deg=60.0, search_turn_reached_deg=10.0)
+    first = b.update(_search_req(0.0, -1), 1.0).goal
+    assert first.theta == pytest.approx(math.radians(-60.0))
+    held = b.update(_search_req(math.radians(-30.0), -1), 1.1)
+    assert not held.changed and held.goal.theta == pytest.approx(first.theta)
+    stepped = b.update(_search_req(math.radians(-55.0), -1), 1.2)
+    assert stepped.changed
+    assert stepped.goal.theta == pytest.approx(math.radians(-115.0))
+
+
+def test_search_goal_wraps_across_pi():
+    b = _builder(search_turn_step_deg=60.0)
+    out = b.update(_search_req(math.radians(170.0), +1), 1.0)
+    assert out.goal.theta == pytest.approx(math.radians(-130.0))
+
+
+def test_search_is_invalid_while_the_pose_is_invalid():
+    b = _builder()
+    assert not b.update(_search_req(0.0, +1, valid=False), 1.0).valid
+
+
+def test_app_turns_a_stationary_search_into_a_turn_goal_with_the_real_reason():
+    """Closed-loop finding: with no fuel in view the navigator searches in
+    place; the goal used to go invalid (Autopilot idle, robot stuck) and the
+    reason was the Jetson's own drive authorization, not the navigator's."""
+    from frc_perception.types import DesiredMotion, LocalizationSource, PoseEstimate
+
+    app = _app()
+    app.navigator.active = None
+    est = PoseEstimate(pose=Pose2d(11.0, 0.9, 0.0), valid=True, source=LocalizationSource.EXTERNAL,
+                       timestamp=1.0)
+    searching = DesiredMotion(0.0, 0.0, 0.8, reason="no fuel known; rotating in place to search",
+                              stop_reason="searching_in_place")
+    held = app._authorize(searching)  # the Jetson itself may not drive here
+    app._publish_goal(est, held, 1.0)
+    out = app.goal_output
+    assert out.valid, out.reason
+    assert (out.goal.x, out.goal.y) == pytest.approx((11.0, 0.9))
+    assert out.goal.theta > 0.5  # turning left, as the navigator asked
+    assert "not authorized" not in out.reason and "search" in out.reason

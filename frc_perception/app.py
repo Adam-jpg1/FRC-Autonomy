@@ -709,7 +709,15 @@ class PerceptionApp:
 
         active = getattr(self.navigator, "active", None)
         target = approach = None
-        kind, heading = "fuel_pocket", None
+        kind, heading, direction = "fuel_pocket", None, 0
+        # When the Jetson's own drive is not authorized, ``motion`` is the
+        # held stop; the goal reports what the navigator actually decided.
+        decided = (getattr(self, "_authorization", None) or {}).get("would_have") or {}
+        nav_reason = decided.get("reason") or motion.reason
+        nav_stop = decided.get("stop_reason", motion.stop_reason)
+        nav_omega = decided.get("omega", motion.omega_radps)
+        if active is None and nav_stop == "searching_in_place" and nav_omega:
+            kind, direction = "search_turn", (1 if nav_omega > 0 else -1)
         if active is not None:
             target = (active.target.x, active.target.y)
             kind = active.target.kind
@@ -728,8 +736,8 @@ class PerceptionApp:
         req = GoalRequest(
             pose_valid=bool(pose_estimate.valid), robot=pose_estimate.pose, target=target,
             approach_from=approach, kind=kind, final_heading=heading,
-            reason=motion.reason if active is not None else (motion.reason or "no target"),
-            robots=robots, blocked_reason=blocked)
+            reason=nav_reason if active is not None else (nav_reason or "no target"),
+            robots=robots, blocked_reason=blocked, search_direction=direction)
         out = self._goal_builder.update(req, now)
         self.goal_output = out
         self.nt.publish_jetson_outputs(out.as_payload(), cfg)

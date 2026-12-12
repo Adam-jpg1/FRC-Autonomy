@@ -591,11 +591,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="configuration profile (frc_7447 | frc_dual_color | frc_single_color | rover_mono); "
         "default: $FRC_PROFILE or frc_dual_color",
     )
+    parser.add_argument("--server", default=None,
+                        help="NT server host, e.g. 127.0.0.1 for a desktop robot simulation")
+    parser.add_argument("--nt", choices=("auto", "direct", "bridge"), default=None,
+                        help="NetworkTables path (default: config; the Jetson must use bridge)")
+    parser.add_argument("--sim-camera", action="store_true",
+                        help="SIMULATION ONLY: serve every object camera from simulator ground "
+                             "truth (camera.backend='sim'); needs a robot simulation publishing Sim/*")
     parser.add_argument("--verbose", "-v", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
 
     root = os.path.dirname(os.path.abspath(__file__))
     cfg = load_config(args.profile)
+    if args.server is not None:
+        cfg.networktables.server_override = args.server
+    if args.nt is not None:
+        cfg.networktables.backend = args.nt
+    if args.sim_camera:
+        for cam in cfg.cameras:
+            if cam.enabled and cam.use_for_objects:
+                cam.backend = "sim"
+                cam.use_for_apriltags = False
 
     if args.check:
         return run_check(cfg, root, probe_cameras=not args.no_camera_probe)

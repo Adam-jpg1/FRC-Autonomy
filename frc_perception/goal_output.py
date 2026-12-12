@@ -27,6 +27,10 @@ from .types import Pose2d
 Point = Tuple[float, float]
 
 
+def _wrap(angle: float) -> float:
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
 @dataclass
 class GoalRequest:
     """What the navigator wants this cycle."""
@@ -37,7 +41,8 @@ class GoalRequest:
     #: Where the approach comes from (the path point before the target, or
     #: the robot): the drive-through continues along this direction.
     approach_from: Optional[Point] = None
-    #: "fuel_pocket" (drive through) | "goal" (exact pose) | "search_point".
+    #: "fuel_pocket" (drive through) | "goal" (exact pose) | "search_point"
+    #: | "search_turn" (turn in place at the robot, to look around).
     kind: str = "fuel_pocket"
     final_heading: Optional[float] = None
     reason: str = ""
@@ -46,6 +51,8 @@ class GoalRequest:
     #: Set when something other than the pose makes the goal unusable
     #: (localization recovery, no authorization, ...).
     blocked_reason: str = ""
+    #: search_turn: +1 turn left (counter-clockwise), -1 turn right.
+    search_direction: int = 0
 
 
 @dataclass
@@ -62,6 +69,8 @@ class GoalOutput:
     target: Optional[Point] = None
     #: How far the published goal is past the target (m).
     drive_through_m: float = 0.0
+    #: Which kind of request produced it ("fuel_pocket", "search_turn", ...).
+    kind: str = ""
 
     def as_payload(self) -> Dict[str, Any]:
         g = self.goal or Pose2d(math.nan, math.nan, math.nan)
@@ -119,7 +128,18 @@ class GoalOutputBuilder:
             ux, uy = dx / dist, dy / dist
         heading = math.atan2(uy, ux)  # front intake faces the fuel
         if self._blocked(*self._clamp(tx, ty)):
-            return None, f"fuel target ({tx:.2f}, {ty:.2f}) is in a navgrid-blocked cell", 0.0
+            # FUEL against a structure lies in a blocked cell, but the intake is
+            # at the front bumper: approach from the nearest free point back
+            # along the approach line, if it is within intake reach.
+            step = max(1e-3, self.cfg.blocked_pullback_step_m)
+            back = step
+            while back <= self.cfg.blocked_target_reach_m + 1e-9:
+                x, y = self._clamp(tx - ux * back, ty - uy * back)
+                if not self._blocked(x, y):
+                    return Pose2d(x, y, heading), "", -math.hypot(x - tx, y - ty)
+                back += step
+            return None, (f"fuel target ({tx:.2f}, {ty:.2f}) is in a navgrid-blocked cell "
+                          f"more than {self.cfg.blocked_target_reach_m:.2f} m from free floor"), 0.0
         step = max(1e-3, self.cfg.blocked_pullback_step_m)
         d = max(0.0, self.cfg.drive_through_m)
         while True:
@@ -129,6 +149,18 @@ class GoalOutputBuilder:
             if d <= 0.0:
                 return None, "no free cell between the fuel and the drive-through point", 0.0
             d = max(0.0, d - step)
+
+    def _search_turn(self, req: GoalRequest) -> Pose2d:
+        """Option A cannot command a rotation rate, only a pose: turn in place
+        by stepping the goal heading, holding each step until it is reached."""
+        direction = 1 if req.search_direction >= 0 else -1
+        prev = self.published if (self.published_valid and self.last is not None
+                                  and self.last.kind == "search_turn") else None
+        reached = math.radians(self.cfg.search_turn_reached_deg)
+        if prev is not None and abs(_wrap(prev.theta - req.robot.theta)) > reached:
+            return prev  # still turning toward the held step
+        heading = _wrap(req.robot.theta + direction * math.radians(self.cfg.search_turn_step_deg))
+        return Pose2d(req.robot.x, req.robot.y, heading)
 
     # -- per cycle -----------------------------------------------------------
 
@@ -146,6 +178,9 @@ class GoalOutputBuilder:
             reason = "pose invalid" + (f": {req.reason}" if req.reason else "")
         elif req.blocked_reason:
             reason = req.blocked_reason
+        elif req.kind == "search_turn":
+            goal = self._search_turn(req)
+            reason = req.reason or "searching: turn in place"
         elif req.target is None:
             reason = req.reason or "no target"
         else:
@@ -161,7 +196,9 @@ class GoalOutputBuilder:
             out_goal = self.published  # keep the last pose; GoalValid says false
         else:
             prev = self.published
-            if (not self.published_valid or prev is None
+            turned = (req.kind == "search_turn" and prev is not None
+                      and abs(_wrap(goal.theta - prev.theta)) > 1e-6)
+            if (not self.published_valid or prev is None or turned
                     or math.hypot(goal.x - prev.x, goal.y - prev.y) > self.cfg.goal_update_threshold_m):
                 self.published = goal
                 changed = True
@@ -170,6 +207,7 @@ class GoalOutputBuilder:
         if valid and not changed and self.last is not None:
             drive = self.last.drive_through_m  # the held goal's offset
         out = GoalOutput(out_goal, valid, reason, self.heartbeat, robots, changed,
-                         target=req.target if valid else None, drive_through_m=drive if valid else 0.0)
+                         target=req.target if valid else None, drive_through_m=drive if valid else 0.0,
+                         kind=req.kind if valid else "")
         self.last = out
         return out

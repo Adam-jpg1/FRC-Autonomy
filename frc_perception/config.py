@@ -1224,8 +1224,18 @@ class JetsonOutputConfig:
     goal_update_threshold_m: float = 0.5
     #: Step used to pull a goal back toward the pocket out of a blocked cell.
     blocked_pullback_step_m: float = 0.05
+    #: FUEL inside a navgrid-blocked cell (against a HUB or wall) is still
+    #: collectible if free floor lies within this distance of it: the front
+    #: intake reaches past the robot centre.  Half the 0.86 m robot length
+    #: (team settings.json); the intake's real reach is MUST INPUT.
+    blocked_target_reach_m: float = 0.43
     #: Radius published per robot when the track has none of its own.
     default_robot_radius_m: float = 0.55
+    #: Searching in place: Option A can only send a pose, so a stationary
+    #: search is a goal AT the robot with the heading stepped this far, held
+    #: until the robot is within search_turn_reached_deg of it.
+    search_turn_step_deg: float = 60.0
+    search_turn_reached_deg: float = 10.0
 
 
 @dataclass
