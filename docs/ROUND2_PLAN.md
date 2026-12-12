@@ -109,20 +109,22 @@ Jetson's perception process cannot read the team's topics without it.
 **K6: discontinuities.**
 - Files: `localization.py` and `config.py`:
   - `max_robot_speed_mps = 6.2` (given in the task);
-  - `pose_jump_tolerance_m`: proposed 0.25 m;
+  - `pose_jump_tolerance_m`: 0.5 m (Phase 2 review; was proposed 0.25 m);
   - `pose_heading_jump_limit_rad`: proposed 0.35 (20°).
 
   The last two are software thresholds; please confirm them.
-- On a reset: clear the pose history, then **shift** field-frame tracks
-  by the reset transform when the jump is a pure re-seed of the same
-  physical robot. Clear them when the jump is a new origin (auto start).
-  Which one is chosen is logged.
+- On a reset: clear the pose history, then **move** every field-frame
+  track by the old-to-new pose delta, for a re-seed and a new origin alike
+  (Phase 2 review), so a false trigger is cheap. Tracks are cleared only
+  when the delta cannot be computed. Every per-step correction (the step's
+  departure from what the reported speeds predict) is logged, bounded, for
+  retuning the thresholds in the sim.
 - This replaces audit C6 in `external` mode.
 - Tests:
   - an auto-start `resetPose` jump;
   - a `seedFieldCentric` heading jump;
   - a 0.15 m Kalman vision step that must **not** reset.
-- Unsure: CTRE's Kalman can step more than 0.25 m after a long blind
+- Unsure: CTRE's Kalman can step more than 0.5 m after a long blind
   period. The sim run will measure the real step sizes before I finalize
   the tolerance.
 

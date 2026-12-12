@@ -429,13 +429,16 @@ class LocalizationConfig:
     #: The tolerance must exceed a Kalman vision step: TUNE from steps
     #: measured in simulation and on the robot.
     max_robot_speed_mps: float = 6.2
-    pose_jump_tolerance_m: float = 0.25
+    pose_jump_tolerance_m: float = 0.5
     #: A heading step beyond ``pose_heading_jump_limit_rad +
     #: max_robot_omega_radps * dt`` is a re-seed (seedFieldCentric).
     #: 11.8 rad/s = Autopilot's 540 deg/s pathfinding limit
     #: (commands/autopilot/Autopilot.java) plus the same 25% margin; the
     #: robot's true yaw-rate limit is not measured.
     pose_heading_jump_limit_rad: float = math.radians(20.0)
+    #: How many per-step pose corrections (the step's departure from what
+    #: the reported speeds predict) are kept for retuning the thresholds.
+    correction_log_size: int = 4096
     max_robot_omega_radps: float = math.radians(540.0) * 1.25
     odometry_table: str = "Odometry"
     key_robot_x: str = "robot_x"

@@ -686,14 +686,20 @@ class PerceptionApp:
             return
         self._pose_epoch = epoch
         reset = dict(self.estimator.recovery.last_reset or {})
-        if reset.get("kind") == "new_origin":
-            # K6: the team reset their field origin (auto start): positions
-            # placed in the old frame have no meaning in the new one.
+        delta = reset.get("delta")
+        if (not isinstance(delta, (list, tuple)) or len(delta) != 3
+                or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in delta)):
+            # The old-to-new transform is unknown: positions placed in the
+            # old frame cannot be carried over.
             self.world.clear()
             result = {"cleared": True}
         else:
-            delta = reset.get("delta") or [0.0, 0.0, 0.0]
-            result = self.world.reproject(tuple(delta), reset.get("suspect_since"))
+            # K6 (and shove recovery): move every track by the old-to-new
+            # pose delta.  For a team reset that is all tracks (since=None);
+            # shove recovery limits it to tracks placed after the pose was
+            # last confirmed.
+            since = None if reset.get("cause") == "team_pose_discontinuity" else reset.get("suspect_since")
+            result = self.world.reproject(tuple(delta), since)
         if self.navigator is not None and hasattr(self.navigator, "invalidate_route"):
             self.navigator.invalidate_route("localization_reset")
         reset.update(result, cycle=self.stats.frame_counter)

@@ -1,9 +1,13 @@
 """K6: discontinuities in the team's pose stream (external mode).
 
 * An auto-start ``resetPose`` jumps the pose to the auto's start pose:
-  a NEW ORIGIN.  Tracks placed in the old frame are cleared.
+  a NEW ORIGIN.
 * POV-left ``seedFieldCentric`` can change the pose heading in place: a
-  RE-SEED of the same physical robot.  Tracks are rotated with the frame.
+  RE-SEED of the same physical robot.
+* Either way (changed requirement, Phase 2 review): every field-frame track
+  is moved by the old-to-new pose delta, so it keeps its place relative to
+  the robot and a FALSE trigger costs nothing.  Tracks are cleared only
+  when that delta cannot be computed.
 * An ordinary Kalman vision correction (a few cm, ~0.15 m at worst) is NOT
   a reset.
 """
@@ -96,18 +100,22 @@ def test_thresholds_come_from_config():
     assert est.last_discontinuity is None
     cfg = LocalizationConfig()
     assert cfg.max_robot_speed_mps == 6.2
-    assert cfg.pose_jump_tolerance_m == 0.25
+    assert cfg.pose_jump_tolerance_m == 0.5  # Phase 2 review: was 0.25
     assert cfg.pose_heading_jump_limit_rad == pytest.approx(math.radians(20))
 
 
-def test_app_clears_tracks_on_a_new_origin_and_rotates_them_on_a_reseed():
+def _app():
     from frc_perception.config import load_config
     from frc_perception.app import PerceptionApp
     from frc_perception.nt_io import SimulatedNT
 
     cfg = load_config("rover_mono")
     cfg.localization.mode = "external"
-    app = PerceptionApp(cfg, nt=SimulatedNT())
+    return PerceptionApp(cfg, nt=SimulatedNT())
+
+
+def test_app_moves_tracks_by_the_pose_delta_on_every_reset():
+    app = _app()
     calls = []
     app.world.clear = lambda: calls.append(("clear",))
     app.world.reproject = lambda delta, since: calls.append(("reproject", tuple(delta), since)) or {
@@ -118,7 +126,73 @@ def test_app_clears_tracks_on_a_new_origin_and_rotates_them_on_a_reseed():
     est.add_pose_sample(PoseSample(t + DT, Pose2d(5.0, 4.0, 1.0)), t + DT)
     app._on_pose_epoch(est.update(t + DT), t + DT)
     assert calls[-1][0] == "reproject" and calls[-1][1][2] == pytest.approx(1.0)
+    assert calls[-1][2] is None  # every track, not only recent ones
     est.add_pose_sample(PoseSample(t + 2 * DT, Pose2d(12.0, 1.0, 1.0)), t + 2 * DT)
     app._on_pose_epoch(est.update(t + 2 * DT), t + 2 * DT)
-    assert calls[-1] == ("clear",)
+    assert calls[-1][0] == "reproject"  # a new origin is moved too, not cleared
     assert app.pose_resets[-1]["kind"] == "new_origin"
+    assert ("clear",) not in calls
+
+
+def test_a_false_trigger_keeps_every_track_in_the_right_place():
+    """A big but genuine vision correction (0.6 m in one step) trips the
+    detector.  The robot did not move; the world is where the camera saw it
+    RELATIVE TO THE ROBOT, so after the correction each track must sit at
+    the same robot-relative position under the corrected pose."""
+    from frc_perception.types import FieldObservation, ObjectRole
+
+    app = _app()
+    est = app.estimator
+    t, _ = _drive(est, 10.0, 20, Pose2d(5.0, 4.0, 0.2))
+    old = est.update(t)
+    app._on_pose_epoch(old, t)
+    objects = [(7.0, 4.5), (6.0, 2.0), (3.0, 5.0)]
+    for _ in range(3):
+        app.world.update([FieldObservation("cam0", t, "fuel", ObjectRole.GAME_PIECE, 0.9, x, y, 1.0)
+                          for x, y in objects], t)
+    before = {tr.track_id: (tr.x, tr.y) for tr in app.world.all_tracks}
+    assert len(before) == 3
+    new_pose = Pose2d(5.45, 4.4, 0.2 + math.radians(3))  # 0.6 m: over the 0.5 m allowance
+    est.add_pose_sample(PoseSample(t + DT, new_pose), t + DT)
+    e = est.update(t + DT)
+    assert est.last_discontinuity is not None
+    app._on_pose_epoch(e, t + DT)
+    after = {tr.track_id: (tr.x, tr.y) for tr in app.world.all_tracks}
+    assert set(after) == set(before)  # nothing cleared, IDs kept
+
+    def rel(pose, x, y):
+        c, s = math.cos(pose.theta), math.sin(pose.theta)
+        return (c * (x - pose.x) + s * (y - pose.y), -s * (x - pose.x) + c * (y - pose.y))
+
+    for tid, (x, y) in before.items():
+        assert rel(new_pose, *after[tid]) == pytest.approx(rel(old.pose, x, y), abs=1e-6)
+
+
+def test_tracks_are_cleared_only_when_the_delta_cannot_be_computed():
+    app = _app()
+    calls = []
+    app.world.clear = lambda: calls.append(("clear",))
+    app.world.reproject = lambda delta, since: calls.append(("reproject",)) or {}
+    est = app.estimator
+    t, _ = _drive(est, 10.0, 20, Pose2d(5.0, 4.0, 0.0))
+    app._on_pose_epoch(est.update(t), t)
+    est.recovery.pose_epoch += 1
+    est.recovery.last_reset = {"kind": "new_origin", "delta": None}
+    app._on_pose_epoch(est.update(t), t)
+    assert calls == [("clear",)]
+    assert app.pose_resets[-1]["cleared"] is True
+
+
+def test_every_pose_step_correction_is_logged():
+    """For retuning the thresholds: each step's departure from what the
+    reported speeds predict is recorded (bounded)."""
+    est = _est()
+    t, p = _drive(est, 10.0, 50, Pose2d(5.0, 4.0, 0.0))
+    est.add_pose_sample(PoseSample(t + DT, p, (1.0, 0.0, 0.0)), t + DT)
+    est.add_pose_sample(PoseSample(t + 2 * DT, Pose2d(p.x + 0.004 + 0.12, p.y, 0.0)), t + 2 * DT)
+    log = est.correction_log
+    assert len(log) >= 1
+    last = log[-1]
+    assert last["m"] == pytest.approx(0.12, abs=1e-6)
+    assert est.correction_stats()["count"] == len(log)
+    assert est.correction_stats()["max_m"] == pytest.approx(0.12, abs=1e-6)

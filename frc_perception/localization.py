@@ -334,6 +334,7 @@ class PoseEstimator:
         #: K6: the last reset detected in the team pose stream (or None).
         self.last_discontinuity: Optional[Dict[str, Any]] = None
         self.discontinuities = 0
+        self.correction_log: Deque[Dict[str, float]] = deque(maxlen=max(1, int(self.cfg.correction_log_size)))
         self._last_estimate = PoseEstimate(
             pose=Pose2d(), valid=False, source=LocalizationSource.NONE, timestamp=0.0,
             invalid_reason="not initialized",
@@ -399,20 +400,59 @@ class PoseEstimator:
         if previous is not None and sample.t < previous.rio_timestamp:
             self._on_clock_reset(sample.t)
         elif previous is not None and self.cfg.mode == "external":
+            self._log_correction(previous.pose, previous.rio_timestamp, sample)
             self._check_discontinuity(previous.pose, previous.rio_timestamp, sample, now)
         self.last_odom_time = AlignedTime(sample.t, "nt_value_time", 0.0)
         self.odom_history.add(sample.t, sample.pose)
         self._last_speeds = sample.speeds_robot
 
+    def _log_correction(self, old: Pose2d, old_t: float, sample: PoseSample) -> None:
+        """Record how far this step departs from what the previous speeds
+        predict: the size of the team's vision correction (plus speed noise)
+        in this step.  Kept bounded, for retuning the K6 thresholds against
+        the sim and, later, real logs."""
+        speeds = self._last_speeds
+        if speeds is None:
+            return
+        dt = sample.t - old_t
+        if not (0.0 < dt <= 0.1):
+            return
+        vx, vy, omega = speeds
+        c, s = math.cos(old.theta), math.sin(old.theta)
+        ex = old.x + (c * vx - s * vy) * dt
+        ey = old.y + (s * vx + c * vy) * dt
+        eth = old.theta + omega * dt
+        m = math.hypot(sample.pose.x - ex, sample.pose.y - ey)
+        rad = abs(wrap_angle(sample.pose.theta - eth))
+        if not (math.isfinite(m) and math.isfinite(rad)):
+            return
+        self.correction_log.append({"t": sample.t, "dt": dt, "m": m, "rad": rad})
+
+    def correction_stats(self) -> Dict[str, float]:
+        """Summary of :attr:`correction_log` (sizes in m and rad)."""
+        log = list(self.correction_log)
+        if not log:
+            return {"count": 0}
+        ms = sorted(r["m"] for r in log)
+        rads = sorted(r["rad"] for r in log)
+
+        def q(v, f):
+            return v[min(len(v) - 1, int(f * (len(v) - 1) + 0.5))]
+
+        return {"count": len(log), "p50_m": q(ms, 0.5), "p95_m": q(ms, 0.95), "p99_m": q(ms, 0.99),
+                "max_m": ms[-1], "p95_rad": q(rads, 0.95), "max_rad": rads[-1]}
+
     def _check_discontinuity(self, old: Pose2d, old_t: float, sample: PoseSample, now: float) -> None:
         """K6: is this step motion, or did the team reset their pose?
 
         Translation beyond what the robot can drive in ``dt`` is a NEW
-        ORIGIN (auto-start resetPose): field-frame tracks are meaningless
-        and get cleared.  A heading step alone is a RE-SEED of the same
-        physical robot (seedFieldCentric): tracks are rotated with the
-        frame.  Either way the history is cleared (never interpolate across
-        a reset) and the pose epoch advances, so the route is re-planned.
+        ORIGIN (auto-start resetPose); a heading step alone is a RE-SEED of
+        the same physical robot (seedFieldCentric).  Either way the robot
+        did not physically move, so field-frame tracks are moved by the
+        old-to-new pose delta (they keep their place relative to the
+        robot; a false trigger is cheap).  The history is cleared (never
+        interpolate across a reset) and the pose epoch advances, so the
+        route is re-planned.
         """
         cfg = self.cfg
         dt = max(0.0, sample.t - old_t)
@@ -444,7 +484,7 @@ class PoseEstimator:
             "history cleared, tracks %s, route re-planned",
             "NEW ORIGIN (resetPose?)" if kind == "new_origin" else "RE-SEEDED (seedFieldCentric?)",
             jump_m, math.degrees(jump_rad), dt * 1000, allow_m, math.degrees(allow_rad),
-            "cleared" if kind == "new_origin" else "rotated with the frame",
+            "moved with the frame",
         )
 
     def _on_clock_reset(self, rio_timestamp: float) -> None:
