@@ -99,10 +99,24 @@ class PerceptionApp:
         self._stage_failures: Dict[str, int] = {}
 
         # -- layers ---------------------------------------------------------
+        # camera.backend == "sim": frames and boxes come from simulator ground
+        # truth, which only sim_camera.py reads.  The feed is looked up lazily
+        # because the NT backend is built further down.
+        simulated = [c for c in cfg.enabled_cameras if c.backend == "sim"]
+        if simulated:
+            cfg.networktables.read_sim_truth = True
+            logger.warning("SIMULATED camera(s) %s: detections are computed from simulator "
+                           "ground truth, not images", [c.name for c in simulated])
         self.cameras: CameraManager = build_camera_manager(
-            cfg.cameras, cfg.frame_freshness_s, replay_paths
+            cfg.cameras, cfg.frame_freshness_s, replay_paths,
+            sim_feed=lambda: self.nt.read_sim_truth(), sim_cfg=cfg.sim_camera,
         )
-        self.detector = YoloDetector(cfg.detector)
+        if any(c.use_for_objects for c in simulated):
+            from .sim_camera import SimDetector
+
+            self.detector = SimDetector(cfg.detector.class_names, cfg.sim_camera)
+        else:
+            self.detector = YoloDetector(cfg.detector)
         self.scheduler = InferenceScheduler(self.cameras, self.detector, cfg)
 
         self.field_map, field_map_error = try_load_field_map(

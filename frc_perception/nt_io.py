@@ -139,6 +139,13 @@ class NTBackend:
         Default: none (backends that only speak the legacy topics)."""
         return []
 
+    def read_sim_truth(self) -> Any:
+        """SIMULATION ONLY: the newest simulator ground truth (a
+        ``sim_camera.SimTruth``) for the sim camera, or None.  None unless
+        ``read_sim_truth`` is enabled.  Must not call into the network
+        stack: the sim camera thread calls it concurrently with the loop."""
+        return None
+
     @property
     def delivers_pose_samples(self) -> bool:
         """True when this backend reads the team pose stream
@@ -567,6 +574,21 @@ class NetworkTablesIO(NTBackend):
     def delivers_pose_samples(self) -> bool:
         return not self.cfg.legacy_odometry_topics
 
+    def read_sim_truth(self) -> Any:
+        if not (self.cfg.read_sim_truth and self._live):
+            return None
+        subs = self._subscribers
+        if "sim_true_pose" not in subs:
+            inst = self._instance
+            subs["sim_true_pose"] = inst.getRawTopic(nt_topic_name(self.cfg.sim_true_pose_topic)).subscribe(
+                "struct:Pose2d", b"")
+            subs["sim_fuel"] = inst.getDoubleArrayTopic(nt_topic_name(self.cfg.sim_fuel_topic)).subscribe([])
+            subs["sim_robots"] = inst.getDoubleArrayTopic(nt_topic_name(self.cfg.sim_robots_topic)).subscribe([])
+        from .sim_camera import truth_from_topics  # simulation only; keeps numpy out of this import
+
+        return truth_from_topics(subs["sim_true_pose"].get(), subs["sim_fuel"].get(),
+                                 subs["sim_robots"].get(), time.monotonic())
+
     def read_pose_samples(self) -> List[PoseSample]:
         if not self._live or self._team_reader is None:
             return []  # NT disabled: no samples, so the pose stays invalid
@@ -839,6 +861,7 @@ class BridgeNT(NTBackend):
         self._alliance: Optional[bool] = None
         self._alliance_at: Optional[float] = None
         self._samples: List[PoseSample] = []
+        self._sim_truth: Any = None
         self._sent_heartbeat_at: Optional[float] = None
         self._seq = 0
         self.samples_received = 0
@@ -918,6 +941,11 @@ class BridgeNT(NTBackend):
                 value = msg.get("is_red")
                 self._alliance = None if value is None else bool(value)
                 self._alliance_at = now
+            elif kind == "sim_truth":
+                if self.cfg.read_sim_truth:
+                    from .sim_camera import truth_from_row  # simulation only
+
+                    self._sim_truth = truth_from_row(msg, now)
             elif kind == "pose_samples":
                 for row in msg.get("samples", []):
                     sample = PoseSample.from_row(row, received_at=now)
@@ -935,6 +963,13 @@ class BridgeNT(NTBackend):
 
     def read_odometry(self) -> Optional[Tuple[float, float, float, float]]:
         return None  # the bridge delivers pose samples, never the legacy topics
+
+    def read_sim_truth(self) -> Any:
+        # No poll() here: the sim camera thread calls this, and the main loop
+        # already polls the socket every cycle.  Reference reads are atomic.
+        if self.endpoint is not None and self._sim_truth is None and self.cfg.read_sim_truth:
+            self.poll()  # first call before the loop started (tests, startup)
+        return self._sim_truth if self.cfg.read_sim_truth else None
 
     @property
     def delivers_pose_samples(self) -> bool:

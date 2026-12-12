@@ -35,7 +35,7 @@ _PREFIX = struct.Struct(">I")
 MAX_DATAGRAM = 60_000
 
 #: bridge -> perception
-TO_PERCEPTION = frozenset({"heartbeat", "pose_samples", "alliance"})
+TO_PERCEPTION = frozenset({"heartbeat", "pose_samples", "alliance", "sim_truth"})
 #: perception -> bridge
 TO_BRIDGE = frozenset({"heartbeat", "perception_status", "table", "jetson_outputs"})
 MESSAGE_TYPES = TO_PERCEPTION | TO_BRIDGE

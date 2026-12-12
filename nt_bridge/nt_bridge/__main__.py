@@ -18,6 +18,8 @@ def main(argv=None) -> int:
     parser.add_argument("--server", default=None, help="NT server host (default: team roboRIO)")
     parser.add_argument("--team", type=int, default=None)
     parser.add_argument("--period", type=float, default=None, help="loop period, s")
+    parser.add_argument("--sim-truth", action="store_true",
+                        help="SIMULATION ONLY: forward Sim/* ground truth for the sim camera")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not NT_AVAILABLE:
@@ -29,6 +31,8 @@ def main(argv=None) -> int:
         cfg.server_override = args.server
     if args.team is not None:
         cfg.team_number = args.team
+    if args.sim_truth:
+        cfg.read_sim_truth = True
     try:
         run(Bridge(cfg), args.period or cfg.bridge_loop_period_s)
     except KeyboardInterrupt:

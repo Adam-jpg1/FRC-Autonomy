@@ -90,3 +90,34 @@ def test_bridge_forwards_both_ways_end_to_end():
     finally:
         bridge.close()
         perception.close()
+
+
+def test_bridge_forwards_sim_truth_only_when_enabled():
+    from frc_perception.sim_camera import SimTruth
+
+    truth = SimTruth(pose=(1.0, 2.0, 0.3), fuel=((4.0, 2.0, 0.075),),
+                     robots=((6.0, 3.0, 0.0, True),), time=0.0)
+    for enabled in (True, False):
+        cfg = NetworkTablesConfig(backend="bridge", bridge_port=_port(),
+                                  bridge_perception_port=_port(), read_sim_truth=enabled,
+                                  sim_truth_period_s=0.0)
+        fake = FakeNT()
+        fake.read_sim_truth = lambda: truth
+        bridge = bridge_mod.Bridge(cfg, nt=fake)
+        perception = BridgeNT(cfg)
+        perception.connect()
+        try:
+            got = None
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and got is None:
+                bridge.step()
+                perception.poll()
+                got = perception.read_sim_truth()
+                time.sleep(0.002)
+            if enabled:
+                assert got is not None and got.pose == truth.pose and got.robots == truth.robots
+            else:
+                assert got is None
+        finally:
+            perception.close()
+            bridge.close()

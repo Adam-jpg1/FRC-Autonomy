@@ -6,7 +6,8 @@ drift apart.  This module only moves messages:
 
 * NT -> perception: robot pose samples (already in Jetson monotonic time),
   the alliance, and a heartbeat carrying the NT link state and the clock
-  offset diagnostics.
+  offset diagnostics.  With ``--sim-truth`` (simulation only) also the
+  simulator's ground truth, for the frame-free sim camera.
 * perception -> NT: the ``Perception`` diagnostics table, auxiliary tables,
   and perception's heartbeat (tracked so the robot side can tell whether
   perception is alive).
@@ -45,6 +46,8 @@ class Bridge:
         self.forwarded_messages = 0
         self._last_alliance_sent: Optional[float] = None
         self._last_status_published: Optional[float] = None
+        self._last_truth_sent: Optional[float] = None
+        self.forwarded_truth = 0
 
     def start(self) -> None:
         self.nt.connect()
@@ -88,6 +91,16 @@ class Bridge:
         if self._last_alliance_sent is None or now - self._last_alliance_sent >= 0.1:
             self.endpoint.send("alliance", {"is_red": self.nt.read_is_red_alliance()})
             self._last_alliance_sent = now
+        if self.cfg.read_sim_truth and (self._last_truth_sent is None
+                                        or now - self._last_truth_sent >= self.cfg.sim_truth_period_s):
+            # SIMULATION ONLY (--sim-truth): ground truth for the sim camera.
+            truth = self.nt.read_sim_truth()
+            if truth is not None:
+                from frc_perception.sim_camera import truth_to_row
+
+                if self.endpoint.send("sim_truth", truth_to_row(truth)):
+                    self.forwarded_truth += 1
+            self._last_truth_sent = now
         self.seq += 1
         beat: Dict[str, Any] = {
             "seq": self.seq, "nt_connected": bool(connected),

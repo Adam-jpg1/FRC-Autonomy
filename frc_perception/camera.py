@@ -631,6 +631,8 @@ def build_camera_manager(
     freshness_s: float,
     replay_paths: Optional[Dict[str, str]] = None,
     loop_replay: bool = True,
+    sim_feed=None,
+    sim_cfg=None,
 ) -> CameraManager:
     """Create a manager for the enabled cameras.
 
@@ -644,7 +646,15 @@ def build_camera_manager(
         if not cfg.enabled:
             continue
         replay = replay_paths.get(cfg.name)
-        if replay:
+        if cfg.backend == "sim":
+            from .sim_camera import SimFrameSource  # simulation only
+
+            if sim_feed is None or sim_cfg is None:
+                raise ValueError(f"camera {cfg.name!r} has backend 'sim' but no simulator feed")
+            sources.append(SimFrameSource(cfg, sim_cfg, sim_feed, freshness_s=freshness_s))
+        elif cfg.backend == "rendered":
+            raise ValueError(f"camera {cfg.name!r}: backend 'rendered' is not available yet")
+        elif replay:
             sources.append(ReplaySource(cfg, replay, freshness_s, loop=loop_replay))
         else:
             sources.append(ThreadedCamera(cfg, freshness_s))

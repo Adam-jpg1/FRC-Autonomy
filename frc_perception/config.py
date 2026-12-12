@@ -158,6 +158,12 @@ class CameraConfig:
     use_for_apriltags: bool = True
     #: Run the object detector on this camera's frames.
     use_for_objects: bool = True
+    #: Where frames come from.  "device": the real camera (or a replay file).
+    #: "sim": frame-free simulated camera -- boxes computed from simulator
+    #: ground truth (sim_camera.py); only usable against a running
+    #: simulation.  "rendered": a 3D-rendered image fed through the real
+    #: detector (slow, high fidelity).
+    backend: str = "device"
 
     def effective_intrinsics(self) -> Tuple[float, float, float, float]:
         """Return (fx, fy, cx, cy), falling back to an FOV-derived pinhole."""
@@ -1132,6 +1138,16 @@ class NetworkTablesConfig:
     clock_offset_period_s: float = 5.0
     clock_drift_alarm_us: float = 1000.0
 
+    #: SIMULATION ONLY.  Read simulator ground truth (Sim/TruePose, Sim/Fuel,
+    #: Sim/Robots) for the frame-free sim camera.  Off by default: a robot
+    #: config never subscribes to simulator topics.  Turned on by the app
+    #: when a camera has backend "sim", and by ``nt_bridge --sim-truth``.
+    read_sim_truth: bool = False
+    sim_true_pose_topic: str = "Sim/TruePose"
+    sim_fuel_topic: str = "Sim/Fuel"
+    sim_robots_topic: str = "Sim/Robots"
+    #: How often the bridge forwards ground truth (the robot sim runs at 50 Hz).
+    sim_truth_period_s: float = 0.02
 
 @dataclass
 class LoggingConfig:
@@ -1213,6 +1229,49 @@ class JetsonOutputConfig:
 
 
 @dataclass
+class SimCameraConfig:
+    """Error model of the frame-free simulated camera (camera.backend="sim").
+
+    Every value here is a SIMULATION ASSUMPTION, not a measurement of the
+    B0385 or of the detector; scripts/compare_sim_to_real.py exists to
+    replace them with numbers measured on the robot.  Nothing here is used
+    when no camera has backend "sim".
+    """
+
+    seed: int = 0
+    fps: float = 30.0  # sim assumption: B0385 mode not chosen yet
+    #: Capture -> delivery delay (exposure, USB, decode).  Frames are
+    #: stamped with the capture time and released this much later.
+    latency_mean_s: float = 0.035  # sim assumption
+    latency_jitter_s: float = 0.005  # sim assumption (std dev)
+    frame_drop_prob: float = 0.0
+    #: Detection probability falls linearly from near to far range, and is
+    #: zero beyond max_range_m.
+    detect_prob_near: float = 0.95  # sim assumption
+    detect_prob_far: float = 0.50  # sim assumption
+    near_range_m: float = 1.0
+    far_range_m: float = 6.0
+    max_range_m: float = 8.0
+    #: Gaussian noise on each box edge, pixels.
+    box_noise_px: float = 2.0  # sim assumption
+    #: Expected number of spurious fuel boxes per frame (Poisson).
+    false_positives_per_frame: float = 0.02  # sim assumption
+    min_box_px: float = 4.0
+    #: A box is not detected when less than this fraction of it lies in the
+    #: image, or when more than occlusion_hide_fraction of it is covered by
+    #: nearer robots.
+    min_visible_fraction: float = 0.3
+    occlusion_hide_fraction: float = 0.5
+    #: Other robots' geometry for drawing boxes (sim assumptions; the
+    #: physics side uses 0.86 m square bumpers).
+    robot_bumper_size_m: float = 0.86
+    bumper_bottom_m: float = 0.04
+    bumper_top_m: float = 0.17
+    robot_body_height_m: float = 0.75
+    fuel_radius_m: float = 0.075
+
+
+@dataclass
 class AppConfig:
     """The whole configuration.  Build it with :func:`load_config`."""
 
@@ -1254,6 +1313,7 @@ class AppConfig:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     field_data: FieldConfig = field(default_factory=FieldConfig)
     mechanism: MechanismConfig = field(default_factory=MechanismConfig)
+    sim_camera: SimCameraConfig = field(default_factory=SimCameraConfig)
     #: Which profile built this config (reported in logs and snapshots).
     profile: str = "custom"
 
@@ -1533,13 +1593,27 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
     if len(set(map(str, sources))) != len(sources):
         fail("cameras", f"two enabled cameras share a device: {sources}")
 
+    object_backends = {c.backend == "sim" for c in cfg.enabled_cameras if c.use_for_objects}
+    if len(object_backends) > 1:
+        fail("cameras", "object cameras mix 'sim' and real backends; one detector serves them all")
     any_tags = any(c.use_for_apriltags for c in cfg.enabled_cameras)
     any_objects = any(c.use_for_objects for c in cfg.enabled_cameras)
     for cam in cfg.enabled_cameras:
         where = f"cameras[{cam.name}]"
         if cam.color_mode not in ("color", "mono"):
             fail(where + ".color_mode", f"must be 'color' or 'mono', got {cam.color_mode!r}")
-        if not cam.uses_persistent_path:
+        if cam.backend not in ("device", "sim", "rendered"):
+            fail(where + ".backend", f"must be 'device', 'sim' or 'rendered', got {cam.backend!r}")
+        if cam.backend == "sim" and cam.use_for_apriltags:
+            fail(where + ".use_for_apriltags",
+                 "a 'sim' camera produces object boxes only; it has no image for AprilTags")
+        if cam.backend == "rendered":
+            fail(where + ".backend", "'rendered' is not built yet (docs/SIM_FUTURE.md)")
+        if cam.backend != "device":
+            warn(where + ".backend",
+                 f"{cam.backend!r} is a SIMULATED camera: only for use against a simulation, "
+                 "never on the robot")
+        elif not cam.uses_persistent_path:
             must(
                 where + ".device_path",
                 "set a persistent path from `ls -l /dev/v4l/by-id/` (or by-path); "
@@ -1765,6 +1839,7 @@ __all__ = [
     "MODEL_SCHEMAS",
     "MechanismConfig",
     "PROFILES",
+    "SimCameraConfig",
     "ROBOT_CLASSES",
     "AprilTagConfig",
     "CameraConfig",
