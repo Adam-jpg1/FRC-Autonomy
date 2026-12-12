@@ -757,6 +757,11 @@ class NavigationConfig:
     #: that cannot strafe: vy is always 0 in the robot frame).
     drive_profile: str = "holonomic"  # MUST INPUT: what your drivetrain actually is
     grid_resolution_m: float = 0.10
+    #: K8: the team's PathPlanner navgrid (deploy/pathplanner/navgrid.json)
+    #: as the static obstacle map, so the Jetson and PathPlanner agree on
+    #: what is blocked.  Copy it with scripts/sync_navgrid.py.  Empty or
+    #: missing: plan with field_geometry alone (logged).
+    navgrid_path: str = ""
     #: Wall clearance = own_robot_radius_m + this.
     wall_margin_extra_m: float = 0.10
     #: Number of future samples a moving robot is inflated along.
@@ -1300,6 +1305,9 @@ def _profile_frc_7447() -> AppConfig:
     )
     cfg.localization.mode = "external"
     cfg.navigation.drive_profile = "holonomic"  # CTRE Phoenix 6 swerve (TunerConstants.java)
+    # K8: the team's navgrid; sync it with
+    #   python scripts/sync_navgrid.py --team-repo ../2026-rebuilt
+    cfg.navigation.navgrid_path = "data/fields/navgrid_7447.json"
     return cfg
 
 

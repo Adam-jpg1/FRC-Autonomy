@@ -109,6 +109,14 @@ class GridPlanner:
             geometry.blocking_distance(self._gx, self._gy, self.passable_terrain),
             geometry.wall_distance(self._gx, self._gy) - self.wall_extra,
         )
+        if geometry.navgrid is not None:
+            # K8: a grid cell is blocked when it OVERLAPS any blocked navgrid
+            # cell (max-norm distance from its centre below half a cell).
+            # Outside, the value grows with the distance so A* can still
+            # escape a start inside the grid's blocked area outward.
+            nav = geometry.navgrid.signed_distance(self._gx, self._gy, linf=True) - self.resolution / 2
+            self.static_clearance = np.minimum(
+                self.static_clearance, self.required_clearance + np.where(nav > 0, np.inf, nav - 1e-6))
         # Travel-time weighting for passable terrain: a cell where any part
         # of the footprint (circle of robot_radius) is on a zone costs
         # cruise/limit times its length, so A* compares routes by TIME at
@@ -144,6 +152,13 @@ class GridPlanner:
             self.geometry.blocking_distance(x, y, self.passable_terrain),
             self.geometry.wall_distance(x, y) - self.wall_extra,
         )
+        if self.geometry.navgrid is not None:
+            # K8: exact check along segments: the robot CENTRE must stay out
+            # of every blocked navgrid cell (PathPlanner's semantics, no
+            # footprint inflation).  Inside a cell the clearance falls below
+            # what is required by the depth.
+            nav = self.geometry.navgrid.signed_distance(x, y)
+            result = np.minimum(result, np.where(nav > 0, np.inf, self.required_clearance + nav - 1e-6))
         for obstacle in obstacles:
             result = np.minimum(result, np.hypot(x - obstacle.x, y - obstacle.y) - obstacle.radius_m)
         return result

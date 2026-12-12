@@ -134,6 +134,7 @@ class PerceptionApp:
                              "cannot run and navigation will STOP", geometry_error)
         else:
             logger.info("field geometry: %s", self.geometry.label)
+        self._attach_navgrid(cfg.navigation.navgrid_path)
         self.navigator = build_navigator(
             cfg.navigation, self.geometry, FieldBounds.from_field_map(self.field_map))
         if hasattr(self.navigator, "set_cameras"):
@@ -617,6 +618,29 @@ class PerceptionApp:
             views.append((cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg)))
         occluded = getattr(self.navigator, "line_of_sight_blocked", None)
         self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now, occluded))
+
+    def _attach_navgrid(self, path: str) -> None:
+        """K8: use the team's PathPlanner navgrid as the static map so the
+        Jetson and PathPlanner agree on what is blocked.  Missing or
+        malformed: plan with the field geometry alone, and say so."""
+        if not path or self.geometry is None:
+            return
+        from .navgrid import NavGridError, load_navgrid
+
+        try:
+            nav = load_navgrid(path)
+        except (OSError, NavGridError) as exc:
+            logger.error("navgrid %s unavailable (%s); planning with field geometry %s only -- "
+                         "PathPlanner's blocked cells are NOT known to the Jetson planner",
+                         path, exc, self.geometry.label)
+            return
+        if (abs(nav.length_m - self.geometry.length_m) > 0.05
+                or abs(nav.width_m - self.geometry.width_m) > 0.05):
+            logger.warning("navgrid field %.2f x %.2f m differs from geometry %.2f x %.2f m",
+                           nav.length_m, nav.width_m, self.geometry.length_m, self.geometry.width_m)
+        self.geometry.navgrid = nav
+        logger.info("navgrid: %s (%d x %d cells of %.2f m, %d blocked)",
+                    path, nav.cols, nav.rows, nav.node_m, nav.blocked_count)
 
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.

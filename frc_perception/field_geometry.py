@@ -146,6 +146,9 @@ class FieldGeometry:
     todo: List[str] = field(default_factory=list)
     path: str = ""
     sha256: str = ""
+    #: K8: the team's PathPlanner navgrid (navgrid.NavGrid), or None.  Its
+    #: cells keep the robot CENTRE out (PathPlanner's own semantics).
+    navgrid: Any = None
 
     @property
     def label(self) -> str:
@@ -206,6 +209,7 @@ class FieldGeometry:
             "terrain": [z.as_dict() for z in self.terrain],
             "poses": {k: v.as_dict() for k, v in self.poses.items()},
             "source": self.source, "todo": self.todo,
+            "navgrid": None if self.navgrid is None else self.navgrid.summary(),
         }
 
 
