@@ -102,6 +102,10 @@ class CameraConfig:
     # is reported as MUST INPUT, while an explicit 0.0 means "measured, and
     # it is zero" and is accepted.  The math treats None as 0.0 so an
     # unmeasured camera still runs (and produces obviously wrong ranges).
+    #: True while the mount values are a stand-in rather than a measurement
+    #: (the camera may not even be bought yet).  Simulation can use them;
+    #: --check keeps reporting the mount as MUST INPUT until this is False.
+    mount_placeholder: bool = False
     pitch_deg: Optional[float] = None  # MUST INPUT: downward tilt of the optical axis, degrees, DOWN is positive
     yaw_deg: Optional[float] = None    # MUST INPUT: pan of the optical axis, degrees, CCW/left is positive
     roll_deg: Optional[float] = None   # MUST INPUT: rotation about the optical axis, degrees (usually 0, but MEASURE it)
@@ -1365,9 +1369,14 @@ def _profile_frc_7447() -> AppConfig:
                 # MUST INPUT: confirm a mode the camera lists with
                 #   v4l2-ctl -d <path> --list-formats-ext
                 width=1280, height=800, fps=60, fourcc="MJPG",
-                # MUST INPUT: measure the mount on the robot (front-facing).
-                mount_x_m=0.0, mount_y_m=0.0, mount_z_m=0.0,
-                pitch_deg=None, yaw_deg=None, roll_deg=None,
+                horizontal_fov_deg=70.0,  # MUST INPUT: lens not chosen yet (~70 deg)
+                # MUST INPUT: PLACEHOLDER mount (Round 2 answer 2): the
+                # B0385 is not bought yet.  Front-centre of the frame,
+                # lens 0.50 m above the carpet, tilted 15 deg down.  Used
+                # by the simulation; --check reports it until measured.
+                mount_placeholder=True,
+                mount_x_m=0.0, mount_y_m=0.0, mount_z_m=0.50,
+                pitch_deg=15.0, yaw_deg=0.0, roll_deg=0.0,
                 use_for_objects=True,
                 use_for_apriltags=False,
             ),
@@ -1549,6 +1558,9 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
                 fail(where, "focal lengths must be positive")
             if abs(fx - fy) / max(fx, fy) > 0.15:
                 warn(where, f"fx and fy differ by >15% ({fx:.1f} vs {fy:.1f}); re-check the calibration")
+        if cam.mount_placeholder:
+            must(where + ".mount", "placeholder mount values (simulation only); measure x/y/z and "
+                 "pitch/yaw/roll on the robot, then set mount_placeholder = False")
         if cam.mount_z_m <= 0.0:
             must(where + ".mount_z_m", "measure the lens height above the floor; ground ranging is impossible without it")
         missing = [n for n in ("pitch_deg", "yaw_deg", "roll_deg") if getattr(cam, n) is None]

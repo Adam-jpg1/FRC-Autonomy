@@ -30,9 +30,11 @@ def test_k3_one_colour_object_camera_and_no_jetson_tag_cameras():
 
 
 def test_k3_mount_stays_unmeasured():
+    # Changed requirement (Round 2 answer 2): the camera now carries a
+    # PLACEHOLDER mount for simulation, but it is still not a measurement
+    # and is still reported as MUST INPUT.
     cam = load_config("frc_7447").enabled_cameras[0]
-    assert (cam.mount_x_m, cam.mount_y_m, cam.mount_z_m) == (0.0, 0.0, 0.0)
-    assert cam.pitch_deg is None and cam.yaw_deg is None and cam.roll_deg is None
+    assert cam.mount_placeholder is True
     issues = [i for i in validate_config(load_config("frc_7447")) if i.severity == "MUST INPUT"]
     assert any("cam0" in i.where or "cam0" in i.message for i in issues)
 
@@ -101,4 +103,5 @@ def test_k9_unconfirmed_physical_values_stay_unfilled():
     cfg = load_config("frc_7447")
     assert cfg.navigation.max_decel_mps2 == load_config("frc_dual_color").navigation.max_decel_mps2
     assert "navigation.max_decel_mps2" not in cfg.value_sources
-    assert cfg.enabled_cameras[0].pitch_deg is None
+    assert cfg.enabled_cameras[0].mount_placeholder is True  # placeholder, not measured
+    assert not any(k.startswith("cameras") for k in cfg.value_sources)
