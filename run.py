@@ -633,6 +633,23 @@ def main(argv: Optional[List[str]] = None) -> int:
             radius = half_side * 2**.5
             cfg.navigation.opponent_radius_m = max(radius, cfg.navigation.opponent_radius_m)
             cfg.jetson_outputs.default_robot_radius_m = max(radius, cfg.jetson_outputs.default_robot_radius_m)
+        # Phase 2 arms: FRC_SIM_ROBOT_CENTER=near_face selects the Phase 1
+        # obstacle model for paired benchmarks (default: footprint).
+        center = os.environ.get("FRC_SIM_ROBOT_CENTER")
+        if center in ("footprint", "near_face"):
+            cfg.ranging.robot_center_model = center
+        if cfg.ranging.robot_center_model == "footprint":
+            # The synthetic bumper labels have a known size and lower edge:
+            # configured as "the largest robot we expect" (no per-object truth).
+            cfg.ranging.other_robot_half_side_m = cfg.sim_camera.robot_bumper_size_m / 2
+            for key in ("robot", "bumper_blue", "bumper_red"):
+                cfg.ranging.class_contact_height_m[key] = cfg.sim_camera.bumper_bottom_m
+        # Phase 2C arms: FRC_SIM_VISIBILITY=0 disables the unseen-space cap.
+        if os.environ.get("FRC_SIM_VISIBILITY") == "0":
+            cfg.visibility.enabled = False
+        # Synthetic robots are solid bodies this tall; the sim detector labels
+        # them whenever their bumper band is in frame.
+        cfg.visibility.obstacle_height_m = cfg.sim_camera.bumper_top_m
         if os.environ.get("FRC_SIM_REAR") == "1":
             from dataclasses import replace
             cfg.cameras.append(replace(cfg.cameras[0], name="rear", device_index=1, yaw_deg=180.))

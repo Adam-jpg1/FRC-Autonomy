@@ -64,6 +64,16 @@ def _attach_fixture_reference(folder, run, rows):
         s["navigation"]["follower"] = dict(path=path, source="fixture r(t)", t=t0)
 
 
+def execution_of(folder):
+    """The execution architecture a trial ran with (command.json --execution)."""
+    command = folder / "command.json"
+    try:
+        argv = json.loads(command.read_text())
+    except (OSError, ValueError):
+        return "unknown"
+    return argv[argv.index("--execution") + 1] if "--execution" in argv else "endpoint"
+
+
 def annotate(path):
     trial = json.loads(path.read_text())
     rows = trial["rows"]
@@ -123,6 +133,7 @@ def annotate(path):
         reason = s["navigation"].get("replan_reason")
         if reason and reason != "no_plan":
             events.append(dict(t=t, kind="replan", label=str(reason)))
+    run["header"]["execution"] = execution_of(path.parent)
     _attach_fixture_reference(path.parent, run, rows)
     events.sort(key=lambda e:e["t"])
     trial["metrics"]["recorded_cycles"] = sum(not s.get("sampled") for s in run["snapshots"])

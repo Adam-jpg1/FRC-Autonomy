@@ -223,6 +223,10 @@ def _enabled_app():
     cfg.logging.decision_log_enabled = False
     cfg.controller.enabled = True  # in memory only: nothing is connected
     cfg.navigation.allow_unverified_geometry = True  # simulation
+    # These tests exercise command/slew semantics with NO camera at all; the
+    # Phase 2 visibility cap (correctly) limits such a robot to a creep.  It
+    # has its own tests in tests/test_visibility.py.
+    cfg.visibility.enabled = False
     nt = ScriptedNT()
     app = PerceptionApp(cfg, nt=nt)
     app.navigator.set_goal(NamedPose("goal", 12.0, 4.0, None, 0.2))

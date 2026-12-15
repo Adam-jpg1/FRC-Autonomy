@@ -160,6 +160,12 @@ class PerceptionApp:
                  for c in cfg.cameras if c.enabled and getattr(c, "use_for_objects", True)
                  and c.yaw_deg is not None],
                 cfg.world_model.expire_timeout_robot_s, cfg.world_model.clear_in_view_after_s)
+        self.visibility = None
+        if self.geometry is not None and cfg.visibility.enabled:
+            from .visibility import VisibilityMap
+            self.visibility = VisibilityMap(self.geometry.length_m, self.geometry.width_m, cfg.visibility)
+        #: Last visibility speed cap applied (for decision snapshots).
+        self.last_visibility: Optional[Dict[str, Any]] = None
         self.controller = VirtualController(cfg.controller)
         self.nt: NTBackend = nt if nt is not None else make_nt_backend(cfg.networktables)
         self.detector.mono_cameras = {cam.name for cam in cfg.cameras if cam.is_mono}
@@ -574,22 +580,26 @@ class PerceptionApp:
                 if estimate is not None:
                     self._count_rejection(estimate.rejection)
                 continue
-            results.append(
-                RobotObservation(
-                    camera_id=detection.camera_id,
-                    timestamp=detection.capture_timestamp,
-                    class_name=class_name,
-                    role=role,
-                    confidence=detection.confidence,
-                    x_robot_m=estimate.x_robot_m,
-                    y_robot_m=estimate.y_robot_m,
-                    range_m=estimate.range_m,
-                    bearing_rad=estimate.bearing_rad,
-                    quality=estimate.quality,
-                    frame_sequence=detection.frame_sequence,
-                    alliance_hint=hint,
-                )
+            footprint = None
+            if class_name != CLASS_FUEL and self.cfg.ranging.robot_center_model == "footprint":
+                footprint = robot_footprint_from_range(detection, estimate, cam,
+                                                       other_robot_half_side(self.cfg))
+            fields = dict(
+                camera_id=detection.camera_id,
+                timestamp=detection.capture_timestamp,
+                class_name=class_name,
+                role=role,
+                confidence=detection.confidence,
+                x_robot_m=estimate.x_robot_m,
+                y_robot_m=estimate.y_robot_m,
+                range_m=estimate.range_m,
+                bearing_rad=estimate.bearing_rad,
+                quality=estimate.quality,
+                frame_sequence=detection.frame_sequence,
+                alliance_hint=hint,
             )
+            fields.update(footprint_fields(footprint))
+            results.append(RobotObservation(**fields))
         return results
 
     def _count_rejection(self, reason) -> None:
@@ -622,6 +632,8 @@ class PerceptionApp:
             # Field-space tracks recorded against an unknown pose are worse
             # than no tracks: they look authoritative and are wrong.
             self.world.clear()
+            if self.visibility is not None:
+                self.visibility.clear()
             return
         field_observations = []
         for observation in observations:
@@ -651,6 +663,7 @@ class PerceptionApp:
                 frame_sequence=observation.frame_sequence,
                 alliance_hint=observation.alliance_hint,
                 projected_with_pose=(pose.x, pose.y, pose.theta),
+                **visible_field_fields(observation, pose),
             ))
         self.world.update(field_observations, now)
         pose = pose_estimate.pose
@@ -675,6 +688,14 @@ class PerceptionApp:
             views.append((cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg)))
         occluded = getattr(self.navigator, "line_of_sight_blocked", None)
         self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now, occluded))
+        if self.visibility is not None:
+            from .visibility import camera_cones
+            active = None if self.synthetic_observations else set(getattr(self, "_viewed_cameras", set()))
+            cones = camera_cones(self.cfg.cameras, pose, self.cfg.world_model.view_clear_range_m, active,
+                                 self.cfg.visibility.obstacle_height_m)
+            occluders = [(t.x, t.y, t.radius_m or robot_obstacle_radius(self.cfg))
+                         for t in self.world.collision_robots(now)]
+            self.visibility.observe(cones, now, occluders)
 
     def _attach_navgrid(self, path: str) -> None:
         """K8: use the team's PathPlanner navgrid as the static map so the
@@ -755,7 +776,7 @@ class PerceptionApp:
             auth = self.goal_authorization()
             if not auth["authorized"]:
                 blocked = f"not authorized: {auth['why']}"
-        radius = self.cfg.jetson_outputs.default_robot_radius_m
+        radius = max(self.cfg.jetson_outputs.default_robot_radius_m, robot_obstacle_radius(self.cfg))
         robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius)
                   for t in self.world.collision_robots(now)]
         req = GoalRequest(
@@ -774,10 +795,10 @@ class PerceptionApp:
             nav = self.cfg.navigation
             payload["motion"] = motion_reference_packet(
                 motion, pose_estimate.pose, out.heartbeat, out.valid, cfg,
-                max_speed=nav.max_speed_mps, max_accel=nav.max_accel_mps2)
+                max_speed=self._reference_speed_cap(nav.max_speed_mps), max_accel=nav.max_accel_mps2)
             # The envelope, not |intent|: Java's bounded latency correction
             # must not be clipped back to the feedforward speed.
-            payload["speed_limit_mps"] = nav.max_speed_mps if out.valid else 0.0
+            payload["speed_limit_mps"] = self._reference_speed_cap(nav.max_speed_mps) if out.valid else 0.0
         if os.environ.get("FRC_SIM_TRACE") == "1" and os.environ.get("FRC_SIM_SESSION"):
             payload["trace"] = [motion.vx_mps, motion.vy_mps, motion.omega_radps,
                                 float(motion.field_relative), now, time.monotonic()]
@@ -848,6 +869,9 @@ class PerceptionApp:
             # last confirmed.
             since = None if reset.get("cause") == "team_pose_discontinuity" else reset.get("suspect_since")
             result = self.world.reproject(tuple(delta), since)
+        if self.visibility is not None:
+            # "Observed clear" was recorded in the old frame: forget it.
+            self.visibility.clear()
         if self.navigator is not None and hasattr(self.navigator, "invalidate_route"):
             self.navigator.invalidate_route("localization_reset")
         reset.update(result, cycle=self.stats.frame_counter)
@@ -895,7 +919,48 @@ class PerceptionApp:
         motion = self.navigator.plan(pose_estimate, fuel, robots, now)
         if report:
             self.navigator.last_decision["execution"] = report
-        return motion
+        return self._limit_by_visibility(motion, pose_estimate, now)
+
+    def _reference_speed_cap(self, max_speed: float) -> float:
+        """The motion reference's local speed cap: never above the visibility cap,
+        so Java's bounded position correction cannot exceed it either."""
+        v = self.last_visibility
+        return min(max_speed, v["cap_mps"]) if v and v.get("limited") else max_speed
+
+    def _limit_by_visibility(self, motion: DesiredMotion, pose_estimate, now: float) -> DesiredMotion:
+        """Phase 2C: never translate faster than observed space allows stopping.
+
+        Applied to the final planner command, so the endpoint speed limit and
+        the motion reference both carry it.  Only ever lowers a speed.
+        """
+        self.last_visibility = None
+        vis = self.visibility
+        if (vis is None or not pose_estimate.valid or motion.hard_stop
+                or motion.translation_inhibited or not (motion.vx_mps or motion.vy_mps)):
+            return motion
+        pose = pose_estimate.pose
+        vx, vy = motion.vx_mps, motion.vy_mps
+        if not motion.field_relative:
+            c, s = math.cos(pose.theta), math.sin(pose.theta)
+            vx, vy = c * vx - s * vy, s * vx + c * vy
+        nav = self.cfg.navigation
+        half = nav.own_robot_radius_m / math.sqrt(2.0)
+        cap = vis.speed_cap(pose.x, pose.y, vx, vy, nav.own_half_length_m or half,
+                            nav.own_half_width_m or half, pose.theta, now,
+                            other_robot_half_side(self.cfg))
+        self.last_visibility = dict(cap_mps=cap.cap_mps, observed_m=cap.observed_m,
+                                    direction_rad=cap.direction_rad, limited=cap.limited,
+                                    reason=cap.reason)
+        if not cap.limited:
+            return motion
+        k = cap.cap_mps / math.hypot(vx, vy)
+        from dataclasses import replace
+        limited = replace(motion, vx_mps=motion.vx_mps * k, vy_mps=motion.vy_mps * k,
+                          reason=f"{motion.reason}; {cap.reason}")
+        decision = getattr(self.navigator, "last_decision", None)
+        if isinstance(decision, dict):
+            decision["visibility"] = self.last_visibility
+        return limited
 
     def _publish(self, frames, pose_estimate, motion, controller_state, now: float,
                  planner_motion: DesiredMotion) -> None:
@@ -1449,14 +1514,60 @@ def fuel_in_robot_box(fuel: Detection, robots: Sequence[Detection], margin_px: f
     return False
 
 
+def other_robot_half_side(cfg) -> float:
+    """The ASSUMED half side of other robots (one source of truth)."""
+    half = cfg.ranging.other_robot_half_side_m
+    if half is None:
+        half = cfg.navigation.opponent_radius_m / math.sqrt(2.0)
+    return float(half)
+
+
+def robot_obstacle_radius(cfg) -> float:
+    """Occupancy radius of a robot track whose extent is unknown."""
+    from .robot_footprint import enclosing_radius
+
+    if cfg.ranging.robot_center_model == "footprint":
+        return max(cfg.navigation.opponent_radius_m, enclosing_radius(other_robot_half_side(cfg)))
+    return cfg.navigation.opponent_radius_m
+
+
+def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float):
+    """Centre + occupancy of a robot from its ranged VISIBLE point (audit M8)."""
+    from .robot_footprint import estimate_center
+
+    clipped = detection.x1 <= 1 or detection.x2 >= cam.width - 1
+    return estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
+                           half_side, partial=clipped)
+
+
+def footprint_fields(fp) -> dict:
+    """RobotObservation keyword overrides for a footprint estimate."""
+    if fp is None:
+        return {}
+    return dict(x_robot_m=fp.center_x_m, y_robot_m=fp.center_y_m,
+                range_m=math.hypot(fp.center_x_m, fp.center_y_m),
+                bearing_rad=math.atan2(fp.center_y_m, fp.center_x_m),
+                visible_x_robot_m=fp.visible_x_m, visible_y_robot_m=fp.visible_y_m,
+                extent_radius_m=fp.extent_radius_m, partial=fp.partial)
+
+
+def visible_field_fields(observation, pose) -> dict:
+    """FieldObservation keyword additions: visible point and extent."""
+    vx, vy = getattr(observation, "visible_x_robot_m", None), getattr(observation, "visible_y_robot_m", None)
+    out = {"extent_radius_m": getattr(observation, "extent_radius_m", None)}
+    if vx is not None and vy is not None:
+        out["visible_x_field_m"], out["visible_y_field_m"] = robot_to_field(vx, vy, pose.x, pose.y, pose.theta)
+    return out
+
+
 def _range_one(detection: Detection, cam, ranging, known_width, contact_height=None):
     """Range one detection.  Module level so the call site stays readable."""
     from .geometry import estimate_ground_object
 
     hit = estimate_ground_object(detection.bbox, cam, ranging, known_width, contact_height)
-    # A clipped band has no reliable center. Keep the conservative near
-    # surface there. The offset is along the ray from the lens, not the origin.
-    offset = ranging.robot_face_to_center_m
+    # Legacy near-face model only.  The footprint model (default) applies its
+    # own along-ray offset afterwards in _range_detections.
+    offset = ranging.robot_face_to_center_m if ranging.robot_center_model == "near_face" else None
     if (hit.valid and detection.class_name != CLASS_FUEL and offset
             and contact_height is not None and detection.x1 > 1 and detection.x2 < cam.width-1):
         dx, dy = hit.x_robot_m-cam.mount_x_m, hit.y_robot_m-cam.mount_y_m

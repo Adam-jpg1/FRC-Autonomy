@@ -1,6 +1,7 @@
 """Sequential, single-worker execution ablation. Always save failed attempts."""
 
 import argparse
+import os
 import json
 import random
 import subprocess
@@ -23,6 +24,11 @@ def main():
     p.add_argument("--nt", choices=("direct", "bridge"), default="direct")
     p.add_argument("--seconds", type=float, default=8)
     p.add_argument("--order-seed", type=int, default=7447)
+    p.add_argument("--variant", action="append", default=[],
+                   help="LABEL[:KEY=VAL,...] extra environment for one arm variant; "
+                        "each arm runs once per variant (default: one unlabelled variant)")
+    p.add_argument("--extra", nargs="*", default=[],
+                   help="extra run_full_sim.py arguments for every trial")
     p.add_argument("--video", action="store_true")
     p.add_argument("--arms", nargs="+", choices=("endpoint", "rolling", "motion"),
                    default=["endpoint", "rolling"])
@@ -39,10 +45,12 @@ def main():
             for kind, cases in (("motion", args.motion), ("live", args.live)):
                 for case in cases:
                     pair = args.out / f"{kind}-{case}-{seed}"
-                    arms = list(args.arms)
+                    arms = [(arm, v) for arm in args.arms for v in (args.variant or [""])]
                     rng.shuffle(arms)
-                    for arm in arms:
-                        out = pair / arm
+                    for arm, variant in arms:
+                        label, _, spec = variant.partition(":")
+                        extra_env = dict(kv.split("=", 1) for kv in spec.split(",") if kv)
+                        out = pair / (f"{arm}-{label}" if label else arm)
                         cmd = [
                             sys.executable,
                             str(RUN),
@@ -78,11 +86,15 @@ def main():
                                 "--seconds",
                                 str(args.seconds),
                             ]
-                        status = subprocess.run(cmd, check=False).returncode
+                        cmd += list(args.extra)
+                        env = dict(os.environ, **extra_env)
+                        status = subprocess.run(cmd, check=False, env=env).returncode
                         result = dict(
                             case=case,
                             kind=kind,
                             arm=arm,
+                            variant=label,
+                            env=extra_env,
                             repeat=seed,
                             status=status,
                             argv=cmd,

@@ -1570,8 +1570,11 @@ function details(i) {
     if(a) {
       const vec=v=>v.map(x=>num(x,2)).join(" / ");
       o.push('<h3>Decision '+num(a[0],0)+' · command '+num(a[4],0)+'</h3>');
-      const motionRef=S.header?.execution==='motion';
-      o.push('<div>'+(motionRef?'Motion reference · segment start x / y / yaw ':(a[5]?'Short alignment':'PathPlanner')+' · endpoint x / y / yaw ')+vec(a.slice(6,9))+'</div>');
+      const ex=S.header?.execution, motionRef=ex==='motion';
+      const label=motionRef?'Motion reference · segment start x / y / yaw '
+        :ex===undefined||ex==='unknown'?'Execution architecture not recorded · reference x / y / yaw '
+        :(a[5]?'Short alignment':'PathPlanner')+' · endpoint x / y / yaw ';
+      o.push('<div>'+label+vec(a.slice(6,9))+'</div>');
       if(b) o.push('<div>Jetson '+(b[7]?'field':'body')+' vx / vy / ω '+vec(b.slice(4,7))+'</div>');
       o.push('<div>Java limited field '+vec([a[9]*a[12],a[10]*a[12],a[11]])+' · observed '+vec(a.slice(14,17))+'</div>');
       o.push('<div>Publish → request '+num((a[3]-a[1])/1000,1)+' ms · validation → request '+num((a[3]-a[2])/1000,2)+' ms</div>');

@@ -41,7 +41,7 @@ import numpy as np
 from .config import NavigationConfig
 from .collection import Sweeps
 from .corridors import Corridors
-from .crossing import CrossingEvaluator, MovingRobot, moving_robots
+from .crossing import CrossingEvaluator, MovingRobot, moving_robots, robot_radius
 from .field_geometry import FieldGeometry, NamedPose
 from .follower import FollowCommand, make_follower, stopping_speed
 from .geometry import wrap_angle
@@ -600,7 +600,7 @@ class PlanningNavigator:
             if self._last_moving.get(track.track_id, -math.inf) < track.last_seen - cfg.unseen_guard_recent_motion_s:
                 continue  # last seen parked: ordinary staleness growth only
             reach = min(cfg.unseen_robot_speed_mps * unseen, cfg.unseen_guard_max_reach_m)
-            keep_out = cfg.opponent_radius_m + reach + cfg.own_robot_radius_m
+            keep_out = robot_radius(track, cfg) + reach + cfg.own_robot_radius_m
             here = math.hypot(pose.x - track.x, pose.y - track.y)
             dists = [math.hypot(x - track.x, y - track.y) for x, y in samples]
             nearest = min(dists)
@@ -827,12 +827,12 @@ class PlanningNavigator:
             # Seen too briefly for a velocity: it may already be moving at up
             # to the assumed top speed, in any direction.
             dev = min(cfg.unseen_robot_speed_mps * tau, cfg.unseen_guard_max_reach_m)
-            return track.x, track.y, cfg.opponent_radius_m + dev
+            return track.x, track.y, robot_radius(track, cfg) + dev
         vx, vy = (track.vx, track.vy) if (track.velocity_valid and kind == "moving") else (0.0, 0.0)
         v0 = math.hypot(vx, vy)
         dev = min(0.5 * cfg.unseen_robot_accel_mps2 * tau * tau, (cfg.unseen_robot_speed_mps + v0) * tau,
                   cfg.unseen_guard_max_reach_m)
-        return track.x + vx * tau, track.y + vy * tau, cfg.opponent_radius_m + dev
+        return track.x + vx * tau, track.y + vy * tau, robot_radius(track, cfg) + dev
 
     def _lost_regions(self, cands, now: float) -> List[Dict[str, Any]]:
         out = []
@@ -1016,10 +1016,10 @@ class PlanningNavigator:
             if own is not None and growth > 0.0:
                 # Never grow into the clearance we need where we stand now:
                 # otherwise our own position "obstructs" every route.
-                room = (math.hypot(own[0] - x, own[1] - y) - cfg.opponent_radius_m
+                room = (math.hypot(own[0] - x, own[1] - y) - robot_radius(track, cfg)
                         - cfg.own_robot_radius_m - cfg.safety_margin_m)
                 growth = max(0.0, min(growth, room))
-            radius = cfg.opponent_radius_m + growth
+            radius = robot_radius(track, cfg) + growth
             kind = "stale" if growth > 0.05 else "observed"
             if track.velocity_valid:
                 # Bring the track to the present (bounded), then sweep forward.
@@ -1784,7 +1784,7 @@ class PlanningNavigator:
             if t.track_id in seen_ids or lv is None or now - lv[2] > 1.5:
                 continue
             robots.append(MovingRobot(t.track_id, t.x, t.y, lv[0], lv[1], t.last_seen,
-                                      cfg.opponent_radius_m, True))
+                                      robot_radius(t, cfg), True))
         live = {t.track_id for t in tracks}
         self._guard_last_v = {k: v for k, v in last_v.items() if k in live and now - v[2] <= 3.0}
         if not robots:

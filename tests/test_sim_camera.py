@@ -303,7 +303,9 @@ def test_visible_bumper_ranges_to_center_in_camera_frame(yaw):
     sc = _perfect()
     truth = _truth(robots=[(2.1 + sign * 2., 4., 0., True)])
     det, = detections_for(truth, cam, sc, SINGLE, _rng())
-    cfg = RangingConfig(robot_face_to_center_m=.43)
+    # The fixed face-to-centre offset is the LEGACY model; Phase 2's default
+    # footprint model is covered in tests/test_robot_footprint.py.
+    cfg = RangingConfig(robot_face_to_center_m=.43, robot_center_model="near_face")
     estimate = _range_one(det, cam, cfg, None, sc.bumper_bottom_m)
     assert estimate.valid
     assert estimate.x_robot_m == pytest.approx(.1 + sign * 2., abs=.015)

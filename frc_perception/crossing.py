@@ -54,6 +54,17 @@ from .config import NavigationConfig
 from .geometry import wrap_angle
 from .types import Track
 
+
+def robot_radius(track, cfg) -> float:
+    """Physical occupancy radius of a robot track.
+
+    The track's own extent (set by the footprint model from its bumper
+    measurements) when known, else the configured opponent radius.  Never
+    smaller than the configured radius.
+    """
+    extent = getattr(track, "radius_m", None)
+    return max(cfg.opponent_radius_m, extent) if extent else cfg.opponent_radius_m
+
 Point = Tuple[float, float]
 
 
@@ -303,7 +314,7 @@ def moving_robots(cfg: NavigationConfig, tracks: Sequence[Track], now: float,
         if not ignore_age and now - track.last_seen > cfg.crossing_max_track_age_s:
             continue
         out.append(MovingRobot(track.track_id, track.x, track.y, track.vx, track.vy, track.last_seen,
-                               cfg.opponent_radius_m, bool(getattr(track, "maneuver", False))))
+                               robot_radius(track, cfg), bool(getattr(track, "maneuver", False))))
     return out
 
 

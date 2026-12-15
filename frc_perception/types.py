@@ -316,6 +316,17 @@ class RobotObservation:
     #: Alliance COLOUR the detector claimed ("red" | "blue" | "unknown").
     #: Evidence only -- never a decision.  Always "unknown" in mono mode.
     alliance_hint: str = "unknown"
+    #: Robots only: the MEASURED visible surface point (robot frame).  For a
+    #: robot, x_robot_m/y_robot_m above is the estimated CENTRE.  None for
+    #: game pieces and for the legacy near-face model.
+    visible_x_robot_m: Optional[float] = None
+    visible_y_robot_m: Optional[float] = None
+    #: Radius around the centre that contains the robot's whole footprint
+    #: for every orientation (physical occupancy only).  None == unknown,
+    #: use the configured default radius.
+    extent_radius_m: Optional[float] = None
+    #: True when the box was clipped by the image edge.
+    partial: bool = False
 
 
 @dataclass
@@ -340,6 +351,11 @@ class FieldObservation:
     #: Robot pose used to project this observation (the pose AT the frame's
     #: measurement time, not the cycle's pose).
     projected_with_pose: Optional["Pose2d"] = None
+    #: Robots: measured visible surface point in the field frame.
+    visible_x_field_m: Optional[float] = None
+    visible_y_field_m: Optional[float] = None
+    #: Robots: physical occupancy radius around the centre (see RobotObservation).
+    extent_radius_m: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -506,6 +522,13 @@ class Track:
     maneuver: bool = False
     #: 1-sigma uncertainty of each velocity component, m/s (inf = unknown).
     velocity_sigma: float = math.inf
+    #: Physical occupancy radius around (x, y) for robots, metres.  None ==
+    #: unknown (consumers use their configured default).  Read by the
+    #: planner and published in Jetson/Robots.
+    radius_m: Optional[float] = None
+    #: Last measured visible surface point of a robot (field frame).
+    visible_x: Optional[float] = None
+    visible_y: Optional[float] = None
 
     def staleness(self, now: float) -> float:
         return now - self.last_seen

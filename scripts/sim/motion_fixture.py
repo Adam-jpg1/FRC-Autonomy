@@ -71,6 +71,23 @@ def reference(case, t):
     return [x, y, h], valid
 
 
+def endpoint_follower(case, t, measured, kp=2.0, k_theta=3.0, max_speed=1.5,
+                      max_omega=math.radians(540), dt=0.02):
+    """Motion-arm intent for an endpoint case: the goal's own rate plus a
+    proportional correction toward it, capped at the endpoint arm's 1.5 m/s."""
+    (x, y, h), _ = reference(case, t)
+    (x1, y1, h1), _ = reference(case, t + dt)
+    mx, my, mh = measured
+    vx = (x1 - x) / dt + kp * (x - mx)
+    vy = (y1 - y) / dt + kp * (y - my)
+    speed = math.hypot(vx, vy)
+    if speed > max_speed:
+        vx, vy = vx * max_speed / speed, vy * max_speed / speed
+    dh = math.atan2(math.sin(h1 - h), math.cos(h1 - h)) / dt
+    eh = math.atan2(math.sin(h - mh), math.cos(h - mh))
+    return vx, vy, max(-max_omega, min(max_omega, dh + k_theta * eh))
+
+
 def main(case):
     import ntcore
 
@@ -96,7 +113,7 @@ def main(case):
     io._instance = nt
     cfg = JetsonOutputConfig()
     traj = case[5:] if case.startswith("traj:") else None
-    cfg.motion_reference = traj is not None and os.environ.get("FRC_SIM_EXECUTION") == "motion"
+    cfg.motion_reference = os.environ.get("FRC_SIM_EXECUTION") == "motion"
     log_path = os.environ.get("FRC_SIM_FIXTURE_LOG")
     log = open(log_path, "w") if log_path else None
     origin = None
@@ -121,6 +138,16 @@ def main(case):
             valid &= fresh
             payload = dict(goal=goal, goal_valid=valid, speed_limit_mps=1.5 if valid else 0.0,
                            goal_reason=case, heartbeat=beat, robots=[])
+            if cfg.motion_reference:
+                raw = pose.get()
+                measured = decode_pose2d(raw) if len(raw) == 24 else tuple(goal)
+                vx, vy, w = endpoint_follower(case, t, measured)
+                payload["motion"] = motion_reference_packet(
+                    DesiredMotion(vx_mps=vx, vy_mps=vy, omega_radps=w, field_relative=True),
+                    Pose2d(*measured), beat, valid, cfg, max_speed=1.5, max_accel=4.5)
+            if log and origin is not None:
+                log.write(json.dumps(dict(beat=beat, tick=sample.value, origin=origin, t=t,
+                                          goal=goal, valid=valid)) + "\n")
         else:
             raw = pose.get()
             measured = decode_pose2d(raw) if len(raw) == 24 else trajectory_fixtures.START

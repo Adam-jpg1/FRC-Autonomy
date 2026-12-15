@@ -378,6 +378,21 @@ class RangingConfig:
     #: approximate the robot centre.  None == not applied (near face used,
     #: which is the conservative choice for collision checking).
     robot_face_to_center_m: Optional[float] = None
+    #: How a robot box becomes an obstacle (Phase 2, audit M8).
+    #:   "footprint" (default): the ranged point is the VISIBLE surface; the
+    #:     centre is placed behind it along the view ray for an unknown
+    #:     orientation and the occupancy radius covers every orientation
+    #:     (frc_perception/robot_footprint.py).
+    #:   "near_face": Phase 1 behaviour (visible point used as the centre,
+    #:     plus robot_face_to_center_m when set).  Kept only for paired
+    #:     benchmarks; it under-covers the far half of the robot.
+    robot_center_model: str = "footprint"
+    #: ASSUMED half side of another robot's bumpered footprint, metres.  The
+    #: camera cannot measure it.  None == derive from
+    #: navigation.opponent_radius_m / sqrt(2) (same assumption, one source).
+    #: Use the largest robot you expect to meet: a smaller value shrinks the
+    #: obstacle and moves the centre estimate toward us.
+    other_robot_half_side_m: Optional[float] = None
 
 
 # ===========================================================================
@@ -751,6 +766,10 @@ class NavigationConfig:
     # -- Opponent avoidance ------------------------------------------------
     opponent_radius_m: float = 0.55      # MUST INPUT: half the diagonal of a bumpered FRC robot, meters (measure one)
     own_robot_radius_m: float = 0.55     # MUST INPUT: half the diagonal of YOUR bumpered robot, meters
+    #: Half bumper length (along heading) and half width of YOUR robot, for
+    #: direction-dependent checks.  None == own_robot_radius_m / sqrt(2).
+    own_half_length_m: Optional[float] = None
+    own_half_width_m: Optional[float] = None
     #: The robot's free top speed (informational; caps are max_speed_mps).
     robot_top_speed_mps: Optional[float] = None
     safety_margin_m: float = 0.35
@@ -1299,6 +1318,54 @@ class SimCameraConfig:
 
 
 @dataclass
+class VisibilityConfig:
+    """Phase 2C: unseen space is not empty (frc_perception/visibility.py)."""
+
+    enabled: bool = True
+    #: 0.1 m: a 0.2 m grid cannot tell "beside us" from "in our path" and
+    #: capped forward travel forever (tests/test_visibility.py).  Desktop cost
+    #: ~2.4 ms per cap query, ~0.7 ms per update (unverified on the Jetson).
+    cell_m: float = 0.1
+    #: A cell counts as clear evidence for this long after it was observed.
+    #: What this limit protects against is a STATIONARY robot in space we have
+    #: never looked at (the Phase 1 parked-blocker contact): a cell we saw empty
+    #: a few seconds ago cannot hold a robot that has not moved.  A robot that
+    #: MOVES into a blind region after we looked is NOT covered here; it is the
+    #: tracker's and the Java veto's job (documented limitation).  Short
+    #: windows (0.6-2 s) made the cap self-sustaining: creeping at the minimum
+    #: speed let the evidence beside us expire before it could be renewed.
+    #: UNVERIFIED default.
+    fresh_s: float = 10.0
+    #: Height of the lowest part of a robot that the detector reliably sees
+    #: (its body, not just the bumper), metres.  Sets each camera's nearest
+    #: visible range for robots.  None == the floor (most conservative: the
+    #: whole band in front of the lens the floor is not visible counts as
+    #: unseen).  UNVERIFIED on the real detector: measure whether a robot
+    #: filling the frame is still detected.
+    obstacle_height_m: Optional[float] = None
+    #: Braking deceleration used for the cap.  Matches the Java veto's 2 m/s^2
+    #: until the drivetrain is calibrated (NEXT_PHASES_NOTES acceleration
+    #: characterization; never raised on simulator evidence alone).
+    brake_mps2: float = 2.0
+    #: Perception-to-execution latency covered at constant speed, s.
+    #: Unverified default: one 20 Hz detection frame + one 20 ms robot loop
+    #: + capture/transport (measured ~20 ms publish->request in Phase 1).
+    latency_s: float = 0.12
+    #: Clearance kept beyond the stopping distance (localisation + footprint
+    #: rounding), metres.
+    margin_m: float = 0.15
+    #: Look this far at most; beyond it every speed we can reach can stop.
+    horizon_m: float = 4.0
+    #: Never cap below this (creeping into the unknown still lets the
+    #: cameras see it; 0 would deadlock a robot with no camera that way).
+    min_cap_mps: float = 0.35
+    #: Extra half-width added to our own half width for the swept corridor.
+    #: 0: a robot that could only hide exactly beside us must not cap forward
+    #: travel forever (the region beside us moves with us and is never seen).
+    corridor_margin_m: float = 0.0
+
+
+@dataclass
 class AppConfig:
     """The whole configuration.  Build it with :func:`load_config`."""
 
@@ -1341,6 +1408,7 @@ class AppConfig:
     field_data: FieldConfig = field(default_factory=FieldConfig)
     mechanism: MechanismConfig = field(default_factory=MechanismConfig)
     sim_camera: SimCameraConfig = field(default_factory=SimCameraConfig)
+    visibility: VisibilityConfig = field(default_factory=VisibilityConfig)
     #: Which profile built this config (reported in logs and snapshots).
     profile: str = "custom"
 
@@ -1480,6 +1548,7 @@ def _profile_frc_7447() -> AppConfig:
     # Bumpered 0.84 m wide x 0.86 m long; the planner's footprint is a
     # circle of half the diagonal.
     cfg.navigation.own_robot_radius_m = 0.5 * math.hypot(0.84, 0.86)
+    cfg.navigation.own_half_length_m, cfg.navigation.own_half_width_m = 0.43, 0.42
     cfg.navigation.robot_top_speed_mps = 4.94
     # Teleop full stick: MAX_SPEED = 1.0 * kSpeedAt12Volts, MAX_ANGULAR_RATE = 1 rot/s.
     cfg.controller.full_scale_speed_mps = 4.94

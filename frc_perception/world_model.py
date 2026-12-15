@@ -182,7 +182,18 @@ def _combine(group: List[FieldObservation]) -> FieldObservation:
         # Cameras that disagree about colour contribute NO colour evidence.
         alliance_hint=hints.pop() if len(hints) == 1 else "unknown",
         projected_with_pose=best.projected_with_pose,
+        visible_x_field_m=best.visible_x_field_m,
+        visible_y_field_m=best.visible_y_field_m,
+        extent_radius_m=_merged_extent(group, x, y),
     )
+
+
+def _merged_extent(group: List[FieldObservation], x: float, y: float) -> Optional[float]:
+    """Occupancy radius of a merged robot: every member's disc stays covered."""
+    known = [o for o in group if o.extent_radius_m is not None]
+    if not known:
+        return None
+    return max(math.hypot(o.x_field_m - x, o.y_field_m - y) + o.extent_radius_m for o in known)
 
 
 # ---------------------------------------------------------------------------
@@ -409,12 +420,14 @@ def fit_velocity_adaptive(
 class _TrackState:
     """A track plus the private history used to fit its velocity."""
 
-    __slots__ = ("track", "samples", "created")
+    __slots__ = ("track", "samples", "created", "extents")
 
     def __init__(self, track: Track, created: float) -> None:
         self.track = track
         self.created = created
         self.samples: Deque[Tuple[float, float, float]] = deque()
+        #: (time, occupancy radius) of recent robot measurements.
+        self.extents: List[Tuple[float, float]] = []
 
 
 class WorldModel:
@@ -675,6 +688,25 @@ class WorldModel:
         ]
         return assignments, unmatched
 
+    #: Window over which the TIGHTEST recent extent of a robot is kept: one
+    #: clipped (partial) view right after a clear one does not inflate it,
+    #: but a robot only ever seen clipped keeps the conservative radius.
+    EXTENT_MEMORY_S = 1.0
+
+    def _update_extent(self, state: "_TrackState", observation: FieldObservation) -> None:
+        track = state.track
+        vx, vy = observation.visible_x_field_m, observation.visible_y_field_m
+        if vx is not None and vy is not None:
+            track.visible_x, track.visible_y = vx, vy
+        extent = observation.extent_radius_m
+        if extent is None:
+            return
+        history = state.extents
+        history.append((observation.timestamp, float(extent)))
+        cutoff = observation.timestamp - self.EXTENT_MEMORY_S
+        history[:] = [(t, r) for t, r in history if t >= cutoff]
+        track.radius_m = min(r for _, r in history)
+
     def _create_track(self, observation: FieldObservation, now: float) -> Track:
         track = Track(
             track_id=next(self._next_id),
@@ -695,6 +727,7 @@ class WorldModel:
         state = _TrackState(track, created=now)
         self._add_vote(track, observation)
         self._resolve_role(track, observation)
+        self._update_extent(state, observation)
         state.samples.append((observation.timestamp, observation.x_field_m, observation.y_field_m))
         self._states[track.track_id] = state
         return track
@@ -713,6 +746,7 @@ class WorldModel:
         track.observed_x, track.observed_y = observation.x_field_m, observation.y_field_m
         track.last_frame = (observation.camera_id, observation.frame_sequence)
         self._add_vote(track, observation)
+        self._update_extent(state, observation)
         # A robot whose alliance becomes known must update its role rather
         # than keep an UNKNOWN classification -- and one whose colour
         # flickers keeps its ID and falls back to UNKNOWN, never to a guess.
@@ -874,6 +908,8 @@ class WorldModel:
             track.x, track.y = move(track.x, track.y)
             if track.observed_x is not None and track.observed_y is not None:
                 track.observed_x, track.observed_y = move(track.observed_x, track.observed_y)
+            if track.visible_x is not None and track.visible_y is not None:
+                track.visible_x, track.visible_y = move(track.visible_x, track.visible_y)
             samples = [(t, *move(x, y)) for t, x, y in state.samples if since is None or t > since]
             state.samples.clear()
             state.samples.extend(samples)

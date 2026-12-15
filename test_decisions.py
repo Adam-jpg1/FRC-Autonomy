@@ -2006,8 +2006,12 @@ def builtin_scenarios() -> List[ScenarioSpec]:
             """,
             is_red_alliance=True,
             cameras=["cam0"],
-            # LEGACY navigator, kept for comparison (see above).
-            config={"navigation.mode": "reactive"},
+            # LEGACY navigator, kept for comparison (see above).  The 1.27 m
+            # here is the robot CENTRE the reactive repulsion term sees, so the
+            # detection is ranged with the legacy near-face model; the Phase 2
+            # footprint model would place the centre ~0.47 m farther.
+            config={"navigation.mode": "reactive",
+                    "ranging.robot_center_model": "near_face"},
             cycles=[CycleSpec(frames=[FrameSpec("cam0", 1, detections=[
                 DetectionSpec("fuel", 0.9, x_robot_m=4.0, y_robot_m=0.0),
                 DetectionSpec("bumper_blue", 0.9, x_robot_m=1.2, y_robot_m=0.4),
