@@ -1,0 +1,121 @@
+From 6c7afbb5f306a87151f2d2043fa744330e25bd2a Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Mon, 14 Dec 2026 03:32:10 +0000
+Subject: [PATCH] Sim: expose command lifecycle and schedule synthetic fuel
+ waves
+
+---
+ .../robot/commands/autopilot/JetsonDrive.java | 19 ++++++++++++++
+ src/main/java/frc/robot/sim/SimWorld.java     | 25 +++++++++++++++++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index ff18ca9..a4a0872 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -129,6 +129,20 @@ public final class JetsonDrive {
+         private long finishedBeat;
+         private int retries;
+         private int starts;
++        private int events;
++
++        // Simulation diagnostics only. Codes 1 first, 2 replace, 3 retry,
++        // 4 arrived, 5 short, 6 release/interruption, 7 new after completion.
++        private void event(int code, long initUs) {
++            if (!continuity || childGoal == null) return;
++            SmartDashboard.putNumberArray("JetsonDrive/Lifecycle", new double[] {
++                ++events, edu.wpi.first.wpilibj.RobotController.getFPGATime(), code,
++                starts, acceptedBeat, initUs, childGoal.getX(), childGoal.getY(),
++                childGoal.getRotation().getRadians(),
++                Autopilot.shouldUseShortRangeAlign(childGoal, drivetrain.getState().Pose,
++                    Constants.Drivebase.SHORT_RANGE_ALIGN_DISTANCE_METERS) ? 1 : 0
++            });
++        }
+ 
+         // One atomic status sample, scoped to the accepted decision and endpoint.
+         // 0 released, 1 active, 2 reached, 3 short, 4 exhausted.
+@@ -178,15 +192,18 @@ public final class JetsonDrive {
+             }
+             boolean fresh = continuity && acceptedBeat > finishedBeat && acceptedLimit > 0.0;
+             if (shouldStart(childGoal, g, endedShort, retries, fresh)) {
++                int why = childGoal == null ? 1 : child != null ? 2 : endedShort && !goalChanged(childGoal, g) ? 3 : 7;
+                 retries = goalChanged(childGoal, g) ? 0 : retries + 1;
+                 endedShort = false;
+                 starts++;
+                 if (child != null) {
+                     child.end(true);
+                 }
++                long begin = continuity ? edu.wpi.first.wpilibj.RobotController.getFPGATime() : 0;
+                 child = autopilot.goTo(g);
+                 child.initialize();
+                 childGoal = g;
++                if (continuity) event(why, edu.wpi.first.wpilibj.RobotController.getFPGATime() - begin);
+                 SmartDashboard.putString("JetsonDrive/State", "FOLLOWING");
+                 SmartDashboard.putNumberArray("JetsonDrive/ActiveGoal",
+                     new double[] {g.getX(), g.getY(), g.getRotation().getRadians()});
+@@ -207,6 +224,7 @@ public final class JetsonDrive {
+                     && Math.abs(actual.getRotation().minus(g.getRotation()).getDegrees())
+                     <= Constants.Drivebase.SHORT_ALIGN_HEADING_TOLERANCE_DEG;
+                 endedShort = !arrived;
++                event(arrived ? 4 : 5, 0);
+                 finishedBeat = acceptedBeat;
+                 SmartDashboard.putString("JetsonDrive/State", arrived ? "ARRIVED" : "ENDED_SHORT");
+             }
+@@ -215,6 +233,7 @@ public final class JetsonDrive {
+ 
+         @Override
+         public void end(boolean interrupted) {
++            event(6, 0);
+             report(0);
+             if (child != null) {
+                 child.end(true);
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+index 3f2e958..eb9dbab 100644
+--- a/src/main/java/frc/robot/sim/SimWorld.java
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -147,10 +147,34 @@ public final class SimWorld {
+         robots = new SimRobots(arena, sim);
+     }
+ 
++    // Deterministic desktop throughput fixture. The planner never sees this schedule.
++    private final String[] waves = System.getenv().getOrDefault("FRC_SIM_WAVES", "").split(";");
++    private int wave;
++    private long epoch = -1;
++
++    private void updateWaves() {
++        if (!fixture.equals("custom") || waves[0].isEmpty()
++                || !edu.wpi.first.wpilibj.DriverStation.isTeleopEnabled()) return;
++        long tick = MapleSimSwerveDrivetrain.ticks;
++        if (epoch < 0) epoch = tick;
++        while (wave < waves.length) {
++            String[] parts = waves[wave].split(",", 3);
++            if (tick - epoch < Long.parseLong(parts[0])) break;
++            synchronized (SimWorld.class) {
++                arena.addGamePiece(new org.ironmaple.simulation.seasonspecific.rebuilt2026.RebuiltFuelOnField(
++                    new edu.wpi.first.math.geometry.Translation2d(
++                        Double.parseDouble(parts[1]), Double.parseDouble(parts[2]))));
++            }
++            wave++;
++        }
++    }
++
+     private void update() {
+         long seq = resetFieldSeq.get();
+         if (seq != lastResetFieldSeq) {
+             lastResetFieldSeq = seq;
++            wave = 0;
++            epoch = -1;
+             synchronized (SimWorld.class) {
+                 arena.resetFieldForAuto();
+                 if (!fixture.equals("standard")) {
+@@ -176,6 +200,7 @@ public final class SimWorld {
+             }
+             resetFieldAck.set(seq);
+         }
++        updateWaves();
+         // The intake collects while the team's intake rollers run, or while the harness says a
+         // driver would be running it (Sim/IntakeAlwaysOn).
+         boolean run = container.m_IntakeSubsystem.isRollerEnabled() || intakeAlwaysOn.get();
+-- 
+2.56.1
+

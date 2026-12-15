@@ -1,0 +1,79 @@
+From 30d082b08e3a532e905e8786529de7c594822348 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Sun, 13 Dec 2026 06:21:52 +0000
+Subject: [PATCH] Sim: timestamp driver input application and first translating
+ teleop request
+
+---
+ src/main/java/frc/robot/RobotContainer.java |  8 ++++++++
+ src/main/java/frc/robot/sim/SimHarness.java | 11 +++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/src/main/java/frc/robot/RobotContainer.java b/src/main/java/frc/robot/RobotContainer.java
+index 929d067..d27456b 100644
+--- a/src/main/java/frc/robot/RobotContainer.java
++++ b/src/main/java/frc/robot/RobotContainer.java
+@@ -251,6 +251,8 @@ public class RobotContainer {
+         );
+     }
+ 
++    private boolean previousSimDriverRequest;
++
+     private void configureBindings() {
+         // Note that X is defined as forward according to WPILib convention,
+         // and Y is defined as to the left according to WPILib convention.
+@@ -278,6 +280,12 @@ public class RobotContainer {
+                     Timer.getFPGATimestamp(), currentMaxSpeed, currentMaxAngularRate,
+                     Constants.Drivebase.SHOOT_MAX_ACCEL_MPS2,
+                     Constants.Drivebase.SHOOT_MAX_ANGULAR_ACCEL_RAD_PER_SEC2);
++                if (RobotBase.isSimulation()) {
++                    boolean moving = Math.hypot(limited.vxMetersPerSecond, limited.vyMetersPerSecond) > 0.01;
++                    if (moving && !previousSimDriverRequest)
++                        frc.robot.sim.SimHarness.markDriverEvent("DefaultRequest");
++                    previousSimDriverRequest = moving;
++                }
+                 return drive.withDeadband(shooting ? 0.0 : Constants.Drivebase.DRIVE_DEADBAND)
+                     .withRotationalDeadband(shooting ? 0.0 : Constants.Drivebase.ROTATIONAL_DEADBAND)
+                     .withVelocityX(limited.vxMetersPerSecond)
+diff --git a/src/main/java/frc/robot/sim/SimHarness.java b/src/main/java/frc/robot/sim/SimHarness.java
+index 0c3c8a9..55cb08b 100644
+--- a/src/main/java/frc/robot/sim/SimHarness.java
++++ b/src/main/java/frc/robot/sim/SimHarness.java
+@@ -50,6 +50,7 @@ public final class SimHarness {
+     private final DoubleArraySubscriber resetPose;
+     private final IntegerSubscriber resetSeq;
+     private final RobotContainer container;
++    private boolean driverTranslated;
+     private long appliedCount = 0;
+     private long lastResetSeq = 0;
+ 
+@@ -114,6 +115,10 @@ public final class SimHarness {
+         DriverStationSim.setEnabled(enabled.get());
+ 
+         double[] a = axes.get();
++        boolean translated = a.length >= 2 && Math.hypot(a[0], a[1]) > .1;
++        boolean rising = translated && !driverTranslated;
++        driverTranslated = translated;
++        if (rising) markDriverEvent("AxesRead");
+         DriverStationSim.setJoystickAxisCount(0, 6);
+         for (int i = 0; i < 6; i++) {
+             DriverStationSim.setJoystickAxis(0, i, i < a.length ? a[i] : 0.0);
+@@ -124,9 +129,15 @@ public final class SimHarness {
+         DriverStationSim.setJoystickPOV(0, 0, -1);
+         DriverStationSim.setJoystickIsXbox(0, true);
+         DriverStationSim.notifyNewData();
++        if (rising) markDriverEvent("DsApplied");
+         applied.set(++appliedCount);
+     }
+ 
++    public static void markDriverEvent(String event) {
++        edu.wpi.first.wpilibj.smartdashboard.SmartDashboard.putNumber(
++            "SimDriver/" + event, edu.wpi.first.wpilibj.Timer.getFPGATimestamp());
++    }
++
+     private static AllianceStationID stationId(String name) {
+         switch (name) {
+             case "Blue2": return AllianceStationID.Blue2;
+-- 
+2.56.1
+

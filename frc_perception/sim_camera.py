@@ -181,6 +181,20 @@ class _Projector:
     def camera_points(self, field_points: np.ndarray) -> np.ndarray:
         return (field_points - self.origin) @ self.rotation.T
 
+    def boxes(self, points):
+        """Vectorized box() for an inventory of identical sampled spheres."""
+        camera = self.camera_points(points)
+        z = camera[..., 2]
+        front = z > self.MIN_DEPTH_M
+        divisor = np.where(front, z, 1.)
+        x, y = _distort(camera[..., 0]/divisor, camera[..., 1]/divisor, self.dist)
+        u, v = self.fx*x + self.cx, self.fy*y + self.cy
+        def low(values):
+            return np.where(front, values, np.inf).min(axis=1)
+        values = np.stack([low(u), low(v), -low(-u), -low(-v), low(z)], axis=1)
+        for row in values.tolist():
+            yield tuple(row) if math.isfinite(row[4]) else None
+
     def box(self, field_points: np.ndarray) -> Optional[Tuple[float, float, float, float, float]]:
         """Bounding box (x1, y1, x2, y2) of the points in front of the camera, plus nearest depth."""
         pc = self.camera_points(field_points)
@@ -265,13 +279,15 @@ def detections_for(
         name = CLASS_ROBOT if single_class else (CLASS_BUMPER_RED if is_red else CLASS_BUMPER_BLUE)
         if name in class_names:
             targets.append((math.hypot(rx - ox, ry - oy), name, band[:4], band[4], index))
-    for fx, fy, fz in truth.fuel:
-        z = max(fz, sc.fuel_radius_m)  # a resting ball's centre is one radius up
-        pts = np.array([fx, fy, z]) + sc.fuel_radius_m * _SPHERE_DIRS
-        box = proj.box(pts)
-        if box is None or CLASS_FUEL not in class_names:
-            continue
-        targets.append((math.hypot(fx - ox, fy - oy), CLASS_FUEL, box[:4], box[4], -1))
+    if CLASS_FUEL in class_names and len(truth.fuel):
+        centers = np.array(truth.fuel, dtype=float, copy=True)
+        centers[:, 2] = np.maximum(centers[:, 2], sc.fuel_radius_m)
+        points = centers[:, None, :] + sc.fuel_radius_m * _SPHERE_DIRS
+        # Keep inventory order, including occlusion and RNG consumption.
+        boxes = proj.boxes(points) if len(points) >= 8 else map(proj.box, points)
+        for (fx, fy, _), box in zip(truth.fuel, boxes):
+            if box is not None:
+                targets.append((math.hypot(fx - ox, fy - oy), CLASS_FUEL, box[:4], box[4], -1))
 
     out: List[Detection] = []
     for distance, name, raw, depth, owner in targets:

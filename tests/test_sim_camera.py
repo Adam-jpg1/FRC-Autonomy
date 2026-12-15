@@ -262,3 +262,48 @@ def test_paused_world_and_clock_stall_do_not_create_new_exposures():
     src.poll()
     assert src.read_latest().seq == first.seq + 1
     assert src.read_latest().timestamp == sample.time
+
+
+def test_batch_projection_matches_scalar_with_near_plane_and_distortion():
+    from frc_perception.sim_camera import _Projector, _SPHERE_DIRS
+    cam = _cam(dist_coeffs=[.11, -.05, .01, -.015, .02])
+    proj = _Projector(cam, (3., 4., .3))
+    centers = np.random.default_rng(31).uniform([1., 0., 0.], [10., 8., .6], (300, 3))
+    points = centers[:, None, :] + .075 * _SPHERE_DIRS
+    expected = list(map(proj.box, points))
+    actual = list(proj.boxes(points))
+    assert len(actual) == len(expected)
+    for batch, scalar in zip(actual, expected):
+        if scalar is None:
+            assert batch is None
+        else:
+            assert batch == pytest.approx(scalar, abs=1e-8)
+
+
+@pytest.mark.parametrize("side", [-1,1])
+def test_mirrored_mount_and_chassis_heading_preserve_intake_side(side):
+    import math
+    h=math.radians(30)*side
+    x,y=2.0,side*.35
+    cam=_cam(mount_x_m=.18,mount_y_m=.09*side,yaw_deg=8*side)
+    world=(4+x*math.cos(h)-y*math.sin(h),3+x*math.sin(h)+y*math.cos(h),FUEL_R)
+    detections=detections_for(_truth((4.,3.,h),[world]),cam,_perfect(),LEGACY,_rng())
+    assert len(detections)==1
+    hit=geometry.ground_intersection(*_bottom_centre(detections[0]),cam,0.)
+    assert hit[0]==pytest.approx(x,abs=FUEL_R)
+    assert hit[1]==pytest.approx(y,abs=.025)
+
+
+@pytest.mark.parametrize("yaw", [0., 180.])
+def test_visible_bumper_ranges_to_center_in_camera_frame(yaw):
+    from frc_perception.app import _range_one
+    from frc_perception.config import RangingConfig
+    cam = _cam(yaw_deg=yaw, mount_x_m=.1)
+    sign = 1 if yaw == 0 else -1
+    sc = _perfect()
+    truth = _truth(robots=[(2.1 + sign * 2., 4., 0., True)])
+    det, = detections_for(truth, cam, sc, SINGLE, _rng())
+    cfg = RangingConfig(robot_face_to_center_m=.43)
+    estimate = _range_one(det, cam, cfg, None, sc.bumper_bottom_m)
+    assert estimate.valid
+    assert estimate.x_robot_m == pytest.approx(.1 + sign * 2., abs=.015)

@@ -1,0 +1,55 @@
+From 901cc8aa8482935c89c3b3f27811731d479be19e Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Mon, 14 Dec 2026 08:08:21 +0000
+Subject: [PATCH] Sim: record actual field request, cap and collision veto
+
+---
+ .../subsystems/CommandSwerveDrivetrain.java   | 20 ++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index 8156abc..9839801 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -65,21 +65,35 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         return Double.isFinite(jetsonMaxSpeed);
+     }
+ 
++    private final boolean traceAssist = edu.wpi.first.wpilibj.RobotBase.isSimulation()
++        && "1".equals(System.getenv("FRC_SIM_CONTINUITY"));
++
++    private double tracedScale(double vx, double vy, double scale, boolean blocked) {
++        if (traceAssist) {
++            edu.wpi.first.wpilibj.smartdashboard.SmartDashboard.putNumberArray(
++                "JetsonDrive/Translation", new double[] {
++                    edu.wpi.first.wpilibj.RobotController.getFPGATime(), vx, vy,
++                    jetsonMaxSpeed, scale, blocked ? 1 : 0
++                });
++        }
++        return scale;
++    }
++
+     public double jetsonTranslationScale(double vx, double vy) {
+         if (!jetsonAssistActive()) {
+             return 1.0;
+         }
+         double speed = Math.hypot(vx, vy);
+         if (speed < 1e-9) {
+-            return 0;
++            return tracedScale(vx, vy, 0, false);
+         }
+         var state = getState();
+         double measured = Math.hypot(state.Speeds.vxMetersPerSecond, state.Speeds.vyMetersPerSecond);
+         double cap = Math.min(speed, jetsonMaxSpeed);
+         if (blockedDirection(state.Pose, vx / speed, vy / speed, Math.max(measured, cap), jetsonRobots)) {
+-            return 0;
++            return tracedScale(vx, vy, 0, true);
+         }
+-        return cap / speed;
++        return tracedScale(vx, vy, cap / speed, false);
+     }
+ 
+     // Check the actual Java request, including a divergent path or short alignment.
+-- 
+2.56.1
+

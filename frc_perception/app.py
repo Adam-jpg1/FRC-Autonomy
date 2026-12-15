@@ -186,6 +186,7 @@ class PerceptionApp:
         self._authorization: Dict[str, Any] = {}
         #: K10/K11: goal output for the team's Autopilot.
         self._goal_builder = None
+        self._sent_goals = {}
         self.goal_output = None
 
         self.projection_drops: Dict[str, int] = {}
@@ -362,21 +363,27 @@ class PerceptionApp:
             "ranging", lambda: self._range_results(inference_results, moment), []
         ) or []
         # Cameras that actually looked this cycle ("seen empty" clearing).
-        self._viewed_cameras = {r.camera_id for r in inference_results}
+        self._viewed_cameras = {r.camera_id for r in inference_results if not r.error}
+        self._view_times = {r.camera_id: r.capture_timestamp for r in inference_results if not r.error}
         self._update_detector_stats()
         for result in inference_results:
             if not result.error and self._camera_by_name[result.camera_id].use_for_objects:
                 self._last_object_capture = max(self._last_object_capture, result.capture_timestamp)
 
+        tracking_start = time.monotonic()
         self._stage(
             "world_model",
             lambda: self._update_world(robot_observations, pose_estimate, moment),
         )
 
+        nav_start = time.monotonic()
         motion = self._stage(
             "navigation", lambda: self._navigate(pose_estimate, moment),
             DesiredMotion.stopped("navigation stage failed"),
         )
+        self._cycle_cost = dict(tracking_ms=(nav_start-tracking_start)*1000,
+                                navigation_ms=(time.monotonic()-nav_start)*1000,
+                                inference_ms=self.stats.inference_ms)
         if motion is None:
             motion = DesiredMotion.stopped("navigation returned nothing")
         # The geometry gate sits on the FINAL command, whatever navigator
@@ -655,6 +662,13 @@ class PerceptionApp:
                 continue
             if cam.yaw_deg is None:
                 continue  # unmeasured mount: we do not know where it looks
+            if self.cfg.navigation.collection.refine and hasattr(self.navigator, "search_seen"):
+                stamp = getattr(self, "_view_times", {}).get(cam.name)
+                if stamp is not None:
+                    exposure, _ = self.estimator.pose_at(stamp)
+                    if exposure is not None:
+                        from .swerve import observe_regions
+                        observe_regions(self.navigator, cam, exposure, stamp)
             yaw = math.radians(cam.yaw_deg)
             cx = pose.x + cam.mount_x_m * math.cos(pose.theta) - cam.mount_y_m * math.sin(pose.theta)
             cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
@@ -727,7 +741,7 @@ class PerceptionApp:
             kind, direction = "search_turn", (1 if motion.omega_radps > 0 else -1)
         elif active is not None:
             target = (active.target.x, active.target.y)
-            kind = active.target.kind
+            kind = "sweep" if getattr(active.target, "sweep", None) else active.target.kind
             heading = getattr(active.target, "final_heading", None)
             path = list(active.path or [])
             approach = tuple(path[-2]) if len(path) >= 2 else None
@@ -754,7 +768,17 @@ class PerceptionApp:
         self.goal_output = out
         payload = out.as_payload()
         payload["speed_limit_mps"] = math.hypot(motion.vx_mps, motion.vy_mps) if out.valid else 0.0
+        if os.environ.get("FRC_SIM_TRACE") == "1" and os.environ.get("FRC_SIM_SESSION"):
+            payload["trace"] = [motion.vx_mps, motion.vy_mps, motion.omega_radps,
+                                float(motion.field_relative), now, time.monotonic()]
         self.nt.publish_jetson_outputs(payload, cfg)
+        if self.cfg.navigation.collection.coverage:
+            if out.changed or not out.valid:
+                self._sent_goals.clear()
+            if out.valid:
+                self._sent_goals[out.heartbeat] = now, out.goal, req.target_key
+                if len(self._sent_goals) > 16:
+                    self._sent_goals.pop(next(iter(self._sent_goals)))
 
     def motion_authorization(self) -> Dict[str, Any]:
         """May the navigator's output move the robot?  Decided by map data.
@@ -839,6 +863,10 @@ class PerceptionApp:
         return held
 
     def _navigate(self, pose_estimate, now: float) -> DesiredMotion:
+        if self.cfg.navigation.collection.adaptive and (
+                not self.detector.healthy() or
+                not 0 <= now - self._last_object_capture <= self.cfg.max_detection_result_age_s):
+            return DesiredMotion.stopped("no fresh camera evidence for exploration", "perception_unavailable")
         fuel = filter_usable_tracks(
             self.world.game_pieces(now), self.world.freshness, now
         )
@@ -848,7 +876,16 @@ class PerceptionApp:
         robots = self.world.collision_robots(now)
         if self.navigator is None:
             return DesiredMotion.stopped("no field geometry: planner cannot run", "no_field")
-        return self.navigator.plan(pose_estimate, fuel, robots, now)
+        report = None
+        if self.cfg.navigation.collection.coverage:
+            from .coverage_planner import acknowledge
+            report = acknowledge(self.nt.read_execution(), self._sent_goals, now)
+            if report:
+                self.navigator.execution_update(report, now)
+        motion = self.navigator.plan(pose_estimate, fuel, robots, now)
+        if report:
+            self.navigator.last_decision["execution"] = report
+        return motion
 
     def _publish(self, frames, pose_estimate, motion, controller_state, now: float,
                  planner_motion: DesiredMotion) -> None:
@@ -1136,6 +1173,7 @@ class PerceptionApp:
                 "fuel": len(self.world.game_pieces(now)),
             },
             "timing": {
+                **getattr(self, "_cycle_cost", {}),
                 "projection_drops": dict(self.projection_drops),
                 "late_observations": self.world.late_observations,
                 "repeated_tag_frames": self.repeated_tag_frames,
@@ -1405,7 +1443,19 @@ def _range_one(detection: Detection, cam, ranging, known_width, contact_height=N
     """Range one detection.  Module level so the call site stays readable."""
     from .geometry import estimate_ground_object
 
-    return estimate_ground_object(detection.bbox, cam, ranging, known_width, contact_height)
+    hit = estimate_ground_object(detection.bbox, cam, ranging, known_width, contact_height)
+    # A clipped band has no reliable center. Keep the conservative near
+    # surface there. The offset is along the ray from the lens, not the origin.
+    offset = ranging.robot_face_to_center_m
+    if (hit.valid and detection.class_name != CLASS_FUEL and offset
+            and contact_height is not None and detection.x1 > 1 and detection.x2 < cam.width-1):
+        dx, dy = hit.x_robot_m-cam.mount_x_m, hit.y_robot_m-cam.mount_y_m
+        k = offset / max(math.hypot(dx, dy), 1e-6)
+        hit.x_robot_m += dx*k
+        hit.y_robot_m += dy*k
+        hit.range_m = math.hypot(hit.x_robot_m, hit.y_robot_m)
+        hit.bearing_rad = math.atan2(hit.y_robot_m, hit.x_robot_m)
+    return hit
 
 
 __all__ = ["PerceptionApp"]

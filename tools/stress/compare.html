@@ -45,23 +45,48 @@ document.title = cfg.title + " — " + cfg.left.label + " vs " + cfg.right.label
 $("title").textContent = cfg.title + " · seed " + cfg.seed; $("desc").textContent = cfg.description;
 $("lname").textContent = cfg.left.label + " (" + (cfg.left.role || "baseline") + ")"; $("rname").textContent = cfg.right.label + (cfg.right.role ? " (" + cfg.right.role + ")" : "");
 const end = () => Math.max(state.L ? state.L.end : 0, state.R ? state.R.end : 0, cfg.left.end || 0, cfg.right.end || 0, 1);
-const send = (k, m) => { try { panes[k].contentWindow.postMessage(m, "*"); } catch (e) {} };
+function mapClock(samples, time, source){
+  if(!samples) return time;
+  let lo=0, hi=samples.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(samples[mid][source]<=time) lo=mid+1; else hi=mid;
+  }
+  if(!lo) return samples[0][1-source];
+  if(lo===samples.length) return samples.at(-1)[1-source];
+  const a=samples[lo-1], b=samples[lo];
+  return a[1-source]+(time-a[source])/(b[source]-a[source])*(b[1-source]-a[1-source]);
+}
+const send = (k, m) => {
+  if(m.t!==undefined) m={...m,t:mapClock((k==="L"?cfg.left:cfg.right).clock,m.t,1)};
+  try { panes[k].contentWindow.postMessage(m, "*"); } catch (e) {} };
 const both = m => { send("L", m); send("R", m); };
 function seek(t) { T = Math.max(0, Math.min(end(), t)); $("scrub").value = T; $("clock").textContent = "t = " + T.toFixed(2) + " s"; both({ cmd: "seek", t: T }); }
-panes.L.src = cfg.left.src + "#embed=1&t=0"; panes.R.src = cfg.right.src + "#embed=1&t=0";
+function replaySource(pane) {
+  // Local portable reports can exceed Chromium's navigation URL size limit.
+  if (!pane.html64) return pane.src;
+  const binary = atob(pane.html64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], {type:"text/html;charset=utf-8"}));
+}
+panes.L.src = replaySource(cfg.left) + "#embed=1&t=0";
+panes.R.src = replaySource(cfg.right) + "#embed=1&t=0";
 for (const k of ["L", "R"]) panes[k].onload = () => { send(k, { cmd: "hello" }); send(k, { cmd: "seek", t: T }); };
 addEventListener("message", e => {
   const m = e.data || {}; if (m.type !== "inspector-state") return;
   const k = e.source === panes.L.contentWindow ? "L" : e.source === panes.R.contentWindow ? "R" : null; if (!k) return;
+  const pane=k==="L"?cfg.left:cfg.right;
+  if(pane.clock){m.t=mapClock(pane.clock,m.t,0);m.end=pane.end;}
   state[k] = m; $("scrub").max = end().toFixed(2);
-  const ended = m.t + 0.03 < T ? ` · run ended at ${m.end.toFixed(2)} s` : "";
+  const ended = m.end + 0.03 < T ? ` · run ended at ${m.end.toFixed(2)} s` : "";
   $(k === "L" ? "lstat" : "rstat").textContent = `record t = ${m.t.toFixed(2)} s · cycle ${m.cycle}${ended}`;
   Object.assign(window.__compare, { T, L: state.L, R: state.R, pinT });
 });
 const evs = [];
 for (const j of cfg.jumps || []) { const o = document.createElement("option"); o.value = j.t; o.textContent = `★ ${j.t.toFixed(2)} s · ${j.label}`; $("ev").appendChild(o); }
 for (const [side, c] of [[cfg.left.role || "baseline", cfg.left], [cfg.right.role || "current", cfg.right]])
-  for (const e of c.events || []) evs.push({ ...e, side });
+  for (const e of c.events || []) evs.push({ ...e, t:mapClock(c.clock,e.t,0), side });
 evs.sort((a, b) => a.t - b.t);
 for (const e of evs) { const o = document.createElement("option"); o.value = e.t; o.textContent = `${e.t.toFixed(2)} s · ${e.side} · ${e.label || e.kind}`; $("ev").appendChild(o); }
 $("ev").onchange = e => { if (e.target.value !== "") { setPlay(false); seek(Number(e.target.value)); } };

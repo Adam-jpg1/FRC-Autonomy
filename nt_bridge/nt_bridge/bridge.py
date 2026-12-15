@@ -16,6 +16,7 @@ drift apart.  This module only moves messages:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Callable, Dict, Optional
 
@@ -83,6 +84,8 @@ class Bridge:
                     created = outputs.get("created_at")
                     if (isinstance(created, (int, float)) and created > self.last_decision_time
                             and 0 <= self.clock() - created < 0.2):
+                        if "trace" in outputs:
+                            outputs["bridge_rx"] = self.clock()
                         latest = outputs
                         self.last_decision_time = created
         if latest is not None:
@@ -115,6 +118,9 @@ class Bridge:
             "perception_alive": self.perception_alive,
             "forwarded_samples": self.forwarded_samples,
         }
+        execution = getattr(self.nt, "read_execution", lambda: None)()
+        if execution and len(execution) == 10 and all(math.isfinite(v) for v in execution):
+            beat["execution"] = execution
         beat.update(self.nt.time_status())
         self.endpoint.send("heartbeat", beat)
         if self._last_status_published is None or now - self._last_status_published >= 0.1:

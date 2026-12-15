@@ -100,17 +100,26 @@
   <button class="btn" id="golive" hidden>Return to live ▸</button>
 </div>
 <div id="pinbar"><span id="pintext"></span><button class="btn" id="pinadv" title="Advance 0.5 s, keeping the pinned prediction">+0.5 s</button><button class="btn" id="unpin">Unpin</button></div>
+<output id="swerveStats" hidden style="position:absolute;left:16px;bottom:148px;background:white;padding:8px;border-radius:8px;box-shadow:var(--shadow);font-size:12px"></output>
+<output id="clockStats" hidden style="position:absolute;left:16px;bottom:106px;background:white;padding:8px;border-radius:8px;box-shadow:var(--shadow);font-size:12px"></output>
 <div id="whypanel"></div>
 <div id="top"><div id="status"><div class="main" id="smain">Loading…</div><div class="sub" id="ssub"></div></div></div>
 <div id="tr">
   <div style="position:relative">
     <button class="btn" id="layersbtn" style="box-shadow:var(--shadow)">Layers</button>
     <div id="layers">
+      <label id="clockLayer" hidden><input type="checkbox" data-layer="clocks"> Speed and timing</label>
       <label id="clipLabel" hidden>Camera video starting at trial zero
         <input type="file" id="clipFile" accept="video/*" style="max-width:220px">
         <button id="clearClip" class="btn">Remove</button>
       </label>
       <label id="observer" hidden>Follow <select id="actor"><option value="">Team 7447</option></select> · drag to orbit</label>
+      <label><input type="checkbox" data-layer="areas"> Collection areas &amp; density</label>
+      <label><input type="checkbox" data-layer="future"> Tentative passes and alternatives</label>
+      <label><input type="checkbox" data-layer="alignment"> Intake alignment · SIM truth</label>
+      <label><input type="checkbox" data-layer="swerve"> Swerve · actual teal / Jetson orange / lateral violet</label>
+      <label><input type="checkbox" data-layer="ages"> Search region observation ages</label>
+      <label><input type="checkbox" data-layer="intake"> Projected intake and actual sweep (purple)</label>
       <label><input type="checkbox" data-layer="trail" checked> Driven trail</label>
       <label><input type="checkbox" data-layer="unseen" checked> Hatch floor the camera can't see</label>
       <label><input type="checkbox" data-layer="labels" checked> Object labels</label>
@@ -134,7 +143,8 @@
   <button class="btn" id="back" title="Step back (←)">◀︎</button>
   <button class="btn" id="play" title="Play / pause (space)" style="min-width:60px">Play</button>
   <button class="btn" id="fwd" title="Step forward (→)">▶︎</button>
-  <select id="speed" class="btn" title="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <select id="clockDomain" hidden aria-label="Playback clock"><option>Physics time</option><option>Host time</option></select>
+  <select id="speed" class="btn" title="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select>
   <div id="scrubwrap"><canvas id="ticks"></canvas><input type="range" id="scrub" min="0" max="0" value="0" aria-label="Timeline"></div>
   <select id="evkind" class="btn" title="Event type to jump to">
     <option value="replan">Replans</option><option value="no_route">No-route stops</option><option value="pose">Pose dropouts</option><option value="stop">Any stop</option><option value="crossing">Crossing decisions</option>
@@ -166,7 +176,7 @@ const deg = r => r * 180 / Math.PI;
 const S = {
   header: null, snaps: [], keys: new Set(), index: 0, playing: false, live: false, follow: true,
   view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false, pin: null, embed: false, ended: null,
-  layers: { trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false, poses: false },
+  layers: { swerve:false, ages:false, clocks:false, future:false, alignment:false, areas:false, intake:false, trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false, poses: false },
 };
 window.__inspector = { S };
 
@@ -623,6 +633,132 @@ function arena(P, L, Wd, s) {
     prism(P,circlePts(x,y,.51),1.42,1.58,"#656d78","#b8c0ca",accent);
   }
 }
+// These are recorded intentions, not simulator outcomes. Only draw the
+// intake envelope over the actual recorded follower segments.
+function swerveLegend(s) {
+  const speed=s.physics?.speeds;
+  if(!speed?.length) return "";
+  const [x,y,w]=speed;
+  const moving=Math.hypot(x,y)>.1, turning=Math.abs(w)>.25;
+  const type=!moving?(turning?"Turning":"Still"):Math.abs(y)>.25?(Math.abs(x)>.25?"Diagonal":"Strafe"):x<0?"Reverse":"Forward";
+  const state=moving ? turning?" · rotating":" · holding heading":"";
+  return type+state+" · body vx "+x.toFixed(2)+" · vy "+y.toFixed(2)+" m/s · ω "+w.toFixed(2)+" rad/s";
+}
+function drawSwerve(P,s,pose,labels) {
+  if(!pose?.trusted) return;
+  const at=frameAt(pose.x,pose.y,pose.th), p=at(0,0);
+  const ray=(end,color,width=.035)=>{
+    if(Math.hypot(end[0]-p[0],end[1]-p[1])>.01) ribbon(P,[p,end],width,color);
+  };
+  ray(at(.95,0),"#33465e",.023);
+  const v=s.physics?.speeds;
+  if(v?.length){
+    ray(at(0,v[1]*.6),"#ac69ce");
+    ray(at(v[0]*.6,0),"#7db2ef");
+    ray(at(v[0]*.6,v[1]*.6),"#039681",.055);
+
+  }
+  const stage=s.physics?.issued_motion, accepted=s.physics?.executed_reference;
+  const m=stage?{vx:stage[4],vy:stage[5],field_relative:stage[7]}:nav(s).proposal||nav(s).motion;
+  const req=accepted?[0,accepted[9],accepted[10],0,accepted[12]]:s.physics?.java_requests?.at(-1);
+  if(req) ray([p[0]+.6*req[1]*req[4],p[1]+.6*req[2]*req[4]],"#c82b6e",.018);
+  if(m && Number.isFinite(m.vx) && Number.isFinite(m.vy))
+    ray(m.field_relative?[p[0]+.6*m.vx,p[1]+.6*m.vy]:at(.6*m.vx,.6*m.vy),"#e3841b",.024);
+  for(const t of s.tracks||[]){
+    if(t.kind==="robot" && t.velocity_valid && Math.hypot(t.vx,t.vy)>.1)
+      ribbon(P,[[t.x,t.y],[t.x+.5*t.vx,t.y+.5*t.vy]],.035,"#b65574");
+  }
+}
+
+function drawCollection(P,s,pose,labels) {
+  if(S.layers.swerve) drawSwerve(P,s,pose,labels);
+  if(S.layers.ages) for(const [x,y,age] of nav(s).collection?.views||[]){
+    const q=P.pt(x,y);
+    fillPoly(groundPoly(P,circlePts(x,y,.42)),age==null?"#a9b6c655":("rgba(244,166,42,"+Math.min(.60,.06+age/24)+")"));
+    if(q) labels.push({x:q.x,y:q.y,text:age==null?"Unseen":num(age,1)+" s since view",prio:4});
+  }
+  const collection=nav(s).collection;
+  if(!collection) return;
+  if(S.layers.areas){
+    const target=selectedCandidate(s);
+    if(target?.kind==="search_point"){
+      const at=P.pt(target.x,target.y);
+      if(at) labels.push({x:at.x,y:at.y,text:"Search destination",prio:6});
+    }
+    for(const [x,y,p] of collection.density||[]){
+      fillPoly(groundPoly(P,rectPts(x,y,0,.10,.10)),"rgba(246,167,21,"+Math.min(.74,p*.9)+")");
+    }
+    const drawn=new Set();
+    for(const a of collection.areas){
+      const r=a.region, [x,y]=r.center, key=r.center.join(",");
+      if(drawn.has(key)) continue;
+      drawn.add(key);
+      const shape=rectPts(x,y,r.axis,.12+r.length/2,.12+r.width/2);
+      const density=r.count/((r.length+.24)*(r.width+.24));
+      fillPoly(groundPoly(P,shape),`rgba(247,176,23,${Math.min(.35,.025*density)})`,"#bc831d",1,[3,3]);
+      const p=P.pt(x,y);
+      if(p) labels.push({x:p.x,y:p.y,text:r.count+" tracked"+(r.confidence==null?"":" · "+num(r.confidence,2)+" confidence"),prio:2});
+    }
+  }
+  const a=collection.selected;
+  if(S.layers.future && a){
+    for(const other of collection.areas || []){
+      if(other.start && other.end && other.end.join(",")!==a.end.join(","))
+        ribbon(P,[other.start,other.end],.025,"rgba(92,112,139,.40)");
+    }
+    for(const [j,leg] of (a.future||[]).entries()){
+      ribbon(P,[leg.start,leg.end],.07,j?"rgba(131,171,225,.38)":"rgba(87,152,237,.55)");
+      const q=P.pt(...leg.end);
+      if(q)labels.push({x:q.x,y:q.y,text:"Tentative "+(j+2)+" · "+num(leg.duration,1)+" s",prio:4});
+    }
+  }
+  if(S.layers.alignment && a?.start && s.sim?.rover){
+    const actual=frameAt(...s.sim.rover), center=actual(a.front,0);
+    const axis=a.travel_heading??a.heading;
+    const deviation=(center[1]-a.start[1])*Math.cos(axis)-(center[0]-a.start[0])*Math.sin(axis)-a.front*Math.sin(a.heading-axis);
+    const edge=[actual(a.front,-a.width/2),actual(a.front,a.width/2)];
+    ribbon(P,edge,.04,"#934cc3");
+    if(pose?.trusted){
+      const estimate=frameAt(pose.x,pose.y,pose.th);
+      ribbon(P,[estimate(a.front,-a.width/2),estimate(a.front,a.width/2)],.018,"#078574");
+    }
+    const q=P.pt(...center);
+    if(q)labels.push({x:q.x,y:q.y,text:"SIM lip vs lane "+num(deviation*100,0)+" cm",prio:7});
+  }
+  if(S.layers.intake && s.sim?.rover){
+    // Evaluation-only opening sweep from consecutive actual MapleSim poses.
+    let last=null;
+    for(let k=Math.max(0,S.index-90);k<=S.index;k++){
+      const sample=S.snaps[k], r=sample.sim?.rover;
+      if(!r || !sample.physics?.intake){last=null;continue;}
+      const at=frameAt(...r), edge=[at(.43,-.42),at(.43,.42)];
+      if(last && sample.t-last.t<.15 && Math.hypot(r[0]-last.x,r[1]-last.y)<.8)
+        fillPoly(groundPoly(P,[...last.edge,edge[1],edge[0]]),"rgba(147,76,195,.15)");
+      last={t:sample.t,x:r[0],y:r[1],edge};
+    }
+  }
+  if(!S.layers.intake || !a || !pose?.trusted) return;
+  if(a.end && a.duration>0){
+    const p=P.pt(...a.end);
+    if(p) labels.push({x:p.x,y:p.y,text:"Exit · "+(a.expected/a.duration).toFixed(1)+" weighted / s",prio:6});
+  }
+  const edge=(x,y,h)=>[frameAt(x,y,h)(a.front,-a.width/2),frameAt(x,y,h)(a.front,a.width/2)];
+  const route=followerPath(s)?.path||[];
+  let prev=edge(pose.x,pose.y,pose.th);
+  for(const point of route){
+    const next=edge(point[0],point[1],a.heading);
+    fillPoly(groundPoly(P,[...prev,next[1],next[0]]),"rgba(11,156,128,.12)","#0f997d",1,[4,4]);
+    prev=next;
+  }
+  for(const [id,x,y] of a.hits){
+    const exposed=collection.exposed.includes(id);
+    fillPoly(groundPoly(P,circlePts(x,y,.115)),null,exposed?"#9f64b6":"#05745c",2);
+  }
+  if(a.next){
+    const p=P.pt(...a.next);
+    if(p) labels.push({x:p.x,y:p.y,text:"Next candidate",prio:6});
+  }
+}
 function physicsRoutes(P,s,i) {
   const r=s.physics;
   if (!r) return;
@@ -712,6 +848,7 @@ function render(canvasOnly=false) {
   physicsRoutes(P,s,i);
   if (S.layers.inflation || motionOf(s).stop_reason === "no_route") drawInflation(P, s);
   const labels = [];
+  drawCollection(P,s,pose,labels);
   drawCrossing(P, s, labels);
   if (S.layers.rejected || S.layers.scores) drawCandidates(P, s, labels);
   // objects with height, far to near
@@ -724,6 +861,7 @@ function render(canvasOnly=false) {
   if (pose) objs.push({ kind: "rover", at: [pose.x, pose.y] });
   for (const o of objs) { const q = P.pt(o.at[0], o.at[1]); o.d = q ? q.d : -1e9; }
   objs.sort((a, b) => b.d - a.d);
+  window.__inspector.sampleObjects?.("before", ctx);
   for (const o of objs) {
     if (o.kind === "wall") prism(P, o.pts, 0, 0.2, C.wallTop, C.wallSide, null);
     else if (o.kind === "static") drawStatic(P, o.o, labels);
@@ -731,6 +869,7 @@ function render(canvasOnly=false) {
     else if (o.kind === "fuel") drawFuel(P, o.t, labels);
     else if (o.kind === "rover") drawRover(P, s, pose, labels);
   }
+  window.__inspector.sampleObjects?.("after", ctx);
   drawMeasured(P, s, labels);
   drawPinned(P, s, labels);
   if (!s.physics && S.layers.truth && s.sim) drawTruth(P, s, labels);
@@ -1358,6 +1497,25 @@ function renderUI() {
   $("scrub").value = S.index;
   $("play").textContent = S.playing ? "Pause" : "Play";
   $("time").innerHTML = s ? `${(s.physics?relT(s):s.t).toFixed(2)} s · cycle <b>${s.cycle}</b><br><span class="muted">${S.index + 1} / ${S.snaps.length}</span>` : "–";
+  const samples = S.header?.clock_samples;
+  $("swerveStats").hidden = !S.layers.swerve || !s?.physics?.speeds?.length;
+  $("swerveStats").textContent = S.layers.swerve && s ? swerveLegend(s) : "";
+  $("clockStats").hidden = !samples || !S.layers.clocks;
+  if (samples && s) {
+    const host = S.playing && simT!==null ? simT-S.header.origin : relT(s);
+    const physics = convertClock(host,0);
+    const elapsed = samples.at(-1)[0]-samples[0][0];
+    const speed = s.physics?.speeds;
+    const value = speed?.length ? Math.hypot(speed[0],speed[1]).toFixed(2)+" m/s" : "speed unavailable";
+    $("clockStats").textContent = value+" · physics "+physics.toFixed(2)+" s · host "+host.toFixed(2)
+      +" s · "+S.speed+"× · trial RTF "+(samples.at(-1)[1]/elapsed).toFixed(2);
+    if(s.physics) {
+      const rate=physics>0?s.physics.collected/physics:0;
+      $("clockStats").textContent = value+" · physics "+physics.toFixed(2)+" s · host "+host.toFixed(2)+" s · "+S.speed+"× · "+rate.toFixed(2)
+        +" pieces/s · trial RTF "+(samples.at(-1)[1]/elapsed).toFixed(2);
+    }
+    $("time").innerHTML = (physicsPlayback()?physics:host).toFixed(2)+" s · cycle <b>"+s.cycle+"</b>";
+  }
   $("legend").innerHTML = legend();
   for (const b of $("viewseg").children) b.classList.toggle("on", b.dataset.v === S.view);
   if (S.drawer) $("details").innerHTML = details(S.index);
@@ -1401,6 +1559,41 @@ function details(i) {
       <div>Robot vx / vy / ω · ${(r.speeds||[]).map(v=>num(v)).join(" / ")} m/s, rad/s</div>
       <div>Decision age · ${r.java_age_ms>=0?num(r.java_age_ms,1)+" ms":"unavailable"} · ${r.collected} collected</div>
       <details><summary>Jetson proposal and NT sample</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify({proposal:n.proposal,...r},null,1))}</pre></details>`);
+  }
+  if(n.execution){
+    const e=n.execution;
+    o.push(`<h3>Java execution · ${esc(e.state)}</h3><div>Accepted heartbeat ${e.heartbeat} · ${e.starts} starts · retry ${e.retries}</div>
+      <div>Speed ${num(e.speed_mps)} m/s · limit ${num(e.limit_mps)} m/s · ${num(e.distance_m)} m remaining</div>`);
+  }
+  if(s.physics?.speeds?.length) {
+    const a=s.physics.executed_reference, b=s.physics.issued_motion;
+    if(a) {
+      const vec=v=>v.map(x=>num(x,2)).join(" / ");
+      o.push('<h3>Decision '+num(a[0],0)+' · command '+num(a[4],0)+'</h3>');
+      o.push('<div>'+(a[5]?'Short alignment':'PathPlanner')+' · endpoint x / y / yaw '+vec(a.slice(6,9))+'</div>');
+      if(b) o.push('<div>Jetson '+(b[7]?'field':'body')+' vx / vy / ω '+vec(b.slice(4,7))+'</div>');
+      o.push('<div>Java limited field '+vec([a[9]*a[12],a[10]*a[12],a[11]])+' · observed '+vec(a.slice(14,17))+'</div>');
+      o.push('<div>Publish → request '+num((a[3]-a[1])/1000,1)+' ms · validation → request '+num((a[3]-a[2])/1000,2)+' ms</div>');
+      if(a[13]) o.push('<div>Java collision veto</div>');
+      const th=s.physics.estimate?.[2];
+      if(Number.isFinite(th)) o.push('<div>Estimated endpoint heading error '+num(Math.atan2(Math.sin(a[8]-th),Math.cos(a[8]-th))*180/Math.PI,1)+'°</div>');
+    }
+    const j=s.physics.java_requests?.at(-1);
+    if(j) o.push('<div>Java field request '+num(j[1])+', '+num(j[2])+' m/s · '+(j[5]?'collision veto':'scale '+num(j[4]))+'</div>');
+    const e=s.physics.last_event;
+    const why=["","Initial","Replaced","Retry","Arrived","Short","Released or interrupted","New after completion","In-place correction"];
+    o.push('<h3>Swerve motion</h3><div>'+esc(swerveLegend(s))+'</div>');
+    if(e) o.push('<div>Latest command event · '+esc(why[e[2]]||"Unknown")+' · start #'+num(e[3],0)+' · '+num(e[5],0)+' µs initialization</div>');
+  }
+  if(n.collection){
+    const c=n.collection, a=c.selected;
+    o.push(`<h3>Rolling collection · ${esc(c.transition)}</h3>
+      <div>${a?esc(a.strategy)+" · "+a.hits.length+" predicted contacts · "+num(a.expected)+" weighted yield":"No pass selected"}</div>
+      <div>${c.exposed.length} recently swept · unconfirmed</div>
+      <div>Measured speed ${s.physics?.speeds?num(Math.hypot(...s.physics.speeds.slice(0,2))):"?"} m/s · planning speed ${a?num(a.speed):"—"} m/s</div>
+      ${a?.sequence_s?`<div>Sequence · ${num(a.sequence_yield)} weighted in ${num(a.sequence_s)} s · ${num(a.sequence_yield/a.sequence_s)} /s</div>`:""}
+      <div>Candidate evaluation ${c.evaluation_ms==null?"unavailable":num(c.evaluation_ms)+" ms"}</div>
+      <details><summary>Regions and predicted contacts</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify(c,null,1))}</pre></details>`);
   }
   // 1. observed
   o.push(`<div class="q">1 · What did the rover observe?</div>`);
@@ -1476,12 +1669,30 @@ function go(i) {
     + (S.pin !== null && S.snaps[S.pin] ? "&pin=" + relT(S.snaps[S.pin]).toFixed(2) : ""));
 }
 function firstUseful() { const i = S.snaps.findIndex(s => (s.pose || {}).valid && followerPath(s)); return i >= 0 ? i : 0; }
-let lastTick = 0, simT = null;
+let lastTick = 0, simT = null, presentation = null;
+function convertClock(t, source) {
+  const samples = S.header.clock_samples, target = 1-source;
+  let lo=0, hi=samples.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(samples[mid][source]<=t)lo=mid+1;else hi=mid;}
+  const a=samples[Math.max(0,lo-1)], b=samples[Math.min(lo,samples.length-1)];
+  const span=b[source]-a[source];
+  return a[target]+(span>0?Math.max(0,Math.min(1,(t-a[source])/span)):0)*(b[target]-a[target]);
+}
+function physicsPlayback(){return S.header?.clock_samples && $("clockDomain").selectedIndex===0;}
+$("clockDomain").onchange=()=>{simT=null;presentation=null;renderUI();};
+window.__inspector.frameAtPhysics = t => {
+  S.playing=true; simT=S.header.origin+convertClock(t,1); go(indexForTime(simT-S.header.origin));
+  S.playing=false;
+};
 function tick(ts) {
   if (S.playing && S.snaps.length) {
-    const dt = lastTick ? Math.min(0.25, (ts - lastTick) / 1000) : 0;
-    if (simT === null) simT = S.snaps[S.index].t;
-    simT += dt * S.speed;
+    const dt = lastTick ? (ts - lastTick) / 1000 : 0;
+    if (simT === null) {
+      simT = S.snaps[S.index].t;
+      presentation = physicsPlayback() ? convertClock(simT-S.header.origin,0) : simT;
+    }
+    presentation += dt * S.speed;
+    simT = physicsPlayback() ? S.header.origin+convertClock(presentation,1) : presentation;
     let j = S.index;
     while (j + 1 < S.snaps.length && S.snaps[j + 1].t <= simT) j++;
     if (j !== S.index) go(j); else if(S.header?.physics) render(true);
@@ -1590,6 +1801,7 @@ const embedded = JSON.parse($("embedded").textContent);
 if (embedded) {
   ingest([embedded.header, ...(embedded.snapshots || [])]);
   if(S.header?.physics){
+    $("clockLayer").hidden=$("clockDomain").hidden=!S.header.clock_samples;
     document.title="Team 7447 · REBUILT decision view";
     $("clipLabel").hidden=false; $("orbit").hidden=false; $("observer").hidden=false;
     const count=S.snaps.reduce((m,s)=>Math.max(m,s.sim?.robots?.length||0),0);

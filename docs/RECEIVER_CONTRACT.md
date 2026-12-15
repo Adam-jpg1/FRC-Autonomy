@@ -146,3 +146,18 @@ The team profile uses the fused CTRE pose and a held Java Autopilot command.
 The independent VirtualController receiver in this document is disabled for
 that profile. See [Team 7447 integration](TEAM_INTEGRATION_PROPOSAL.md) for
 the NT types, 200 ms decision expiry, SpeedLimit and coherent publication rules.
+
+### Phase 1 simulator execution extension
+
+The physical receiver contract is unchanged. Patches 0012 and 0013 are opt-in experiments. The simulation launcher sets FRC_SIM_EXECUTION=rolling for persistent short alignment and FRC_SIM_ALIGN_RESET=1 for disabled gyro synchronization. Normal team binding stays unbound. The existing pose, validity, speed limit, robot triples and heartbeat must still share one NT timestamp. Speed limit is a ceiling on translation. Only the existing PathPlanner or short-align controller produces the actuation request.
+
+The rolling receiver rejects an older timestamp, a changed sequence at the same timestamp, a repeated sequence with a newer timestamp, and a decision stamped at or before relinquishing control. Re-polling an identical sample within the ordinary freshness interval is allowed. A fresh sequence with an unchanged pose is a valid refresh. After interruption an advancing heartbeat and a newly stamped coherent packet are required. This is a local session freshness check, not an authenticated network epoch.
+
+While the short-align child is active, a changed goal within 0.15 m and 15° of its setpoint and at most 0.75 m from the robot can update in place. Alignment dwell resets. Controller state persists. Other changes use the previous reconstruction path. Releasing assist still calls end, zeros the request and clears the speed limit. The new lifecycle code 8 means retarget, with no new start.
+
+With --trace-execution, two read-only NT double-array topics correlate observations. Field coordinates are blue-origin SI with positive CCW yaw. The harness polls at about 20 ms with 64-entry queues. Use only within one recorded session and join on heartbeat. The diagnostic arrays are never input to actuation.
+
+* /Sim/DecisionStages contains heartbeat, payload creation, bridge dequeue (zero if direct), post-NT-set time, requested vx, vy, omega, field-relative flag, cycle time and time immediately before the output call. Time values are local monotonic seconds on the desktop. A controlled stimulus bypasses perception and has no such stage packet.
+* /SmartDashboard/JetsonDrive/Reference contains heartbeat, publication timestamp, validation timestamp, request construction timestamp, child start count, alignment flag, accepted goal x/y/yaw, requested field vx/vy/omega, applied translation scale, collision veto flag, measured field vx/vy/omega, CTRE sample time, then four module groups of target speed/angle and measured speed/angle. The three NT times are microseconds in the Java server clock. CTRE time is a separate domain. The measured state is sampled before submitting the request. It cannot demonstrate an instantaneous response. Late telemetry is possible.
+
+See [Phase 1 measurements](EXECUTION_PHASE1.md) for what these observations can establish.

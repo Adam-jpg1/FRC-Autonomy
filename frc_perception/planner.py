@@ -136,6 +136,19 @@ class GridPlanner:
                 touching = zone.distance(self._gx, self._gy) <= self.robot_radius
                 self.cost_factor = np.where(touching, np.maximum(self.cost_factor, factor), self.cost_factor)
         self._weighted = bool(np.any(self.cost_factor > 1.0))
+        # Any path across an entire slow strip pays at least its cheapest
+        # edge surcharge per grid step, including on diagonals. Integrate
+        # those minima with the same endpoint averaging as the edge cost.
+        self._strip_cost = None
+        if self._weighted:
+            def prefix(axis):
+                extra = self.cost_factor.min(axis=axis) - 1.0
+                edges = self.resolution * 0.5 * (extra[1:] + extra[:-1])
+                return [0.0, *np.cumsum(edges).tolist()]
+
+            x_cost, y_cost = prefix(1), prefix(0)
+            if x_cost[-1] or y_cost[-1]:
+                self._strip_cost = x_cost, y_cost
 
     # -- geometry helpers ----------------------------------------------------
 
@@ -271,10 +284,18 @@ class GridPlanner:
         goal_idx = gi * ny + gj
         res = self.resolution
 
+        strips = self._strip_cost
+
         def h(idx: int) -> float:
-            dx = abs(idx // ny - gi)
-            dy = abs(idx % ny - gj)
-            return res * ((dx + dy) + (SQRT2 - 2.0) * min(dx, dy))
+            i, j = divmod(idx, ny)
+            dx, dy = abs(i - gi), abs(j - gj)
+            base = res * ((dx + dy) + (SQRT2 - 2.0) * min(dx, dy))
+            if strips is None:
+                return base
+            # A diagonal crosses both axes. Taking the larger bound avoids
+            # charging twice and keeps the heuristic consistent.
+            xs, ys = strips
+            return base + max(abs(xs[i] - xs[gi]), abs(ys[j] - ys[gj]))
 
         g = {start_idx: 0.0}
         parent = {start_idx: -1}
@@ -376,16 +397,27 @@ class GridPlanner:
             cum = [0.0]
             for a, b in zip(raw, raw[1:]):
                 cum.append(cum[-1] + self.segment_cost(a, b))
+        # Every shortcut includes both endpoints. An endpoint below the
+        # clearance threshold disproves a shortcut without sampling its
+        # interior. Particularly important for long inflated-zone escapes.
+        endpoints = None
+        if escaped:
+            x, y = np.asarray(raw).T
+            endpoints = self.clearance_at(x, y, obstacles)
         while i < len(raw) - 1:
             best = i + 1
+            threshold = need
+            if escaped and i == 0:
+                threshold = min(need, self.segment_clearance(raw[0], raw[1], obstacles))
+            if endpoints is not None and endpoints[i] < threshold - 1e-9:
+                path.append(raw[best])
+                i = best
+                continue
             for j in range(len(raw) - 1, i + 1, -1):
+                if endpoints is not None and endpoints[j] < threshold - 1e-9:
+                    continue
                 if cum is not None and self.segment_cost(raw[i], raw[j]) > cum[j] - cum[i] + 1e-6:
                     continue  # a straighter line that spends longer on slow terrain
-                threshold = need
-                if escaped and i == 0:
-                    # The very first leg leaves the inflated zone; it only has
-                    # to keep the start's own clearance, never lose it.
-                    threshold = min(need, self.segment_clearance(raw[0], raw[1], obstacles))
                 if self.segment_clearance(raw[i], raw[j], obstacles) >= threshold - 1e-9:
                     best = j
                     break

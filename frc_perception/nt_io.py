@@ -139,6 +139,9 @@ class NTBackend:
         Default: none (backends that only speak the legacy topics)."""
         return []
 
+    def read_execution(self):
+        return None
+
     def read_sim_truth(self) -> Any:
         """SIMULATION ONLY: the newest simulator ground truth (a
         ``sim_camera.SimTruth``) for the sim camera, or None.  None unless
@@ -205,6 +208,7 @@ def jetson_outputs_message(payload: Dict[str, Any], cfg: Any) -> Dict[str, Any]:
     return {
         "topics": jetson_output_topics(cfg),
         "created_at": time.monotonic(),
+        **({"trace": payload["trace"]} if "trace" in payload else {}),
         "goal": [None if not math.isfinite(float(v)) else float(v) for v in goal],
         "speed_limit_mps": float(payload.get("speed_limit_mps", 0.0)),
         "goal_valid": bool(payload.get("goal_valid", False)),
@@ -468,6 +472,8 @@ class NetworkTablesIO(NTBackend):
                 logger.info("networktables: reading the team pose from %s (%s)",
                             self.cfg.topic_pose, "struct:Pose2d")
             feedback = instance.getTable(FEEDBACK_TABLE)
+            self._execution = instance.getDoubleArrayTopic("/SmartDashboard/JetsonDrive/Execution").subscribe(
+                [], ntcore.PubSubOptions(periodic=0.02))
             self._feedback_subs = {
                 "gate": feedback.getStringTopic("gate").subscribe(""),
                 "source": feedback.getStringTopic("source").subscribe(""),
@@ -486,6 +492,9 @@ class NetworkTablesIO(NTBackend):
         if not self._live:  # NT disabled: nothing was ever opened
             return
         try:
+            if getattr(self,"_execution",None) is not None:
+                self._execution.close()
+                self._execution = None
             if self._team_reader is not None:
                 self._team_reader.close()
                 self._team_reader = None
@@ -578,6 +587,13 @@ class NetworkTablesIO(NTBackend):
     @property
     def delivers_pose_samples(self) -> bool:
         return not self.cfg.legacy_odometry_topics
+
+    def read_execution(self):
+        if self.connected and getattr(self, "_execution", None) is not None:
+            sample = self._execution.getAtomic()
+            if 0 <= ntcore._now() - sample.time < 200000:
+                return list(sample.value)
+        return None
 
     def read_sim_truth(self) -> Any:
         if not (self.cfg.read_sim_truth and self._live):
@@ -716,6 +732,13 @@ class NetworkTablesIO(NTBackend):
                         pub = self._instance.getIntegerTopic(name).publish(options)
                     self._publishers["jetson::" + name] = pub
                 pub.set(value, stamp)
+            if "trace" in msg:
+                diag = self._publishers.get("sim/stages")
+                if diag is None:
+                    diag = self._instance.getDoubleArrayTopic("/Sim/DecisionStages").publish(options)
+                    self._publishers["sim/stages"] = diag
+                diag.set([msg["heartbeat"], msg["created_at"], msg.get("bridge_rx",0.),
+                          time.monotonic(), *msg["trace"]], stamp)
         except Exception as exc:  # noqa: BLE001 - publishing must not kill the loop
             logger.debug("networktables: Jetson/* publish failed: %s", exc)
 
@@ -983,6 +1006,9 @@ class BridgeNT(NTBackend):
 
     def read_odometry(self) -> Optional[Tuple[float, float, float, float]]:
         return None  # the bridge delivers pose samples, never the legacy topics
+
+    def read_execution(self):
+        return self._bridge_info.get("execution") if self.connected else None
 
     def read_sim_truth(self) -> Any:
         # No poll() here: the sim camera thread calls this, and the main loop

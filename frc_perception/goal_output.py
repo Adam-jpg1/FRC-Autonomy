@@ -127,7 +127,7 @@ class GoalOutputBuilder:
         else:
             ux, uy = dx / dist, dy / dist
         heading = math.atan2(uy, ux)  # front intake faces the fuel
-        if self._blocked(*self._clamp(tx, ty)):
+        if self._blocked(tx, ty) or self._blocked(*self._clamp(tx, ty)):
             # FUEL against a structure lies in a blocked cell, but the intake is
             # at the front bumper: approach from the nearest free point back
             # along the approach line, if it is within intake reach.
@@ -206,7 +206,7 @@ class GoalOutputBuilder:
                            or angle > heading_limit or self._blocked(prev.x, prev.y)
                            or offset > self.cfg.goal_update_threshold_m)
                 if req.kind == "search_turn":
-                    update |= offset > 1e-6
+                    update |= offset > max(1e-6, min(.04, self.cfg.turn_anchor_m))
                 if req.kind == "fuel_pocket" and req.target and self._blocked(*req.target):
                     update |= math.hypot(prev.x - req.target[0], prev.y - req.target[1]) > self.cfg.blocked_target_reach_m
             if update:

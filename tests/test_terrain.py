@@ -172,3 +172,20 @@ def test_route_choice_flips_once_as_the_limit_rises():
     assert kinds[0] == "flat" and kinds[-1] == "bump"
     flips = sum(1 for a, b in zip(kinds, kinds[1:]) if a != b)
     assert flips == 1, kinds
+
+
+def test_unavoidable_strip_cost_reduces_expansions_without_changing_optimum():
+    cfg = load_config("rover_mono")
+    cfg.navigation.terrain_crossing_speed_mps = {"bump": LIMIT}
+    planner = PlanningNavigator(cfg.navigation, bump_field()).planner
+    for start, goal in [((1., 2.), (10., 2.)), ((10., 2.), (1., 2.))]:
+        bounds = planner._strip_cost
+        fast = planner.plan(start, goal)
+        planner._strip_cost = None
+        reference = planner.plan(start, goal)
+        planner._strip_cost = bounds
+        assert fast.ok and reference.ok
+        assert fast.path == reference.path
+        assert fast.expansions < reference.expansions
+    partial = PlanningNavigator(cfg.navigation, bump_field(0., 1.)).planner
+    assert partial._strip_cost is None

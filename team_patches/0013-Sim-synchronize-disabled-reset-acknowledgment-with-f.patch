@@ -1,0 +1,94 @@
+From 1ce9e5abac5ce6fd1ee92766731863f837bb4be0 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Mon, 14 Dec 2026 08:55:08 +0000
+Subject: [PATCH] Sim: synchronize disabled reset acknowledgment with fresh
+ stationary gyro samples
+
+---
+ src/main/java/frc/robot/sim/SimHarness.java   | 41 ++++++++++++++++++-
+ .../java/frc/robot/sim/ResetSampleTest.java   | 14 +++++++
+ 2 files changed, 54 insertions(+), 1 deletion(-)
+ create mode 100644 src/test/java/frc/robot/sim/ResetSampleTest.java
+
+diff --git a/src/main/java/frc/robot/sim/SimHarness.java b/src/main/java/frc/robot/sim/SimHarness.java
+index 55cb08b..d726bb0 100644
+--- a/src/main/java/frc/robot/sim/SimHarness.java
++++ b/src/main/java/frc/robot/sim/SimHarness.java
+@@ -53,6 +53,14 @@ public final class SimHarness {
+     private boolean driverTranslated;
+     private long appliedCount = 0;
+     private long lastResetSeq = 0;
++    private final boolean alignReset = "1".equals(System.getenv("FRC_SIM_ALIGN_RESET"));
++    private Rotation2d pendingYaw;
++    private double resetTime, previousSample;
++    private int freshSamples;
++
++    static boolean alignedSample(double elapsed, double errorDegrees, double omega) {
++        return elapsed >= 0.04 && Math.abs(errorDegrees) <= 0.25 && Math.abs(omega) < 0.02;
++    }
+ 
+     private static BooleanSubscriber holdJetsonDrive;
+ 
+@@ -105,7 +113,38 @@ public final class SimHarness {
+         if (seq != lastResetSeq && p.length == 3) {
+             lastResetSeq = seq;
+             container.drivetrain.resetPose(new Pose2d(p[0], p[1], new Rotation2d(p[2])));
+-            resetAck.set(seq);
++            // CTRE can still have the old gyro sample on the reset cycle.
++            // Only refine a stationary, disabled harness reset, using the
++            // requested field heading after fresh Pigeon samples confirm it.
++            pendingYaw = alignReset && !enabled.get() ? new Rotation2d(p[2]) : null;
++            if (pendingYaw == null) {
++                resetAck.set(seq);
++            } else {
++                resetTime = container.drivetrain.getState().Timestamp;
++                previousSample = resetTime;
++                freshSamples = 0;
++            }
++        }
++        if (pendingYaw != null) {
++            var state = container.drivetrain.getState();
++            double age = state.Timestamp - resetTime;
++            if (enabled.get() || age > 0.5) {
++                // An initial unsettled reset can move as the body relocates.
++                // Never force an offset during motion. The desktop verifies
++                // heading after the final warm reset before enabling.
++                pendingYaw = null;
++                resetAck.set(lastResetSeq);
++            } else if (alignedSample(age, state.RawHeading.minus(pendingYaw).getDegrees(),
++                                     state.Speeds.omegaRadiansPerSecond)) {
++                if (state.Timestamp > previousSample && ++freshSamples == 2) {
++                    container.drivetrain.resetRotation(pendingYaw);
++                    pendingYaw = null;
++                    resetAck.set(lastResetSeq);
++                }
++                previousSample = state.Timestamp;
++            } else {
++                freshSamples = 0;
++            }
+         }
+         DriverStationSim.setDsAttached(true);
+         DriverStationSim.setAllianceStationId(stationId(station.get()));
+diff --git a/src/test/java/frc/robot/sim/ResetSampleTest.java b/src/test/java/frc/robot/sim/ResetSampleTest.java
+new file mode 100644
+index 0000000..347ffd2
+--- /dev/null
++++ b/src/test/java/frc/robot/sim/ResetSampleTest.java
+@@ -0,0 +1,14 @@
++package frc.robot.sim;
++
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class ResetSampleTest {
++    @Test void waitForFreshStationaryHeading() {
++        assertFalse(SimHarness.alignedSample(0, 0, 0));
++        assertFalse(SimHarness.alignedSample(.1, -6.13, 0));
++        assertFalse(SimHarness.alignedSample(.1, 0, .3));
++        assertFalse(SimHarness.alignedSample(.1, Double.NaN, 0));
++        assertTrue(SimHarness.alignedSample(.1, .01, 0));
++    }
++}
+-- 
+2.56.1
+

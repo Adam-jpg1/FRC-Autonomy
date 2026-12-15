@@ -98,7 +98,12 @@ async function openAt(browser, url) {
   page = await openAt(browser, url + "#layers=-labels");
   for (const [s] of samples) {
     const r = await page.evaluate(c => {
-      const I = window.__inspector; I.seekCycle(c);
+      const I = window.__inspector, layers = {};
+      I.sampleObjects = (stage, ctx) => {
+        layers[stage] = ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
+      };
+      I.seekCycle(c);
+      delete I.sampleObjects;
       const ctx = document.getElementById("scene").getContext("2d"), dpr = devicePixelRatio || 1;
       const route = I.drawnRoute, P = I.P, hits = [], pose = I.pose, end = route[route.length - 1];
       for (let k = 0; k + 1 < route.length; k++) {
@@ -109,7 +114,13 @@ async function openAt(browser, url) {
           if (Math.hypot(x - pose.x, y - pose.y) < 1.0 || Math.hypot(x - end[0], y - end[1]) < 0.4) continue;
           const q = P.pt(x, y); if (!q || q.x < 5 || q.y < 80 || q.x > innerWidth - 5 || q.y > innerHeight - 140) continue;
           const d = ctx.getImageData(Math.round(q.x * dpr), Math.round(q.y * dpr), 1, 1).data;
-          hits.push(d[2] > 150 && d[2] > d[0] + 60);   // route blue (or its chevrons' blue surroundings)
+          // Count a covered pixel only when the intact blue ribbon was
+          // visible immediately before the physical objects were composited.
+          const offset=4*(Math.round(q.y*dpr)*layers.before.width+Math.round(q.x*dpr));
+          const pre=layers.before.data, post=layers.after.data;
+          const wasBlue=pre[offset+2]>150 && pre[offset+2]>pre[offset]+60;
+          const covered=wasBlue && [0,1,2].some(k=>pre[offset+k]!==post[offset+k]);
+          hits.push(covered || d[2] > 150 && d[2] > d[0] + 60);   // route blue (or its chevrons' blue surroundings)
         }
       }
       return { route, hits };

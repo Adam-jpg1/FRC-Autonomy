@@ -39,6 +39,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .config import NavigationConfig
+from .collection import Sweeps
+from .corridors import Corridors
 from .crossing import CrossingEvaluator, MovingRobot, moving_robots
 from .field_geometry import FieldGeometry, NamedPose
 from .follower import FollowCommand, make_follower, stopping_speed
@@ -72,6 +74,7 @@ class Candidate:
     selected: bool = False
     final_heading: Optional[float] = None
     tolerance_m: float = 0.3
+    sweep: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -113,6 +116,11 @@ class PlanningNavigator:
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.cfg = cfg
+        self.corridors = Corridors(self.cfg.collection)
+        self.sweeps = Sweeps(cfg.collection)
+        self.search_visits = {}
+        self.search_seen = {}
+        self.search_density = {}
         self.geometry = geometry
         self.clock = clock
         #: kind -> measured crossing speed; anything else is impassable.
@@ -179,6 +187,21 @@ class PlanningNavigator:
             self.active = None
         self.goal = pose
 
+    def execution_update(self, report, now):
+        if not self.active or self.active.target.key != report["key"]:
+            return
+        if report["state"] not in ("arrived", "exhausted"):
+            return
+        target = self.active.target
+        if target.sweep:
+            self.corridors.failed.append(((target.x, target.y), now + self.cfg.collection.revisit_s))
+            self.corridors.failed = self.corridors.failed[-16:]
+            self.active = None
+            self._pending_replan = "receiver_" + report["state"]
+        elif target.key.startswith("neutral:"):
+            self.search_visits[int(target.key.split(":")[1])] = now
+            self.active = None
+
     def invalidate_route(self, reason: str) -> None:
         """Forget the current route and any motion history derived from it.
 
@@ -188,6 +211,11 @@ class PlanningNavigator:
         ``replan_reason`` names ``reason``.
         """
         self.active = None
+        self.search_visits.clear()
+        self.search_seen.clear()
+        self.search_density.clear()
+        self.corridors = Corridors(self.cfg.collection)
+        self.sweeps = Sweeps(self.cfg.collection)
         if self.crossing is not None:
             self.crossing.reset()
         self._look = None
@@ -276,8 +304,37 @@ class PlanningNavigator:
         decision["obstacles"] = [o.__dict__ for o in obstacles + moving_now]
         decision["crossing_mode"] = self.cfg.crossing_mode
 
-        candidates = self._candidates(pose, fuel_tracks)
-        self._remember_target(candidates, now)
+        if self.cfg.collection.enabled and self.drive_profile == "holonomic" and self.goal is None:
+            policy = self.corridors if self.cfg.collection.trajectory else self.sweeps
+            candidates = policy.propose(self, pose, fuel_tracks, robot_tracks, now, measured)
+            if self.cfg.collection.refine:
+                policy.trace["views"] = [[x,y,now-self.search_seen[i] if i in self.search_seen else None]
+                    for i,(x,y) in enumerate(self.cfg.collection.search_regions)]
+            decision["collection"] = policy.trace
+        else:
+            candidates = self._candidates(pose, fuel_tracks)
+            self._remember_target(candidates, now)
+        if self.cfg.collection.adaptive and self.goal is None and self.drive_profile == "holonomic":
+            # Wide groups only benefit from a stripe when it covers most
+            # of the distribution. Compare coverage with a density pocket.
+            pockets = self._candidates(pose, fuel_tracks)
+            for idx,(x,y) in enumerate(self.cfg.collection.search_regions):
+                nearby = sum(t.confidence for t in fuel_tracks if math.hypot(t.x-x,t.y-y) < 1.5)
+                if nearby:
+                    self.search_density[idx] = (now, nearby)
+            for pocket in ([] if self.cfg.collection.trajectory else pockets):
+                matching = [c for c in candidates if c.sweep and set(c.track_ids) & set(pocket.track_ids)]
+                if matching and pocket.count >= 4 and all(
+                    not c.sweep["wall"] and c.sweep["region"]["width"] > self.cfg.collection.opening * .45
+                    and len(c.track_ids) < .85 * len(pocket.track_ids) for c in matching
+                ):
+                    candidates = [c for c in candidates if c not in matching]
+                    candidates.append(pocket)
+            if not candidates:
+                candidates = self._central_search(pose, now)
+        if self.cfg.collection.swerve and self.goal is None and robot_tracks:
+            from .swerve import traffic_options
+            candidates = traffic_options(self, pose, candidates, robot_tracks, now)
         cycle_started = self.clock()
         plans_before = self.plans_total
         selected, replan_reason = self._select(pose, candidates, obstacles, now)
@@ -315,6 +372,8 @@ class PlanningNavigator:
             return self._emit(decision, motion, now)
 
         decision["selected"] = selected.key
+        if selected.sweep:
+            decision["collection"]["selected"] = selected.sweep
         active = self.active
         assert active is not None
         decision["plan"] = self._plan_dict(active)
@@ -389,6 +448,9 @@ class PlanningNavigator:
             )
             return self._emit(decision, look, now)
 
+        if selected.sweep:
+            cap = selected.sweep["speed"]
+            crossing_cap = min(cap, crossing_cap) if crossing_cap is not None else cap
         vx, vy, omega = self._limit(follow, pose, safety_obstacles, dt, crossing_cap)
         if vx is not None and guard_omega is not None:
             omega = guard_omega   # holonomic: translate along the route while turning to look
@@ -404,6 +466,14 @@ class PlanningNavigator:
         sep = ", " if selected.kind == "fuel_pocket" else ""
         reason = (f"{words}{sep}{follow.remaining_m:.1f} m) [{follow.phase}, plan #{active.plan_id}, "
                   f"{self.drive_profile}]")
+        if selected.key.startswith("bypass:"):
+            reason = "Lateral bypass of predicted robot traffic"
+        if selected.sweep:
+            reason = f"Collecting {selected.sweep['strategy']} · {selected.count} expected contacts"
+        if self.cfg.collection.trajectory and selected.sweep:
+            reason = "Continuing sweep" if self.corridors.trace["transition"] == "continue" else "Passing through "+selected.sweep["strategy"]
+        if self.cfg.collection.trajectory and selected.kind == "search_point" and not selected.key.startswith("bypass:"):
+            reason = "Searching while moving toward neutral zone"
         if replan_reason:
             reason += f" (replanned: {replan_reason})"
         if crossing is not None and crossing.action in ("yield", "hold", "detour"):
@@ -1034,6 +1104,44 @@ class PlanningNavigator:
         self.last_pockets.sort(key=lambda p: p.score, reverse=True)
         return candidates
 
+    def _central_search(self, pose, now):
+        config = self.cfg.collection
+        options = []
+        for i, (x,y) in enumerate(config.search_regions):
+            distance = math.hypot(x-pose.x, y-pose.y)
+            if distance < max(.65, self.cfg.arrive_tolerance_m):
+                self.search_visits[i] = now
+                self.search_density.pop(i,None)
+                continue
+            age = now - self.search_visits.get(i, -math.inf)
+            penalty = max(0., config.search_memory_s-age)
+            c = Candidate(f"neutral:{i}", "search_point", x, y,
+                          final_heading=math.atan2(y-pose.y,x-pose.x),
+                          tolerance_m=self.cfg.arrive_tolerance_m)
+            if config.refine:
+                # Scan an older neighboring sector during travel. Keep the
+                # endpoint fixed and let the regular unseen guard veto it.
+                unseen = now - self.search_seen.get(i, -math.inf)
+                penalty += max(0., 3. - unseen)
+                choices = [(now-self.search_seen.get(j,-math.inf),math.atan2(v-y,u-x))
+                           for j,(u,v) in enumerate(config.search_regions)
+                           if i != j and abs(wrap_angle(math.atan2(v-y,u-x)-c.final_heading)) < .9]
+                if choices:
+                    c.final_heading = max(choices)[1]
+            # Java replaces its child at a one-degree change. Keep the
+            # camera bearing fixed through a committed search leg.
+            if config.trajectory and self.active and self.active.target.key == c.key:
+                c.final_heading = self.active.target.final_heading
+            c.distance_m = distance
+            seen,count = self.search_density.get(i, (now,0.))
+            density = min(count,6.)*math.exp(-max(0.,now-seen)/config.search_memory_s)
+            bearing = math.atan2(y-pose.y,x-pose.x)
+            turn = abs(wrap_angle(bearing-pose.theta))
+            c.desirability = density-distance-penalty-.35*turn
+            c.terms = dict(density=density,travel=-distance,revisit=-penalty,turn=-.35*turn)
+            options.append(c)
+        return options
+
     def _remember_target(self, candidates: List[Candidate], now: float) -> None:
         """Bounded object permanence for the COMMITTED fuel target."""
         active = self.active
@@ -1062,7 +1170,7 @@ class PlanningNavigator:
                 continue
             if c.key == current.key:
                 return c
-            if c.kind == "fuel_pocket" and (
+            if not current.sweep and not c.sweep and c.kind == "fuel_pocket" and (
                 set(c.track_ids) & set(current.track_ids)
                 or math.hypot(c.x - current.x, c.y - current.y) <= self.cfg.cluster_radius_m
             ):
@@ -1072,12 +1180,20 @@ class PlanningNavigator:
     # -- feasibility, hysteresis, replanning -------------------------------
 
     def _plan_to(self, pose, c: Candidate, obstacles, budget_left: float) -> PlanResult:
-        result = self.planner.plan(
-            (pose.x, pose.y), (c.x, c.y), obstacles,
-            goal_tolerance_m=c.tolerance_m,
-            max_expansions=self.cfg.max_expansions,
-            deadline_s=max(budget_left, 0.0),
-        )
+        if c.sweep and c.sweep["wall"]:
+            # Only a direct, checked pass. Retain the full rotational radius,
+            # wall buffer and normal robot/structure clearance.
+            start, end = (pose.x, pose.y), (c.x, c.y)
+            safe = self._wall_leg(start, end, obstacles)
+            result = PlanResult(safe, [start,end] if safe else [], reason="" if safe else "wall_clearance",
+                                length_m=math.dist(start,end))
+        else:
+            result = self.planner.plan(
+                (pose.x, pose.y), (c.x, c.y), obstacles,
+                goal_tolerance_m=0. if c.sweep else c.tolerance_m,
+                max_expansions=self.cfg.max_expansions,
+                deadline_s=max(budget_left, 0.0),
+            )
         self.plans_total += 1
         self.plan_times_s.append(result.plan_time_s)
         c.planned = True
@@ -1090,10 +1206,31 @@ class PlanningNavigator:
             c.rejected = f"no_route:{result.reason}"
         return result
 
+    def _wall_leg(self, start, end, obstacles):
+        # For a straight segment in a rectangular field the minimum wall
+        # clearance occurs at an endpoint. If already inside the extra wall
+        # buffer, only recover outwards. The full rotational disc always fits.
+        radius = self.cfg.own_robot_radius_m
+        if not self.geometry.contains(*start, radius):
+            return False
+        if not self.geometry.contains(*end, radius + self.planner.wall_extra):
+            return False
+        t = np.linspace(0., 1., max(2, math.ceil(math.dist(start,end)/.025)+1))
+        x,y = (a+(b-a)*t for a,b in zip(start,end))
+        if self.geometry.navgrid is not None and np.any(self.geometry.navgrid.blocked_at(x,y)):
+            return False
+        clearance = self.geometry.blocking_distance(x,y,self.planner.passable_terrain)
+        for o in obstacles:
+            clearance = np.minimum(clearance,np.hypot(x-o.x,y-o.y)-o.radius_m)
+        return float(np.min(clearance)) >= self.planner.required_clearance
+
     def _path_still_valid(self, pose, obstacles) -> Tuple[bool, str]:
         active = self.active
         if active is None:
             return False, "no_plan"
+        if active.target.sweep and active.target.sweep["wall"]:
+            safe = self._wall_leg((pose.x,pose.y),active.path[-1],obstacles)
+            return safe, "" if safe else "path_obstructed(wall)"
         rest, _ = remaining_path(active.path, pose.x, pose.y)
         path = [(pose.x, pose.y)] + rest
         # Tolerate shrinking into half the margin (predictions jitter) but
@@ -1371,6 +1508,13 @@ class PlanningNavigator:
         rec: Dict[str, Any] = {"target": target.key, "options": [], "chosen": "wait"}
         decision["viewpoint"] = rec
         started = self.clock()
+        # Even a zero-length new viewpoint needs an observation interval.
+        # Skip counterfactual A* when every candidate expires sooner.
+        if stale and all(expiry-(now-t.last_seen) < self._seen_empty_after_s for t in stale):
+            rec["why"] = "waiting for tracks to expire before a new viewpoint could clear them"
+            self._vp = None
+            return None
+        exhausted = False
         disputed = None
         for t in sorted(stale, key=lambda t: math.hypot(t.x - pose.x, t.y - pose.y))[:3]:
             without = [o for o in obstacles if o.track_id != t.track_id]
@@ -1381,8 +1525,10 @@ class PlanningNavigator:
             if r.ok:
                 disputed = (t, r)
                 break
+            exhausted |= r.reason in ("planning_timeout", "planning_budget_exceeded")
         if disputed is None:
-            rec["why"] = "no route even without the robots we cannot see: nothing to check"
+            rec["why"] = ("waiting: viewpoint search budget exhausted" if exhausted else
+                          "no route even without the robots we cannot see: nothing to check")
             self._vp = None
             return None
         track, opened = disputed

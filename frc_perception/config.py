@@ -23,6 +23,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from .collection import CollectionConfig
+
 
 # ===========================================================================
 # Cameras
@@ -699,6 +701,7 @@ class WorldModelConfig:
 @dataclass
 class NavigationConfig:
     # -- Fuel target selection --------------------------------------------
+    collection: CollectionConfig = field(default_factory=CollectionConfig)
     #: Fuel tracks within this radius of each other form one "pocket".
     cluster_radius_m: float = 1.00
     #: Round-1 H2: a pocket's COUNT is the number of confirmed fuel tracks
@@ -1237,6 +1240,7 @@ class JetsonOutputConfig:
     #: Searching in place: Option A can only send a pose, so a stationary
     #: search is a goal AT the robot with the heading stepped this far, held
     #: until the robot is within search_turn_reached_deg of it.
+    turn_anchor_m: float = 0.0
     search_turn_step_deg: float = 60.0
     search_turn_reached_deg: float = 10.0
 
@@ -1759,6 +1763,35 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
 
     # -- Navigation ---------------------------------------------------------
     nav = cfg.navigation
+    if nav.collection.enabled:
+        passes = nav.collection
+        if passes.coverage and (not passes.trajectory or not 2 <= passes.sequence_s <= 5
+                or not 0 <= passes.alignment_lag_s <= .5 or type(passes.beam_width) is not int
+                or not 1 <= passes.beam_width <= 5):
+            fail("navigation.collection", "coverage requires bounded trajectory settings")
+        if passes.adaptive and (not math.isfinite(passes.search_memory_s) or passes.search_memory_s <= 0
+                or not passes.search_regions or any(len(xy) != 2 or not all(math.isfinite(v) for v in xy)
+                                                   for xy in passes.search_regions)):
+            fail("navigation.collection", "adaptive search requires finite field points and positive memory")
+        if nav.mode != "planner" or nav.drive_profile != "holonomic":
+            fail("navigation.collection", "requires a holonomic planner")
+        if any(not math.isfinite(value) or value <= 0 for value in (
+                passes.width, passes.length, passes.opening, passes.piece_radius,
+                passes.cruise, passes.dense_speed, passes.wall_speed, passes.throughput,
+                passes.budget_ms, passes.max_span, passes.max_age_s, passes.memory_s,
+                passes.wall_backoff, passes.revisit_s, passes.density_cell_m, passes.density_decay_s, passes.horizon_s)):
+            fail("navigation.collection", "dimensions, speeds, budgets and horizons must be positive")
+        if not 0 <= passes.edge_reserve < passes.opening/2 or not 0 < passes.wall_angle < math.pi/2:
+            fail("navigation.collection", "invalid intake reserve or wall approach angle")
+        if (not 0 <= passes.discount <= 1 or not 0 <= passes.lane_angle < math.pi/2
+                or not 0 <= passes.coast_m <= nav.max_target_distance_m
+                or not 0 <= passes.extension < math.inf or passes.opening > passes.width):
+            fail("navigation.collection", "invalid lookahead, pass angle or intake geometry")
+        if (type(passes.max_tracks) is not int or type(passes.max_rays) is not int
+                or not 1 <= passes.max_tracks <= 256 or not 1 <= passes.max_rays <= 32):
+            fail("navigation.collection", "search limits outside bounded range")
+        if passes.extension < 0 or math.hypot(passes.front, passes.width/2) > nav.own_robot_radius_m+1e-8:
+            fail("navigation.collection", "rotational envelope must include the extended intake")
     if nav.max_speed_mps <= 0 or nav.max_omega_radps <= 0:
         fail("navigation", "speed caps must be positive")
     if nav.mode not in ("planner", "reactive"):

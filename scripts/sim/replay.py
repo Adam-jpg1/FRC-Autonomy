@@ -1,5 +1,6 @@
 """Join desktop telemetry to the inspector after control has stopped."""
 import argparse
+import base64
 import bisect
 import json
 import os
@@ -45,11 +46,29 @@ def annotate(path):
     else:
         run, start = sampled(rows), 0
     times = [r["t"] for r in rows]
+    ticks = [r.get("ticks") for r in rows]
+    if all(isinstance(v, int) for v in ticks) and ticks[-1] > ticks[0] and all(
+            b >= a for a, b in zip(ticks, ticks[1:])):
+        run["header"]["clock_samples"] = [[t, .004*(tick-ticks[0])] for t,tick in zip(times,ticks)]
+    # Join one command to its own proposal by decision ID. Never use the latest
+    # heartbeat for a request left in the NT delivery queue.
+    stages = {a[0]:a for r in rows for a in r.get("stages",[]) if len(a)>=10}
+    last_event = None
     fuel, events = [], []
     for i, r in enumerate(rows):
+        if r.get("references"):
+            request = r["references"][-1]
+            r["executed_reference"] = request
+            r["issued_motion"] = stages.get(request[0])
         if r["fuel"] is not None:
             fuel = groups(r["fuel"], 3)
         r["pieces"] = fuel
+        for lifecycle in r.get("lifecycle", []):
+            last_event = lifecycle
+            labels = ["", "First command", "Replaced", "Retry", "Arrived", "Ended short", "Interrupted", "New after completion", "In-place correction"]
+            events.append(dict(t=r["t"], kind="command", label=labels[int(lifecycle[2])]))
+        if last_event:
+            r["last_event"] = last_event
         if i:
             prev = rows[i-1]
             dt = r["t"] - prev["t"]
@@ -79,18 +98,33 @@ def annotate(path):
     return run, trial["metrics"], events
 
 
-def compare(before, after):
+def compare(before, after, *, portable=False, physics=False):
     def pane(folder, label):
-        return dict(label=label, src=os.path.relpath(folder/"replay.html",after),
-                    events=json.loads((folder/"events.json").read_text()))
+        path = folder / "replay.html"
+        data = dict(label=label, events=json.loads((folder/"events.json").read_text()))
+        if physics:
+            rows = json.loads((folder/"trial.json").read_text())["rows"]
+            ticks = [r["ticks"] for r in rows]
+            if ticks[-1] <= ticks[0] or any(b<a for a,b in zip(ticks,ticks[1:])):
+                raise ValueError("Comparison requires a monotonic physics clock")
+            data["clock"] = [[r["t"],.004*(r["ticks"]-ticks[0])] for r in rows]
+            data["end"] = data["clock"][-1][1]
+            data["role"] = folder.name
+        if portable:
+            data["html64"] = base64.b64encode(path.read_bytes()).decode("ascii")
+        else:
+            data["src"] = os.path.relpath(path, after)
+        return data
     a,b = [json.loads((f/"trial.json").read_text())["metrics"] for f in (before,after)]
-    if any(a[k]!=b[k] for k in ("seed","fixture")):
-        raise ValueError("Comparison requires matching seed and fixture")
-    cfg = dict(title="REBUILT · "+a["fixture"], seed=a["seed"], description="Elapsed from assist request",
+    for key in ("seed", "fixture", "camera_seed", "start", "actors", "station", "sensor", "stimulus"):
+        if a.get(key) != b.get(key):
+            raise ValueError(f"Comparison requires matching {key}")
+    cfg = dict(title="REBUILT · "+a["fixture"], seed=a["seed"], description="MapleSim seconds" if physics else "Elapsed from assist request",
                left=pane(before,"Reviewed"),right=pane(after,"Current"))
     page = (ROOT/"tools/stress/compare.html").read_text()
     marker = '<script id="cfg" type="application/json">'
-    (after/"comparison.html").write_text(page.replace(marker+"null",marker+json.dumps(cfg).replace("</","<\\/")))
+    name = "portable.html" if portable else "comparison.html"
+    (after/name).write_text(page.replace(marker+"null",marker+json.dumps(cfg).replace("</","<\\/")))
 
 
 def main():
@@ -98,13 +132,19 @@ def main():
     parser.add_argument("trial",type=Path)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--compare",type=Path)
+    parser.add_argument("--portable", action="store_true", help="also embed both replays in portable.html")
+    parser.add_argument("--physics-compare", action="store_true")
     args = parser.parse_args()
+    if args.portable and not args.compare:
+        parser.error("--portable requires --compare")
     run, metrics, events = annotate(args.trial)
     write_replay(run, str(args.out), len(run["snapshots"]))
     for name,data in (("metrics",metrics),("events",events)):
         (args.out.parent/(name+".json")).write_text(json.dumps(data,indent=2))
     if args.compare:
-        compare(args.compare,args.out.parent)
+        compare(args.compare,args.out.parent,physics=args.physics_compare)
+        if args.portable:
+            compare(args.compare, args.out.parent, portable=True,physics=args.physics_compare)
 
 
 if __name__ == "__main__":

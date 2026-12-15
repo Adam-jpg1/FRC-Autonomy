@@ -389,3 +389,15 @@ def test_viewpoint_and_disappeared_target_cannot_reuse_previous_goal():
     app.navigator.active = None
     app._publish_goal(est, DesiredMotion(1., 0., 0.), 1.06)
     assert not app.goal_output.valid
+
+
+def test_optional_search_anchor_limited_by_java_tolerance():
+    from dataclasses import replace
+    b = _builder()
+    b.cfg.turn_anchor_m = .04
+    turn = _search_req(0., 1)
+    b.update(turn, 0.)
+    moved = replace(turn, robot=Pose2d(11.03,.9,.1))
+    assert not b.update(moved, .04).changed
+    assert b.update(replace(turn, robot=Pose2d(11.06,.9,.1)), .08).changed
+    assert not b.update(replace(turn, pose_valid=False), .09).valid

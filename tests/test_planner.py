@@ -306,3 +306,39 @@ def test_field_geometry_validation():
     assert practice.synthetic and not practice.verified and "SYNTHETIC" in practice.label
     competition = load_field_geometry("data/fields/rebuilt_2026_competition.json")
     assert not competition.verified and competition.obstacles == []
+
+
+def test_escape_shortcuts_reuse_clearance_inside_inflation(monkeypatch):
+    planner = GridPlanner(FRC, .1, .6, .2)
+    raw = [(5+(.9+.02*i)*math.sin(i*.055), 4.7-(.9+.02*i)*math.cos(i*.055))
+           for i in range(35)] + [(8.5,5.5)]
+    obstacles = [CircleObstacle(5., 4.7, .55)]
+    calls = []
+    check = planner.segment_clearance
+    def measured(a,b,obs):
+        calls.append((a,b))
+        return check(a,b,obs)
+    monkeypatch.setattr(planner, "segment_clearance", measured)
+    result = planner.simplify(raw, obstacles, True)
+    assert result[0] == raw[0] and result[-1] == raw[-1]
+    assert len(calls) <= len(raw)+2
+
+
+def test_shortcut_pruning_preserves_original_greedy_result():
+    planner = GridPlanner(FRC, .1, .6, .2)
+    obstacles = [CircleObstacle(5., 4.7, .55)]
+    for side in (-1., 1.):
+        raw = [(5+side*(.9+.02*i)*math.sin(i*.055), 4.7-(.9+.02*i)*math.cos(i*.055))
+               for i in range(35)] + [(5+side*3.5,5.5)]
+        # Original farthest-visible greedy search, including the escape leg.
+        expected = [raw[0]]
+        i = 0
+        while i < len(raw)-1:
+            clearance = planner.required_clearance
+            if i == 0:
+                clearance = min(clearance, planner.segment_clearance(raw[0], raw[1], obstacles))
+            chosen = next((j for j in range(len(raw)-1, i+1, -1)
+                           if planner.segment_clearance(raw[i], raw[j], obstacles) >= clearance-1e-9), i+1)
+            expected.append(raw[chosen])
+            i = chosen
+        assert planner.simplify(raw, obstacles, True) == expected

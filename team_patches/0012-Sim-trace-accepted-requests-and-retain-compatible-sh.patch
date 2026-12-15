@@ -1,0 +1,272 @@
+From 1c2142db15fc8a0f5f3bae4ced6bcbb78e0ead3e Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Mon, 14 Dec 2026 08:50:59 +0000
+Subject: [PATCH] Sim: trace accepted requests and retain compatible short
+ alignment profiles
+
+---
+ .../robot/commands/autopilot/Autopilot.java   |  9 ++++
+ .../robot/commands/autopilot/JetsonDrive.java | 42 +++++++++++++++-
+ .../autopilot/ShortRangeAutoAlignCommand.java | 11 +++-
+ .../subsystems/CommandSwerveDrivetrain.java   | 50 +++++++++++++++++++
+ .../autopilot/RollingReferenceTest.java       | 34 +++++++++++++
+ 5 files changed, 144 insertions(+), 2 deletions(-)
+ create mode 100644 src/test/java/frc/robot/commands/autopilot/RollingReferenceTest.java
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/Autopilot.java b/src/main/java/frc/robot/commands/autopilot/Autopilot.java
+index b4eaa5c..be544d5 100644
+--- a/src/main/java/frc/robot/commands/autopilot/Autopilot.java
++++ b/src/main/java/frc/robot/commands/autopilot/Autopilot.java
+@@ -43,6 +43,15 @@ public class Autopilot extends Command {
+         return goTo(goal);
+     }
+ 
++    Command rollingGoal(Pose2d goal) {
++        Pose2d current = drivetrain.getState().Pose;
++        if (AutoBuilder.isPathfindingConfigured() && shouldUseShortRangeAlign(goal, current)) {
++            publishGoalTelemetry(goal, current);
++            return createShortRangeAlignCommand(goal);
++        }
++        return goTo(goal);
++    }
++
+     public Command goTo(Pose2d goal) {
+         return Commands.defer(() -> {
+             Pose2d currentPose = drivetrain.getState().Pose;
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index a4a0872..96e09e5 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -46,6 +46,26 @@ public final class JetsonDrive {
+     private long acceptedBeat;
+     private final boolean continuity = edu.wpi.first.wpilibj.RobotBase.isSimulation()
+         && "1".equals(System.getenv("FRC_SIM_CONTINUITY"));
++    private final boolean rolling = continuity && "rolling".equals(System.getenv("FRC_SIM_EXECUTION"));
++    private long acceptedAt, publishedAt;
++    private final DecisionOrder order = new DecisionOrder();
++
++    static final class DecisionOrder {
++        private long stamp, sequence, released;
++        boolean current(long beat, long time) {
++            if (time <= released || time < stamp || beat <= 0) return false;
++            if (time == stamp) return beat == sequence;
++            if (beat <= sequence) return false;
++            stamp = time;
++            sequence = beat;
++            return true;
++        }
++        void release(long time) {
++            released = time;
++            sequence = 0;
++        }
++    }
++
+     private double acceptedLimit;
+     private double[] acceptedRobots;
+     private Pose2d acceptedGoal;
+@@ -75,6 +95,9 @@ public final class JetsonDrive {
+             && limit.timestamp == beat.timestamp && Double.isFinite(limit.value) && limit.value >= 0
+             && watch.isFresh(now * 1e-6)
+             && currentDecision(g.value, g.timestamp, valid.value, valid.timestamp, beat.value, beat.timestamp, now);
++        if (rolling && ok) ok = order.current(beat.value, beat.timestamp);
++        acceptedAt = NetworkTablesJNI.now();
++        publishedAt = beat.timestamp;
+         acceptedRobots = obstacles.value;
+         if (ok && edu.wpi.first.wpilibj.RobotBase.isSimulation()) {
+             SmartDashboard.putNumber("JetsonDrive/DecisionAgeMs", (now - beat.timestamp) / 1000.0);
+@@ -191,6 +214,14 @@ public final class JetsonDrive {
+                 return;
+             }
+             boolean fresh = continuity && acceptedBeat > finishedBeat && acceptedLimit > 0.0;
++            if (rolling && child instanceof ShortRangeAutoAlignCommand align
++                    && compatible(childGoal, g, drivetrain.getState().Pose) && goalChanged(childGoal, g)) {
++                align.retarget(g);
++                childGoal = g;
++                event(8, 0);
++                SmartDashboard.putNumberArray("JetsonDrive/ActiveGoal",
++                    new double[] {g.getX(), g.getY(), g.getRotation().getRadians()});
++            }
+             if (shouldStart(childGoal, g, endedShort, retries, fresh)) {
+                 int why = childGoal == null ? 1 : child != null ? 2 : endedShort && !goalChanged(childGoal, g) ? 3 : 7;
+                 retries = goalChanged(childGoal, g) ? 0 : retries + 1;
+@@ -200,7 +231,7 @@ public final class JetsonDrive {
+                     child.end(true);
+                 }
+                 long begin = continuity ? edu.wpi.first.wpilibj.RobotController.getFPGATime() : 0;
+-                child = autopilot.goTo(g);
++                child = rolling ? autopilot.rollingGoal(g) : autopilot.goTo(g);
+                 child.initialize();
+                 childGoal = g;
+                 if (continuity) event(why, edu.wpi.first.wpilibj.RobotController.getFPGATime() - begin);
+@@ -213,6 +244,7 @@ public final class JetsonDrive {
+                 drivetrain.setControl(stop);
+                 return;
+             }
++            drivetrain.beginReference(acceptedBeat, publishedAt, acceptedAt, starts, childGoal);
+             child.execute();
+             if (child.isFinished()) {
+                 child.end(false);
+@@ -233,6 +265,7 @@ public final class JetsonDrive {
+ 
+         @Override
+         public void end(boolean interrupted) {
++            if (rolling) order.release(NetworkTablesJNI.now());
+             event(6, 0);
+             report(0);
+             if (child != null) {
+@@ -248,6 +281,13 @@ public final class JetsonDrive {
+         }
+     }
+ 
++    static boolean compatible(Pose2d previous, Pose2d next, Pose2d current) {
++        return previous != null && validFieldGoal(next)
++            && Autopilot.shouldUseShortRangeAlign(next, current, Constants.Drivebase.SHORT_RANGE_ALIGN_DISTANCE_METERS)
++            && previous.getTranslation().getDistance(next.getTranslation()) <= 0.15
++            && Math.abs(previous.getRotation().minus(next.getRotation()).getDegrees()) <= 15;
++    }
++
+     static boolean shouldStart(Pose2d previous, Pose2d next, boolean endedShort, int retries, boolean freshDecision) {
+         return goalChanged(previous, next) || (endedShort && retries == 0 && freshDecision);
+     }
+diff --git a/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java b/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
+index 57dc2e9..18f3d86 100644
+--- a/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
++++ b/src/main/java/frc/robot/commands/autopilot/ShortRangeAutoAlignCommand.java
+@@ -16,7 +16,15 @@ import frc.robot.subsystems.CommandSwerveDrivetrain;
+ 
+ public class ShortRangeAutoAlignCommand extends Command {
+     private final CommandSwerveDrivetrain drivetrain;
+-    private final Pose2d goal;
++    private Pose2d goal;
++
++    // Same scheduled owner and controller state. Never carry settled time
++    // across a changed reference.
++    void retarget(Pose2d next) {
++        goal = next;
++        settleTimer.stop();
++        settleTimer.reset();
++    }
+     private final PIDController xController = new PIDController(
+         Constants.Drivebase.SHORT_ALIGN_TRANSLATION_KP,
+         Constants.Drivebase.SHORT_ALIGN_TRANSLATION_KI,
+@@ -87,6 +95,7 @@ public class ShortRangeAutoAlignCommand extends Command {
+         );
+ 
+         double scale = drivetrain.jetsonTranslationScale(vxCmd, vyCmd);
++        drivetrain.traceReference(vxCmd, vyCmd, omegaCmd, scale, true);
+         if (drivetrain.jetsonAssistActive()) {
+             alignRequest.withForwardPerspective(SwerveRequest.ForwardPerspectiveValue.BlueAlliance);
+         }
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index 9839801..2a53c80 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -68,8 +68,57 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+     private final boolean traceAssist = edu.wpi.first.wpilibj.RobotBase.isSimulation()
+         && "1".equals(System.getenv("FRC_SIM_CONTINUITY"));
+ 
++    private final boolean traceExecution = traceAssist && "1".equals(System.getenv("FRC_SIM_TRACE"));
++    private long beat, published, accepted;
++    private int identity;
++    private Pose2d reference;
++    private boolean veto;
++
++    public void beginReference(long sequence, long stamp, long validation, int command, Pose2d goal) {
++        if (!traceExecution) return;
++        beat = sequence;
++        published = stamp;
++        accepted = validation;
++        identity = command;
++        reference = goal;
++    }
++
++    public void traceReference(double vx, double vy, double omega, double scale, boolean align) {
++        if (!traceExecution || !jetsonAssistActive() || reference == null) return;
++        var state = getState();
++        var speed = ChassisSpeeds.fromRobotRelativeSpeeds(state.Speeds, state.Pose.getRotation());
++        long request = edu.wpi.first.networktables.NetworkTablesJNI.now();
++        double[] sample = new double[34];
++        sample[0] = beat;
++        sample[1] = published;
++        sample[2] = accepted;
++        sample[3] = request;
++        sample[4] = identity;
++        sample[5] = align ? 1 : 0;
++        sample[6] = reference.getX();
++        sample[7] = reference.getY();
++        sample[8] = reference.getRotation().getRadians();
++        sample[9] = vx;
++        sample[10] = vy;
++        sample[11] = omega;
++        sample[12] = scale;
++        sample[13] = veto ? 1 : 0;
++        sample[14] = speed.vxMetersPerSecond;
++        sample[15] = speed.vyMetersPerSecond;
++        sample[16] = speed.omegaRadiansPerSecond;
++        sample[17] = state.Timestamp;
++        for (int i = 0; i < 4; i++) {
++            sample[18+4*i] = state.ModuleTargets[i].speedMetersPerSecond;
++            sample[19+4*i] = state.ModuleTargets[i].angle.getRadians();
++            sample[20+4*i] = state.ModuleStates[i].speedMetersPerSecond;
++            sample[21+4*i] = state.ModuleStates[i].angle.getRadians();
++        }
++        edu.wpi.first.wpilibj.smartdashboard.SmartDashboard.putNumberArray("JetsonDrive/Reference", sample);
++    }
++
+     private double tracedScale(double vx, double vy, double scale, boolean blocked) {
+         if (traceAssist) {
++            veto = blocked;
+             edu.wpi.first.wpilibj.smartdashboard.SmartDashboard.putNumberArray(
+                 "JetsonDrive/Translation", new double[] {
+                     edu.wpi.first.wpilibj.RobotController.getFPGATime(), vx, vy,
+@@ -122,6 +171,7 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         }
+         ChassisSpeeds field = ChassisSpeeds.fromRobotRelativeSpeeds(speeds, getState().Pose.getRotation());
+         double scale = jetsonTranslationScale(field.vxMetersPerSecond, field.vyMetersPerSecond);
++        traceReference(field.vxMetersPerSecond, field.vyMetersPerSecond, field.omegaRadiansPerSecond, scale, false);
+         if (scale == 1.0) {
+             return speeds;
+         }
+diff --git a/src/test/java/frc/robot/commands/autopilot/RollingReferenceTest.java b/src/test/java/frc/robot/commands/autopilot/RollingReferenceTest.java
+new file mode 100644
+index 0000000..e3e5428
+--- /dev/null
++++ b/src/test/java/frc/robot/commands/autopilot/RollingReferenceTest.java
+@@ -0,0 +1,34 @@
++package frc.robot.commands.autopilot;
++
++import static org.junit.jupiter.api.Assertions.*;
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import org.junit.jupiter.api.Test;
++
++class RollingReferenceTest {
++    private Pose2d pose(double x, double deg) {
++        return new Pose2d(x, 4, Rotation2d.fromDegrees(deg));
++    }
++
++    @Test void preserveSmallUpdatesOnlyInsideAlignZone() {
++        assertTrue(JetsonDrive.compatible(pose(7, 179), pose(7.08, -179), pose(6.5, 0)));
++        assertFalse(JetsonDrive.compatible(pose(7, 0), pose(7.08, 0), pose(6, 0)));
++        assertFalse(JetsonDrive.compatible(pose(7, 0), pose(7, 45), pose(7, 0)));
++        assertFalse(JetsonDrive.compatible(pose(7, 0), pose(7.2, 0), pose(7, 0)));
++        assertFalse(JetsonDrive.compatible(pose(7, 0), pose(Double.NaN, 0), pose(7, 0)));
++    }
++
++    @Test void orderAndReleaseBarrier() {
++        var order = new JetsonDrive.DecisionOrder();
++        assertTrue(order.current(2, 100));
++        assertTrue(order.current(2, 100));
++        assertFalse(order.current(1, 101));
++        assertFalse(order.current(3, 99));
++        assertFalse(order.current(2, 120));
++        assertTrue(order.current(3, 120));
++        order.release(130);
++        assertFalse(order.current(3, 120));
++        assertFalse(order.current(4, 129));
++        assertTrue(order.current(1, 131));
++    }
++}
+-- 
+2.56.1
+

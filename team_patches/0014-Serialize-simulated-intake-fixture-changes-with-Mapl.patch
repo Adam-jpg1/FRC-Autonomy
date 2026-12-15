@@ -1,0 +1,39 @@
+From 73d71880e09f23b280da2a5e220e254119ca6fad Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Mon, 14 Dec 2026 09:08:31 +0000
+Subject: [PATCH] Serialize simulated intake fixture changes with MapleSim
+ physics
+
+---
+ src/main/java/frc/robot/sim/SimWorld.java | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/src/main/java/frc/robot/sim/SimWorld.java b/src/main/java/frc/robot/sim/SimWorld.java
+index eb9dbab..eee8fd6 100644
+--- a/src/main/java/frc/robot/sim/SimWorld.java
++++ b/src/main/java/frc/robot/sim/SimWorld.java
+@@ -204,12 +204,16 @@ public final class SimWorld {
+         // The intake collects while the team's intake rollers run, or while the harness says a
+         // driver would be running it (Sim/IntakeAlwaysOn).
+         boolean run = container.m_IntakeSubsystem.isRollerEnabled() || intakeAlwaysOn.get();
+-        if (run && !intake.isRunning()) {
+-            intake.startIntake();
+-        } else if (!run && intake.isRunning()) {
+-            intake.stopIntake();
++        // Starting/stopping changes dyn4j fixtures. Exclude the 4 ms arena step.
++        int inHopper;
++        synchronized (SimWorld.class) {
++            if (run && !intake.isRunning()) {
++                intake.startIntake();
++            } else if (!run && intake.isRunning()) {
++                intake.stopIntake();
++            }
++            inHopper = intake.getGamePiecesAmount();
+         }
+-        int inHopper = intake.getGamePiecesAmount();
+         if (inHopper > lastInHopper) {
+             collected += inHopper - lastInHopper;
+         }
+-- 
+2.56.1
+

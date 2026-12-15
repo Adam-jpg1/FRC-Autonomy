@@ -610,6 +610,39 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.nt is not None:
         cfg.networktables.backend = args.nt
     if args.sim_camera:
+        cfg.navigation.collection.enabled = os.environ.get("FRC_SIM_SWEEPS") == "1"
+        cfg.navigation.collection.coverage = os.environ.get("FRC_SIM_COVERAGE") == "1"
+        cfg.navigation.collection.trajectory = os.environ.get("FRC_SIM_TRAJECTORY") == "1"
+        cfg.navigation.collection.adaptive = os.environ.get("FRC_SIM_ADAPTIVE") == "1"
+        cfg.navigation.collection.continuity = os.environ.get("FRC_SIM_STABLE") == "1"
+        cfg.navigation.collection.refine = os.environ.get("FRC_SIM_REFINE") == "1"
+        cfg.navigation.collection.swerve = os.environ.get("FRC_SIM_SWERVE") == "1"
+        if cfg.navigation.collection.refine:
+            # Translation cap remains zero for pure turns. Anchor stays
+            # inside the Java short-align tolerance of 5 cm.
+            cfg.jetson_outputs.turn_anchor_m = .04
+        if cfg.navigation.collection.continuity:
+            # Known synthetic label dimensions. No object positions or actor IDs.
+            half_side = cfg.sim_camera.robot_bumper_size_m / 2
+            cfg.ranging.robot_face_to_center_m = half_side
+            for key in ("robot", "bumper_blue", "bumper_red"):
+                cfg.ranging.class_contact_height_m[key] = cfg.sim_camera.bumper_bottom_m
+            radius = half_side * 2**.5
+            cfg.navigation.opponent_radius_m = max(radius, cfg.navigation.opponent_radius_m)
+            cfg.jetson_outputs.default_robot_radius_m = max(radius, cfg.jetson_outputs.default_robot_radius_m)
+        if os.environ.get("FRC_SIM_REAR") == "1":
+            from dataclasses import replace
+            cfg.cameras.append(replace(cfg.cameras[0], name="rear", device_index=1, yaw_deg=180.))
+        cfg.sim_camera.seed = int(os.environ.get("FRC_CAMERA_SEED", "0"))
+        perturbation = os.environ.get("FRC_SENSOR_TEST")
+        if perturbation == "noise":
+            cfg.sim_camera.box_noise_px = 5.
+        elif perturbation == "delay":
+            cfg.sim_camera.latency_mean_s = .135
+        elif perturbation == "false-positive":
+            cfg.sim_camera.false_positives_per_frame = .15
+        elif perturbation == "drops":
+            cfg.sim_camera.frame_drop_prob = .4
         log_dir = os.environ.get("FRC_SIM_DECISIONS")
         if log_dir == "off":
             cfg.logging.decision_log_enabled = False
