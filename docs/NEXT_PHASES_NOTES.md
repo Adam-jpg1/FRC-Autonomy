@@ -131,3 +131,49 @@ Reproduce: `scripts/run_full_sim.py --team-repo <team> --fixture empty
 --driver-log <1 s full-stick capture> --start 5.8 2.0 0` (forward) or
 `--start 8.27 1.0 0` (left strafe) `--sample-20ms --settle
 --physics-duration --seconds 4 --nt direct --limited-jit --trace-execution`.
+
+## Fault injection and driver takeover, corrected build (Phase 1)
+
+Corrected build = team patches 0001–0016. Real Java + MapleSim loop,
+3 seeds per case, endpoint vs motion. Desktop simulation only.
+
+| Case | Endpoint pass | Motion pass | Release → idle (median) | Stick → 0.25 m/s (median) | Child command starts endpoint / motion |
+|---|---|---|---|---|---|
+| override (stick during assist) | 3/3 | 3/3 | 40 / 40 ms | 141 / 121 ms | 11–12 / 0 |
+| sweep_release | 3/3 | 3/3 | 20 / 40 ms | 141 / 141 ms | 8–10 / 0 |
+| held_release (stick held through release) | 3/3 | 3/3 | 20 / 40 ms | 81 / 121 ms | 9–10 / 0 |
+| freeze (perception frozen at 0.4 s) | 3/3 | 3/3 | – | – | 1–2 / 0 |
+| dark (tag cameras blacked out) | 3/3 | 3/3 | 20 / 20 ms | – | 11–12 / 0 |
+| reset (odometry reset while moving) | 3/3 | 3/3 | 20 / 20 ms | – | 7–11 / 0 |
+| red alliance | 3/3 | 3/3 | 20 / 40 ms | – | 9–10 / 0 |
+| bridge drop (bridge killed) | 2/3 | 3/3 | cut → idle 36 / 49 ms | – | 1 / 0 |
+| bridge stall (600 ms) | 3/3 | 3/3 | 40 / 20 ms | – | 8–10 / 0 |
+| parked blocker | 1/3 | 0/3 | – | – | 13–20 / 0 |
+
+Release and stick latencies are quantized by the 20 ms robot loop. The
+failed endpoint bridge-drop run is a precondition failure (assist had
+already ended before the bridge was killed), not a safety failure.
+
+### Parked blocker: contact in both architectures (promotion blocker)
+
+Edge-to-edge gap to the parked robot (oriented-box check on simulation
+truth): motion −0.113 / +0.043 / −0.054 m (pushed it 0.36 and 0.31 m);
+endpoint +0.010 / −0.012 / +0.230 m. The original motion build (0015,
+before 0016) also made contact (−0.074 / −0.071 m), so 0016 did not
+cause it.
+
+Root cause: robot tracks are placed at the ranged bumper face, not the
+robot centre (audit item M8, never implemented). The parked robot at
+(7.30, 3.80) was tracked at about (6.70, 3.70), so the 0.55 m obstacle
+disc ends near x = 7.25 while the real robot extends to about 7.72. The
+Java veto receives the same positions through `Jetson/Robots` and does
+not fire either. Motion execution makes it worse: the search intent
+drove at 3 m/s almost rear-first (heading −2.0 rad, travel +1.95 rad),
+approaching from the side the camera had not seen.
+
+Phase 2 must, before any crowded-field tuning:
+1. Offset bumper observations to the robot centre along the view ray
+   (configurable robot depth, unknown-orientation inflation).
+2. Represent unseen extent conservatively for tracks seen from one side.
+3. Limit translation speed in directions the cameras do not cover, in
+   proportion to how recently that space was observed.
