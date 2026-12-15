@@ -617,6 +617,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfg.navigation.collection.continuity = os.environ.get("FRC_SIM_STABLE") == "1"
         cfg.navigation.collection.refine = os.environ.get("FRC_SIM_REFINE") == "1"
         cfg.navigation.collection.swerve = os.environ.get("FRC_SIM_SWERVE") == "1"
+        # Phase 1 execution experiment (simulation only): publish the bounded
+        # holonomic motion reference Java tracks with FRC_SIM_EXECUTION=motion.
+        cfg.jetson_outputs.motion_reference = os.environ.get("FRC_SIM_EXECUTION") == "motion"
         if cfg.navigation.collection.refine:
             # Translation cap remains zero for pure turns. Anchor stays
             # inside the Java short-align tolerance of 5 cm.

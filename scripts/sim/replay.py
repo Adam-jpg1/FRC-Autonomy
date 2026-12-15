@@ -31,6 +31,39 @@ def sampled(rows):
                             own_robot=dict(radius_m=.601, drive_profile="holonomic")), snapshots=snaps)
 
 
+def _attach_fixture_reference(folder, run, rows):
+    """Execution fixtures: the intended trajectory r(t) is the Jetson's plan.
+
+    Each sampled cycle gets the next 1.5 s of r(t), sampled on the same
+    physics-tick clock the fixture used, as the path the follower tracked.
+    Never applied to collection runs (they record their own follower path).
+    """
+    fixture, command = folder / "fixture.jsonl", folder / "command.json"
+    if not fixture.exists() or not command.exists():
+        return
+    argv = json.loads(command.read_text())
+    case = argv[argv.index("--motion") + 1] if "--motion" in argv else ""
+    if not case.startswith("traj:"):
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import trajectory_fixtures as T
+    case = case[5:]
+    with fixture.open() as stream:
+        origin = json.loads(next(stream))["origin"]
+    run["header"]["execution"] = argv[argv.index("--execution") + 1] if "--execution" in argv else "endpoint"
+    run["header"]["fixture"] = dict(case=case, origin_tick=origin, duration_s=T.duration(case))
+    if not all(s.get("sampled") for s in run["snapshots"]):
+        return
+    for s, r in zip(run["snapshots"], rows):
+        if not isinstance(r.get("ticks"), int):
+            continue
+        t0 = .004 * (r["ticks"] - origin)
+        if t0 < 0 or t0 > T.duration(case):
+            continue
+        path = [list(T.pose(case, t0 + k * .05)[:2]) for k in range(31)]
+        s["navigation"]["follower"] = dict(path=path, source="fixture r(t)", t=t0)
+
+
 def annotate(path):
     trial = json.loads(path.read_text())
     rows = trial["rows"]
@@ -90,6 +123,7 @@ def annotate(path):
         reason = s["navigation"].get("replan_reason")
         if reason and reason != "no_plan":
             events.append(dict(t=t, kind="replan", label=str(reason)))
+    _attach_fixture_reference(path.parent, run, rows)
     events.sort(key=lambda e:e["t"])
     trial["metrics"]["recorded_cycles"] = sum(not s.get("sampled") for s in run["snapshots"])
     trial["metrics"]["cycle_gaps"] = sum(max(0,b["cycle"]-a["cycle"]-1)

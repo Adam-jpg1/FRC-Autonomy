@@ -1,8 +1,27 @@
-"""Scripted local endpoint stimuli, using the team's regular validated receiver."""
+"""Scripted local execution stimuli, using the team's regular validated receiver.
 
+Two families:
+* the original endpoint cases (``CASES``), which publish a slow moving goal;
+* time-parameterized trajectories (``traj:<name>``, see trajectory_fixtures),
+  which emulate the Jetson follower (feedforward + correction toward r(t))
+  and publish the same intent to every execution arm: a goal 0.5 s ahead on
+  r(t) with the follower speed as the cap (what the endpoint interface can
+  carry), plus the bounded motion reference when FRC_SIM_EXECUTION=motion.
+  Tracking is scored against r(t), so every arm is judged on the same intent.
+"""
+
+import json
 import math
 import os
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import trajectory_fixtures  # noqa: E402
+
+#: Goal lookahead on r(t) for the endpoint interface (seconds of reference time).
+TRAJ_GOAL_LOOKAHEAD_S = 0.5
 
 CASES = (
     "forward",
@@ -23,7 +42,7 @@ CASES = (
     "lateral",
     "adjacent",
     "hold_heading",
-)
+) + tuple("traj:" + name for name in trajectory_fixtures.CASES)
 
 
 def reference(case, t):
@@ -56,7 +75,10 @@ def main(case):
     import ntcore
 
     from frc_perception.config import JetsonOutputConfig, NetworkTablesConfig
+    from frc_perception.goal_output import motion_reference_packet
     from frc_perception.nt_io import NetworkTablesIO
+    from frc_perception.nt_structs import decode_pose2d
+    from frc_perception.types import DesiredMotion, Pose2d
 
     token = os.environ["FRC_SIM_SESSION"]
     if not token or case not in CASES:
@@ -73,6 +95,10 @@ def main(case):
     io = NetworkTablesIO(NetworkTablesConfig())
     io._instance = nt
     cfg = JetsonOutputConfig()
+    traj = case[5:] if case.startswith("traj:") else None
+    cfg.motion_reference = traj is not None and os.environ.get("FRC_SIM_EXECUTION") == "motion"
+    log_path = os.environ.get("FRC_SIM_FIXTURE_LOG")
+    log = open(log_path, "w") if log_path else None
     origin = None
     beat = 0
     while True:
@@ -85,23 +111,35 @@ def main(case):
         if held.get() and origin is None:
             origin = sample.value
         t = 0.004 * (sample.value - origin) if origin is not None else 0.0
-        goal, valid = reference(case, t)
-        valid &= held.get() and all(
+        fresh = held.get() and all(
             0 <= ntcore._now() - stamp < 100000
             for stamp in (sample.time, pose.getLastChange())
         )
         beat += 1
-        io.publish_jetson_outputs(
-            dict(
-                goal=goal,
-                goal_valid=valid,
-                speed_limit_mps=1.5 if valid else 0.0,
-                goal_reason=case,
-                heartbeat=beat,
-                robots=[],
-            ),
-            cfg,
-        )
+        if traj is None:
+            goal, valid = reference(case, t)
+            valid &= fresh
+            payload = dict(goal=goal, goal_valid=valid, speed_limit_mps=1.5 if valid else 0.0,
+                           goal_reason=case, heartbeat=beat, robots=[])
+        else:
+            raw = pose.get()
+            measured = decode_pose2d(raw) if len(raw) == 24 else trajectory_fixtures.START
+            valid = fresh and origin is not None
+            vx, vy, w = trajectory_fixtures.follower(traj, t, measured)
+            goal = list(trajectory_fixtures.pose(traj, t + TRAJ_GOAL_LOOKAHEAD_S))
+            payload = dict(goal=goal, goal_valid=valid,
+                           speed_limit_mps=math.hypot(vx, vy) if valid else 0.0,
+                           goal_reason=case, heartbeat=beat, robots=[])
+            if cfg.motion_reference:
+                payload["motion"] = motion_reference_packet(
+                    DesiredMotion(vx_mps=vx, vy_mps=vy, omega_radps=w, field_relative=True),
+                    Pose2d(*measured), beat, valid, cfg, max_speed=3.5, max_accel=4.5)
+                payload["speed_limit_mps"] = 3.5 if valid else 0.0
+            if log and origin is not None:
+                log.write(json.dumps(dict(beat=beat, tick=sample.value, origin=origin, t=t,
+                                          measured=measured, intent=[vx, vy, w], goal=goal,
+                                          valid=valid)) + "\n")
+        io.publish_jetson_outputs(payload, cfg)
         io.flush()
 
 

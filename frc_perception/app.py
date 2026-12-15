@@ -768,6 +768,16 @@ class PerceptionApp:
         self.goal_output = out
         payload = out.as_payload()
         payload["speed_limit_mps"] = math.hypot(motion.vx_mps, motion.vy_mps) if out.valid else 0.0
+        if cfg.motion_reference:
+            from .goal_output import motion_reference_packet
+
+            nav = self.cfg.navigation
+            payload["motion"] = motion_reference_packet(
+                motion, pose_estimate.pose, out.heartbeat, out.valid, cfg,
+                max_speed=nav.max_speed_mps, max_accel=nav.max_accel_mps2)
+            # The envelope, not |intent|: Java's bounded latency correction
+            # must not be clipped back to the feedforward speed.
+            payload["speed_limit_mps"] = nav.max_speed_mps if out.valid else 0.0
         if os.environ.get("FRC_SIM_TRACE") == "1" and os.environ.get("FRC_SIM_SESSION"):
             payload["trace"] = [motion.vx_mps, motion.vy_mps, motion.omega_radps,
                                 float(motion.field_relative), now, time.monotonic()]

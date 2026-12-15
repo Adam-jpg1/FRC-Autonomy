@@ -24,6 +24,8 @@ def main():
     p.add_argument("--seconds", type=float, default=8)
     p.add_argument("--order-seed", type=int, default=7447)
     p.add_argument("--video", action="store_true")
+    p.add_argument("--arms", nargs="+", choices=("endpoint", "rolling", "motion"),
+                   default=["endpoint", "rolling"])
     args = p.parse_args()
     if not args.motion and not args.live:
         p.error("select --live or --motion")
@@ -37,7 +39,7 @@ def main():
             for kind, cases in (("motion", args.motion), ("live", args.live)):
                 for case in cases:
                     pair = args.out / f"{kind}-{case}-{seed}"
-                    arms = ["endpoint", "rolling"]
+                    arms = list(args.arms)
                     rng.shuffle(arms)
                     for arm in arms:
                         out = pair / arm
@@ -96,7 +98,7 @@ def main():
                         failures += int(not ok)
                         log.write(json.dumps(result, allow_nan=False) + "\n")
                     if args.video and all(
-                        (pair / a / "replay.html").exists() for a in arms
+                        (pair / a / "replay.html").exists() for a in ("endpoint", "rolling")
                     ):
                         from replay import compare
 

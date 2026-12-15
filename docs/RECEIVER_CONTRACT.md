@@ -161,3 +161,48 @@ With --trace-execution, two read-only NT double-array topics correlate observati
 * /SmartDashboard/JetsonDrive/Reference contains heartbeat, publication timestamp, validation timestamp, request construction timestamp, child start count, alignment flag, accepted goal x/y/yaw, requested field vx/vy/omega, applied translation scale, collision veto flag, measured field vx/vy/omega, CTRE sample time, then four module groups of target speed/angle and measured speed/angle. The three NT times are microseconds in the Java server clock. CTRE time is a separate domain. The measured state is sampled before submitting the request. It cannot demonstrate an instantaneous response. Late telemetry is possible.
 
 See [Phase 1 measurements](EXECUTION_PHASE1.md) for what these observations can establish.
+
+### Bounded holonomic motion reference (patch 0015, opt-in)
+
+`Constants.Jetson.ENABLE_MOTION_REFERENCE` defaults to `false`; in simulation
+`FRC_SIM_EXECUTION=motion` enables it. Nothing else in the team code changes.
+When enabled, the held Jetson-drive command no longer constructs Autopilot or
+PathPlanner children. It tracks a short, expiring reference instead.
+
+`/Jetson/MotionReference` is a `double[13]`, published with the **same NT
+timestamp** as `/Jetson/Heartbeat` (heartbeat last), blue-origin field frame,
+SI units:
+
+| Index | Field | Rule enforced by Java (`MotionReference.rejection`) |
+|---|---|---|
+| 0 | version | must be 1 |
+| 1 | sequence | must equal the heartbeat value |
+| 2 | frame | 0 = blue-origin field (only value accepted) |
+| 3, 4 | vx, vy (m/s) | finite; speed ≤ packet max and ≤ 3.5 m/s (+5%) |
+| 5 | omega (rad/s) | finite; ≤ 540°/s |
+| 6, 7, 8 | x, y, theta | pose the decision was made from; on the field |
+| 9 | horizon (s) | 0 < horizon ≤ 0.2 s (the heartbeat expiry) |
+| 10, 11 | max speed, max accel | positive, finite |
+| 12 | flags | bit 0 = translation inhibited (rotation only) |
+
+Each robot loop, the accepted reference is the constant-velocity segment
+`p(t) = (x, y) + (vx, vy)·age`, `θ(t) = theta + omega·age`, where `age` is NT
+server time since the packet stamp. Java commands
+`v = v_ref + clamp(Kp·(p(t) − p_measured), 0.5 m/s)` and
+`ω = ω_ref + Kθ·(θ(t) − θ_measured)`, limited locally to 3.5 m/s, 4.5 m/s²,
+540°/s and 720°/s² (Autopilot.DEFAULT_CONSTRAINTS), then applies the existing
+`jetsonTranslationScale` (speed limit and collision veto) and sends
+`SwerveRequest.FieldCentric` with blue-alliance perspective.
+
+Stopping rules, each effective on the same robot loop:
+
+* no accepted reference, `age < 0` or `age > horizon` → zero chassis request;
+* any gate in `usable()` fails (coherence, heartbeat advance, 200 ms expiry,
+  goal validity, packet rejection, out-of-order or pre-release stamp) → the
+  `whileTrue` binding cancels the command, `end()` zeroes the request;
+* releasing the button or leaving teleop-enabled cancels the command the
+  same way; the driver's default command resumes on the next loop.
+
+`Kp = 2.0`, `Kθ = 4.0` and the 0.5 m/s correction bound were chosen in
+simulation and are not validated on hardware.
+

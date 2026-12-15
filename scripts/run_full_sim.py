@@ -32,7 +32,7 @@ def main():
     from sim.worker_usage import sample as worker_usage
     from sim.motion_fixture import CASES
     p = argparse.ArgumentParser()
-    p.add_argument("--execution", choices=["endpoint", "rolling"], default="endpoint")
+    p.add_argument("--execution", choices=["endpoint", "rolling", "motion"], default="endpoint")
     p.add_argument("--trace-execution", action="store_true")
     p.add_argument("--sync-reset", action="store_true", help="confirm disabled warm-reset yaw before enabling")
     p.add_argument("--motion", choices=CASES)
@@ -89,8 +89,13 @@ def main():
         if a.fixture != "empty" or a.nt != "direct" or scenario not in ([], ["--blackout"]):
             p.error("use --fixture empty --nt direct with no scenario overrides for motion tests")
         a.no_decision_log = True
+        seconds = 4.0
+        if a.motion.startswith("traj:"):
+            from sim.trajectory_fixtures import duration
+            seconds = duration(a.motion[5:]) + 1.5
+            env["FRC_SIM_FIXTURE_LOG"] = str(a.out.resolve() / "fixture.jsonl")
         scenario += ["--start","8","4","0","--no-intake","--sample-20ms","--settle",
-                     "--physics-duration","--seconds","4"]
+                     "--physics-duration","--seconds",str(seconds)]
         a.trace_execution = True
     env["FRC_SIM_EXECUTION"] = a.execution
     if a.sync_reset and "--settle" not in scenario:

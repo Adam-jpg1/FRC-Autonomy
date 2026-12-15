@@ -199,6 +199,7 @@ def jetson_output_topics(cfg: Any) -> Dict[str, str]:
         "goal_reason": nt_topic_name(cfg.topic_goal_reason),
         "heartbeat": nt_topic_name(cfg.topic_heartbeat),
         "robots": nt_topic_name(cfg.topic_robots),
+        **({"motion": nt_topic_name(cfg.topic_motion)} if getattr(cfg, "motion_reference", False) else {}),
     }
 
 
@@ -215,6 +216,8 @@ def jetson_outputs_message(payload: Dict[str, Any], cfg: Any) -> Dict[str, Any]:
         "goal_reason": str(payload.get("goal_reason", "")),
         "heartbeat": int(payload.get("heartbeat", 0)),
         "robots": [float(v) for v in payload.get("robots", [])],
+        **({"motion": [float(v) for v in payload["motion"]]}
+           if getattr(cfg, "motion_reference", False) and "motion" in payload else {}),
     }
 
 
@@ -706,6 +709,8 @@ class NetworkTablesIO(NTBackend):
                 ("goal_valid", "boolean", bool(msg["goal_valid"])),
                 ("goal_reason", "string", str(msg["goal_reason"])),
                 ("robots", "double[]", [float(v) for v in msg["robots"]]),
+                *((("motion", "double[]", [float(v) for v in msg["motion"]]),)
+                  if "motion" in msg and "motion" in topics else ()),
                 # Heartbeat last: a reader that sees it advance sees this goal.
                 ("heartbeat", "int", int(msg["heartbeat"])),
             )
@@ -864,7 +869,10 @@ class SimulatedNT(NTBackend):
             t["goal"]: encode_pose2d(*goal), t["goal_valid"]: bool(msg["goal_valid"]),
             t["goal_reason"]: msg["goal_reason"], t["heartbeat"]: int(msg["heartbeat"]),
             t["robots"]: list(msg["robots"]),
+            t["speed_limit"]: float(msg["speed_limit_mps"]),
         }
+        if "motion" in msg and "motion" in t:
+            self.jetson_outputs[t["motion"]] = list(msg["motion"])
 
     def flush(self) -> None:
         return

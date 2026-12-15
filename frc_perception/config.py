@@ -1216,6 +1216,16 @@ class JetsonOutputConfig:
     enabled: bool = True
     topic_goal: str = "Jetson/Goal"            # struct:Pose2d, blue-origin field frame
     topic_speed_limit: str = "Jetson/SpeedLimit"
+    #: Phase 1 execution experiment: also publish the follower's bounded
+    #: holonomic intent (field vx, vy, omega + reference pose + limits) on
+    #: one double array stamped with the heartbeat.  Off by default; the
+    #: simulation turns it on with FRC_SIM_EXECUTION=motion.  Java validates
+    #: it locally and keeps final authority (see docs/RECEIVER_CONTRACT.md).
+    motion_reference: bool = False
+    topic_motion: str = "Jetson/MotionReference"
+    #: How long Java may follow one reference without a newer one (s).
+    #: Must be <= the robot code's 0.2 s heartbeat expiry.
+    motion_horizon_s: float = 0.15
     topic_goal_valid: str = "Jetson/GoalValid"  # boolean
     topic_goal_reason: str = "Jetson/GoalReason"  # string
     topic_heartbeat: str = "Jetson/Heartbeat"  # integer, +1 every perception cycle

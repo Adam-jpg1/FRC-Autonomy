@@ -222,3 +222,43 @@ class GoalOutputBuilder:
                          kind=req.kind if valid else "")
         self.last = out
         return out
+
+
+#: Length of the ``Jetson/MotionReference`` double array (layout in
+#: docs/RECEIVER_CONTRACT.md and MotionReference.java).
+MOTION_REFERENCE_LENGTH = 13
+MOTION_REFERENCE_VERSION = 1
+#: The robot code's own envelope (Autopilot.DEFAULT_CONSTRAINTS 540 deg/s).
+#: The packet never asks for more; Java rejects anything above it.
+_MAX_OMEGA_RADPS = math.radians(540.0)
+
+
+def motion_reference_packet(motion: Any, pose: Pose2d, heartbeat: int, valid: bool,
+                            cfg: JetsonOutputConfig, max_speed: float,
+                            max_accel: float) -> List[float]:
+    """The follower's holonomic intent as a bounded, expiring field reference.
+
+    ``[version, seq, frame, vx, vy, omega, x, y, theta, horizon_s,
+    max_speed, max_accel, flags]``, blue-origin field frame, SI units.  The
+    reference pose is the pose the decision was made from (the start of
+    the constant-velocity segment at the packet's stamp).  Invalid or
+    stopped decisions carry zero motion; Java also stops on its own.
+    """
+    vx = vy = omega = 0.0
+    inhibited = bool(getattr(motion, "translation_inhibited", False))
+    if valid and not getattr(motion, "hard_stop", False):
+        vx, vy = float(motion.vx_mps), float(motion.vy_mps)
+        if not getattr(motion, "field_relative", True):
+            c, s = math.cos(pose.theta), math.sin(pose.theta)
+            vx, vy = c * vx - s * vy, s * vx + c * vy
+        omega = float(motion.omega_radps)
+    if inhibited:
+        vx = vy = 0.0
+    speed = math.hypot(vx, vy)
+    if speed > max_speed > 0:
+        vx, vy = vx * max_speed / speed, vy * max_speed / speed
+    omega = max(-_MAX_OMEGA_RADPS, min(_MAX_OMEGA_RADPS, omega))
+    horizon = max(1e-3, min(float(cfg.motion_horizon_s), 0.2))
+    return [float(MOTION_REFERENCE_VERSION), float(heartbeat), 0.0, vx, vy, omega,
+            float(pose.x), float(pose.y), _wrap(float(pose.theta)), horizon,
+            float(max_speed), float(max_accel), float(int(inhibited))]
