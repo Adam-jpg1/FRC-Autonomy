@@ -54,6 +54,22 @@ POLICIES = {
 
 STATUSES = ("pending", "completed", "failed", "unqualified")
 
+#: Named case lists.  "uncrowded": collection geometry only.  "traffic":
+#: other robots (crossing, crossing + repeat pass, parked beside the exit,
+#: five-robot crowd).
+SUITES = {
+    "uncrowded": ["single", "line", "dense", "wide", "irregular", "concentrations",
+                  "competing", "wall_group", "corner", "depleted", "isolated"],
+    "traffic": ["cross", "repeat", "side_exit", "crowd"],
+}
+
+#: Seeds used while developing ("tuning") and seeds kept for the final,
+#: untouched evaluation ("heldout").  Never tune on held-out seeds.
+SEEDS = {
+    "tuning": [101, 102, 103, 104, 105, 106],
+    "heldout": [201, 202, 203, 204, 205, 206, 207, 208],
+}
+
 
 def trial_key(case: str, policy: str, variant: str, seed: int) -> str:
     return f"{case}/{policy}{'-' + variant if variant else ''}/{seed}"
@@ -104,19 +120,30 @@ def command(args, t, out: Path):
     return cmd + list(args.extra)
 
 
-def main(argv=None) -> int:
+def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--team", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--cases", nargs="+", required=True, choices=sorted(CASES))
+    p.add_argument("--cases", nargs="+", choices=sorted(CASES))
+    p.add_argument("--suite", choices=sorted(SUITES), help="named case list (adds to --cases)")
     p.add_argument("--policies", nargs="+", default=["coverage"], choices=sorted(POLICIES))
     p.add_argument("--variant", action="append", default=[])
-    p.add_argument("--seeds", nargs="+", type=int, required=True)
+    p.add_argument("--seeds", nargs="+", type=int)
+    p.add_argument("--seed-set", choices=sorted(SEEDS), help="named seed list (adds to --seeds)")
     p.add_argument("--seconds", type=float, default=20.0)
     p.add_argument("--extra", nargs="*", default=[])
     p.add_argument("--retry", action="store_true", help="re-run failed and unqualified trials")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
+    a.cases = list(dict.fromkeys((a.cases or []) + (SUITES[a.suite] if a.suite else [])))
+    a.seeds = list(dict.fromkeys((a.seeds or []) + (SEEDS[a.seed_set] if a.seed_set else [])))
+    if not a.cases or not a.seeds:
+        p.error("give --cases/--suite and --seeds/--seed-set")
+    return a
+
+
+def main(argv=None) -> int:
+    a = parse(argv)
     a.team = a.team.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
     mpath = a.out / "manifest.json"

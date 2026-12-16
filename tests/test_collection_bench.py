@@ -60,3 +60,22 @@ def test_path_and_heading_reversals():
     assert m["heading_reversals_per_s"] > 5
     straight = metrics_from_rows(_rows(pts, [(i * 0.1, 0.0, 0.0) for i in range(11)]), available=1)
     assert straight["heading_reversals_per_s"] == 0
+
+
+def test_suites_cover_the_required_cases_and_seed_sets_are_disjoint():
+    from benchmark import CASES
+    for name, cases in cb.SUITES.items():
+        assert cases and all(c in CASES for c in cases), name
+    uncrowded, traffic = set(cb.SUITES["uncrowded"]), set(cb.SUITES["traffic"])
+    # Lines, dense and wide piles, irregular, competing regions, wall/corner,
+    # depleted regions, isolated leftovers.
+    assert {"line", "dense", "wide", "irregular", "concentrations", "wall_group",
+            "corner", "depleted", "isolated"} <= uncrowded
+    # Crossing traffic, parked obstacle, crowded six-robot field.
+    assert {"cross", "repeat", "side_exit", "crowd"} <= traffic
+    assert not set(cb.SEEDS["tuning"]) & set(cb.SEEDS["heldout"])
+
+
+def test_suite_expands_to_cases_on_the_command_line():
+    a = cb.parse(["--team", ".", "--out", "x", "--suite", "uncrowded", "--seed-set", "tuning"])
+    assert a.cases == cb.SUITES["uncrowded"] and a.seeds == cb.SEEDS["tuning"]
