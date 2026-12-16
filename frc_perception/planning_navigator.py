@@ -490,13 +490,13 @@ class PlanningNavigator:
         if selected.kind == "search_point":
             moving_omega, _ = search_rotation(self.cfg)
             if moving_omega and self.drive_profile == "holonomic":
-                omega, why = self._moving_search_omega(pose, moving_omega)
+                omega, why = self._moving_search_omega(pose, vx, vy, follow.field_relative, moving_omega, dt)
                 motion.omega_radps = omega
                 if why:
                     motion.reason += why
         return self._emit(decision, motion, now)
 
-    def _moving_search_omega(self, pose, rate):
+    def _moving_search_omega(self, pose, vx, vy, field_relative, rate, dt):
         """Search rotation added while translating, and a note when held.
 
         Like the stationary search turn, it holds the heading while a robot
@@ -505,7 +505,32 @@ class PlanningNavigator:
         close = self._robot_in_turning_reach(pose)
         if close is not None:
             return 0.0, f"; holding heading: robot #{close[0]} {close[1]:.2f} m away is within turning reach"
+        if self.cfg.search_moving_mode == "scan" and (vx or vy):
+            return self._scan_omega(pose, vx, vy, field_relative, rate, dt), ""
         return rate, ""
+
+    def _scan_omega(self, pose, vx: float, vy: float, field_relative: bool, rate: float, dt: float) -> float:
+        """Moving search, "scan" mode: sweep the heading within the configured
+        amplitude of the travel direction at the search rate.  Outside the
+        band (e.g. just after selecting a search point behind us) turn toward
+        the travel direction first."""
+        if not field_relative:
+            c, s = math.cos(pose.theta), math.sin(pose.theta)
+            vx, vy = c * vx - s * vy, s * vx + c * vy
+        amp = math.radians(self.cfg.search_scan_amplitude_deg)
+        offset = wrap_angle(pose.theta - math.atan2(vy, vx))
+        sign = getattr(self, "_scan_sign", 1.0)
+        if abs(offset) > amp:
+            sign = -1.0 if offset > 0 else 1.0
+        else:
+            # Reverse before the next step would leave the band.
+            step = rate * max(dt, 0.0)
+            if offset + sign * step > amp:
+                sign = -1.0
+            elif offset + sign * step < -amp:
+                sign = 1.0
+        self._scan_sign = sign
+        return sign * abs(rate)
 
     def _follow(self, pose, active: ActivePlan, selected: Candidate, face, obstacles) -> FollowCommand:
         """Follower command; while ESCAPING (inside the clearance margin) aim
@@ -1456,7 +1481,8 @@ class PlanningNavigator:
                     return DesiredMotion.stopped("search move blocked inside stopping distance", "imminent_collision")
                 held = ""
                 if moving_omega and self.drive_profile == "holonomic":
-                    omega, held = self._moving_search_omega(pose, moving_omega)
+                    omega, held = self._moving_search_omega(pose, vx, vy, follow.field_relative,
+                                                            moving_omega, 0.0)
                 return DesiredMotion(vx, vy, omega,
                                      reason="no reachable fuel; moving to search point" +
                                      (f" ({', '.join(reasons)})" if reasons else "") + held,

@@ -901,6 +901,20 @@ class NavigationConfig:
     #: ``search_rotate_while_moving`` ONLY (its historical meaning), and
     #: validate_config warns.  It never controlled stationary search.
     rotate_while_searching: Optional[bool] = None
+    #: How the moving search rotates (holonomic only, when rotating while
+    #: moving is enabled).  "spin": continuous rotation at
+    #: ``search_rotation_radps`` (the cameras sweep a full circle, but with
+    #: front cameras only the robot often translates backwards into space no
+    #: camera has seen, and the unseen-space cap holds it at its floor speed).
+    #: "scan": sweep the heading back and forth within
+    #: ``search_scan_amplitude_deg`` of the travel direction at the same rate,
+    #: so the travel direction stays inside a front camera's view.
+    search_moving_mode: str = "spin"
+    #: Half-width of the "scan" sweep around the travel direction, degrees.
+    #: Keep it below half the narrowest front camera's horizontal FOV, minus
+    #: a margin, so the travel direction stays in view.  Assumption (the
+    #: placeholder camera has a ~70 deg FOV): 25 deg.
+    search_scan_amplitude_deg: float = 25.0
 
     # -- Planner (mode == "planner") ---------------------------------------
     #: "planner": grid A* over inflated static + dynamic obstacles, with a
@@ -2028,6 +2042,10 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
         fail("navigation.drive_profile", "must be 'holonomic' or 'differential'")
     if nav.rotate_while_searching is not None:
         warn("navigation.rotate_while_searching", "deprecated: it only ever controlled rotation WHILE MOVING; set search_rotate_while_moving / search_rotate_when_stationary instead")
+    if nav.search_moving_mode not in ("spin", "scan"):
+        fail("navigation.search_moving_mode", "must be 'spin' or 'scan'")
+    elif nav.search_moving_mode == "scan" and not 0.0 < nav.search_scan_amplitude_deg < 90.0:
+        fail("navigation.search_scan_amplitude_deg", "must be in (0, 90) degrees")
     if nav.max_accel_mps2 <= 0 or nav.max_decel_mps2 <= 0:
         fail("navigation", "acceleration limits must be positive")
     if nav.grid_resolution_m <= 0 or nav.grid_resolution_m > 0.5:
