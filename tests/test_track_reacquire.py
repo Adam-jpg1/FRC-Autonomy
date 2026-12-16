@@ -63,3 +63,23 @@ def test_clear_forgets_dormant_tracks():
     wm.clear()
     wm.update([_obs(3.1, 5.0, 5.0)], 3.1)
     assert wm.reacquired == 0
+
+
+def test_robot_keeps_its_id_through_a_gap_shorter_than_expiry():
+    """Regression (rear-camera handoff): unseen 2.4 s, the track is still
+    live (not dormant) but past max_prediction_horizon_s, so the live gate
+    around its capped prediction missed the robot and a second ID was made."""
+    cfg = WorldModelConfig()
+    gap = 2.4
+    assert cfg.max_prediction_horizon_s < gap < cfg.expire_timeout_robot_s
+    first, ids, wm = _run(gap)
+    assert ids == {first}
+    assert len(wm.robots()) == 1
+
+
+def test_far_from_prediction_after_short_gap_is_a_new_robot():
+    first, ids, wm = _run(2.4, reappear_offset=3.0)
+    # The old track is still live (aging); the far observation must start
+    # its own track rather than being glued to it.
+    assert first in ids and len(ids) == 2
+    assert wm.reacquired == 0

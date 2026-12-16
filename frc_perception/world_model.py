@@ -681,6 +681,12 @@ class WorldModel:
                 track = state.track
                 if (track.kind or kind_for_class(track.class_name)) != _kind(observation):
                     continue
+                if (track.kind == "robot"
+                        and observation.timestamp - track.last_seen > self.cfg.max_prediction_horizon_s):
+                    # A prediction capped at the horizon falls short of a robot
+                    # that kept moving; _reacquire compares it against its
+                    # full prediction with a gate that grows with time unseen.
+                    continue
                 # Predict to the OBSERVATION's time, not the cycle's.
                 predicted_x, predicted_y = track.predict(
                     observation.timestamp, self.cfg.max_prediction_horizon_s
@@ -983,16 +989,32 @@ class WorldModel:
         Only an observation within a gate around the dormant track's OWN
         predicted position qualifies (the gate grows slowly with time unseen);
         the nearest pair wins and each track and observation is used once.
+
+        A robot track that is still live but unseen for longer than
+        ``max_prediction_horizon_s`` gets the same treatment: ordinary
+        association compares against a prediction capped at that horizon,
+        which falls short of a robot that kept driving through a blind gap
+        (front camera -> unseen side -> rear camera) and made a second ID.
         """
-        if not self._dormant or not unmatched:
-            return unmatched
         cfg = self.cfg
+        stale_live = {
+            tid: state for tid, state in self._states.items()
+            if tid not in assignments and state.track.kind == "robot"
+            and any(o.timestamp - state.track.last_seen > cfg.max_prediction_horizon_s
+                    for o in unmatched)
+        }
+        if (not self._dormant and not stale_live) or not unmatched:
+            return unmatched
+        candidates = dict(self._dormant)
+        candidates.update(stale_live)
         pairs = []
         for oi, obs in enumerate(unmatched):
             if _kind(obs) != "robot":
                 continue
-            for tid, state in self._dormant.items():
+            for tid, state in candidates.items():
                 track = state.track
+                if tid in stale_live and obs.timestamp - track.last_seen <= cfg.max_prediction_horizon_s:
+                    continue
                 unseen = max(0.0, obs.timestamp - track.last_seen)
                 if unseen > cfg.reacquire_window_s:
                     continue
@@ -1002,10 +1024,12 @@ class WorldModel:
                 if d <= gate:
                     pairs.append((d, tid, oi))
         used_obs = set()
+        used_tracks = set()
         for _d, tid, oi in sorted(pairs):
-            if tid not in self._dormant or oi in used_obs:
+            if tid in used_tracks or oi in used_obs:
                 continue
-            state = self._dormant.pop(tid)
+            used_tracks.add(tid)
+            state = self._dormant.pop(tid) if tid in self._dormant else self._states[tid]
             obs = unmatched[oi]
             track = state.track
             # Restart the motion history: samples from before the gap would
