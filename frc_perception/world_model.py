@@ -452,7 +452,11 @@ class WorldModel:
         self._dormant: Dict[int, _TrackState] = {}
         self.reacquired = 0
         #: Unobserved robot tracks dropped as physically impossible duplicates.
-        self.duplicates_dropped = 0
+        self.duplicates_shadowed = 0
+        #: track_id -> update time at which its prediction overlapped a robot
+        #: observed that cycle (see _shadow_excluded_duplicates).
+        self._shadowed: Dict[int, float] = {}
+        self._last_update: Optional[float] = None
         #: Online estimate of per-axis observation noise VARIANCE for robots,
         #: from the residuals of the best-fitting motion model.  Only ever
         #: RAISES the noise used by the maneuver test above the configured
@@ -539,6 +543,8 @@ class WorldModel:
                 continue
             if self.freshness(track, now) is TrackFreshness.EXPIRED:
                 continue
+            if self.is_shadowed(track.track_id):
+                continue
             out.append(track)
         return out
 
@@ -594,7 +600,7 @@ class WorldModel:
         created = [self._create_track(observation, now) for observation in unmatched]
 
         observed_ids = set(assignments) | {t.track_id for t in created if t is not None}
-        self._drop_excluded_duplicates(observed_ids, now)
+        self._shadow_excluded_duplicates(observed_ids, now)
         matched_ids = set(assignments)
         for state in self._states.values():
             if state.track.track_id not in matched_ids:
@@ -606,34 +612,46 @@ class WorldModel:
 
         self._expire(now)
 
-    def _drop_excluded_duplicates(self, observed_ids, now: float) -> None:
-        """Drop unobserved robot tracks that cannot coexist with an observed one.
+    def _shadow_excluded_duplicates(self, observed_ids, now: float) -> None:
+        """Leave out of collision checks an unobserved robot track whose
+        prediction cannot coexist with a robot observed this cycle.
 
         The collision-check position of a track that was not updated this
         cycle (last seen + velocity, capped at ``max_prediction_horizon_s``)
         closer than ``robot_exclusion_m`` to a robot observed this cycle is
-        physically impossible: it is that robot, seen again under a new ID
-        (crowd seed 4: a stale copy kept extrapolating toward us and blocked
-        every route).  The observed track is the one kept.
+        physically impossible as a SECOND robot there: either it is that
+        robot seen again under a new ID (crowd seed 4: a stale copy kept
+        extrapolating toward us and blocked every route), or the extrapolation
+        is wrong and the robot is somewhere else.  Either way the observed
+        track already covers that spot.  The stale track is kept (it may still
+        be reacquired, and it is still reported as a robot that exists) but is
+        not offered to the planner while the overlap lasts.
         """
+        self._last_update = now
         limit = self.cfg.robot_exclusion_m
         if limit <= 0.0:
             return
         observed = [self._states[i].track for i in observed_ids
                     if i in self._states and self._states[i].track.kind == "robot"]
+        for tid in [t for t in self._shadowed if t not in self._states]:
+            del self._shadowed[tid]
         if not observed:
             return
-        drop = []
         for tid, state in self._states.items():
             track = state.track
             if tid in observed_ids or track.kind != "robot":
                 continue
             px, py = track.predict(now, self.cfg.max_prediction_horizon_s)
             if any(math.hypot(px - o.x, py - o.y) < limit for o in observed):
-                drop.append(tid)
-        for tid in drop:
-            del self._states[tid]
-            self.duplicates_dropped += 1
+                if self._shadowed.get(tid) is None:
+                    self.duplicates_shadowed += 1
+                self._shadowed[tid] = now
+
+    def is_shadowed(self, track_id: int) -> bool:
+        """True while the track's prediction overlaps a robot observed in the
+        latest update (it is left out of :meth:`collision_robots`)."""
+        stamp = self._shadowed.get(track_id)
+        return stamp is not None and stamp == self._last_update
 
     def _drop_late(self, observations: Iterable[FieldObservation]) -> List[FieldObservation]:
         """Refuse an observation older than the newest data on the track it
@@ -1128,6 +1146,7 @@ class WorldModel:
         if self._states:
             logger.info("world model: cleared %d tracks", len(self._states))
         self._states.clear()
+        self._shadowed.clear()
         self._dormant.clear()
 
 
