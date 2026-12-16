@@ -308,19 +308,45 @@ Same seeds and fixtures as the Phase 1 report, collection pieces per trial
 
 All 20 trials were timing-qualified. Phase 2 is unchanged on line and
 adjacent and worse on wide and dense. The cause is the Phase 2 unseen-space
-speed cap: the coverage policy translates sideways and backwards relative to
-the single front camera, and the cap slows motion toward space no camera
-has observed. The cap was active in 13–52% of cycles; the two worst trials
-had the highest shares (dense seed 74: 44%, 13 pieces; wide seed 75: 50%,
-11 pieces). Dense seed 74 also started with a stale robot track from a
-robot visible before the fixture's pose reset (harness start-up; it cost
-about 0.4 s).
+speed cap, through two separate effects. Counts are replay frames (about
+30 per second) in which the cap lowered the sent motion; trials are 8 s:
+
+| trial | frames | capped | at start (from rest) | later | later, travel >35° off the nose |
+|---|---|---|---|---|---|
+| dense 71 | 237 | 70 | 52 | 18 | 0 |
+| dense 72 | 239 | 29 | 28 | 1 | 4 |
+| dense 73 | 239 | 61 | 32 | 29 | 15 |
+| dense 74 | 238 | 106 | 0 | 106 | 41 |
+| dense 75 | 239 | 52 | 35 | 17 | 0 |
+| wide 71 | 238 | 41 | 22 | 19 | 12 |
+| wide 72 | 239 | 50 | 26 | 24 | 14 |
+| wide 73 | 238 | 51 | 28 | 23 | 23 |
+| wide 74 | 239 | 71 | 58 | 13 | 5 |
+| wide 75 | 239 | 119 | 26 | 93 | 63 |
+
+1. **Start from rest (every trial, 0.7–1.9 s).** Standing still, the
+   space beside the front bumper corners has never been inside the camera's
+   view, and a robot could hide there with a corner in our forward
+   corridor. The cap holds the rover at 0.35 m/s until it has driven about
+   0.4 m forward (reproduced offline). This is the cap working as designed;
+   it costs a large share of an 8 s trial but little in a full match.
+2. **Travel outside the camera's view (the two worst trials).** When a
+   sweep starts, the rover translates toward the pass while still facing its
+   old heading, up to about 66° off the nose; the heading turns toward the
+   pass heading, not toward the travel direction. Dense 74 (13 pieces) and
+   wide 75 (11 pieces) spent most of their capped frames this way. Dense 74
+   also started with a stale robot track from a robot visible before the
+   fixture's pose reset (harness start-up).
+
+An earlier draft attributed all of the loss to sideways and backward
+travel; the start-from-rest effect was found afterwards from the replays
+(`scripts/sim/visibility_cap_split.py TRIAL_DIR...`).
 
 The cap is correct for safety: moving fast into unobserved space is how the
-Phase 1 rover reversed into a parked robot. The fix is to make the collection
-policy look where it is going (lead the heading toward the direction of
-travel, which with a front intake is also the collecting direction) or to
-add camera coverage. That is Phase 3 work.
+Phase 1 rover reversed into a parked robot. Phase 3 work: make the
+collection policy look where it is going during transitions, report the
+start-from-rest period separately, and use longer trials so it does not
+dominate the comparison. Camera coverage (rear camera) is Phase 4.
 
 ## 7. Jetson processing budget (desktop only)
 
