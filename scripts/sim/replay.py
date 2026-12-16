@@ -143,7 +143,7 @@ def annotate(path):
     return run, trial["metrics"], events
 
 
-def compare(before, after, *, portable=False, physics=False):
+def compare(before, after, *, portable=False, physics=False, labels=("Reviewed", "Current")):
     def pane(folder, label):
         path = folder / "replay.html"
         data = dict(label=label, events=json.loads((folder/"events.json").read_text()))
@@ -165,7 +165,7 @@ def compare(before, after, *, portable=False, physics=False):
         if a.get(key) != b.get(key):
             raise ValueError(f"Comparison requires matching {key}")
     cfg = dict(title="REBUILT · "+a["fixture"], seed=a["seed"], description="MapleSim seconds" if physics else "Elapsed from assist request",
-               left=pane(before,"Reviewed"),right=pane(after,"Current"))
+               left=pane(before,labels[0]),right=pane(after,labels[1]))
     page = (ROOT/"tools/stress/compare.html").read_text()
     marker = '<script id="cfg" type="application/json">'
     name = "portable.html" if portable else "comparison.html"
@@ -179,6 +179,7 @@ def main():
     parser.add_argument("--compare",type=Path)
     parser.add_argument("--portable", action="store_true", help="also embed both replays in portable.html")
     parser.add_argument("--physics-compare", action="store_true")
+    parser.add_argument("--labels", default="Reviewed,Current", help="pane names: BEFORE,AFTER")
     args = parser.parse_args()
     if args.portable and not args.compare:
         parser.error("--portable requires --compare")
@@ -187,9 +188,10 @@ def main():
     for name,data in (("metrics",metrics),("events",events)):
         (args.out.parent/(name+".json")).write_text(json.dumps(data,indent=2))
     if args.compare:
-        compare(args.compare,args.out.parent,physics=args.physics_compare)
+        labels = tuple(args.labels.split(",", 1))
+        compare(args.compare,args.out.parent,physics=args.physics_compare,labels=labels)
         if args.portable:
-            compare(args.compare, args.out.parent, portable=True,physics=args.physics_compare)
+            compare(args.compare, args.out.parent, portable=True,physics=args.physics_compare,labels=labels)
 
 
 if __name__ == "__main__":

@@ -61,3 +61,21 @@ def test_replay_comparison_synchronizes_by_ticks_and_rejects_changed_actors(
     (b / "trial.json").write_text(json.dumps(dict(metrics=metrics, rows=rows)))
     with pytest.raises(ValueError, match="actors"):
         compare(a, b, physics=True)
+
+
+def test_replay_comparison_names_the_builds_on_each_pane(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "scripts/sim")
+    )
+    from replay import compare
+
+    a, b = tmp_path / "before", tmp_path / "after"
+    for folder in (a, b):
+        folder.mkdir()
+        rows = [dict(t=0, ticks=0), dict(t=1, ticks=250)]
+        (folder / "trial.json").write_text(json.dumps(dict(metrics=dict(seed=2, fixture="standard"), rows=rows)))
+        (folder / "events.json").write_text("[]")
+    compare(a, b, physics=True, labels=("Phase 1 (11b152d)", "Phase 2 (da8e49a)"))
+    text = (b / "comparison.html").read_text()
+    cfg = json.loads(text.split('<script id="cfg" type="application/json">')[1].split("</script>")[0])
+    assert (cfg["left"]["label"], cfg["right"]["label"]) == ("Phase 1 (11b152d)", "Phase 2 (da8e49a)")

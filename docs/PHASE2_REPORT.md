@@ -1,6 +1,6 @@
 # Phase 2 report: predictive robot tracking and dynamic navigation
 
-> **Draft.** The crowd and crossing results for the latest commit (b6a1d43, turn guard), the recordings and the browser checks are still to come.
+> Final Phase 2 build: **da8e49a** (plus report and tooling commits). Section 6b has the late fixes; section 6c compares it with Phase 1 on matched seeds and lists the recordings.
 
 Branch `phase2-predictive-navigation`, built on the Phase 1 checkpoint
 `phase1-execution-dev` 11b152d (preserved; `phase-1-execution` e910728 and
@@ -21,9 +21,9 @@ about Jetson timing.
 | How accurate is their velocity? | Median error 0.02–0.20 m/s in 6 of 11 scenarios (target < 0.25 m/s). Crossing, reversing, arcs and cases where our own robot turns are 0.28–0.50 m/s (**not met**). |
 | How accurate is a 0.5 s prediction? | Median 0.20 m for constant-velocity motion (target < 0.20 m: **borderline, not met**). After abrupt manoeuvres it is 0.45 m. The published uncertainty radius contains the true position 95% of the time at 0.5 s (legacy: 34%). |
 | Does a second (rear) camera help? | It cuts the bearing blind zone from 290° to 219°. In the crowd it changes contact counts but **does not improve throughput** in our runs (see §6). |
-| Avoidable parked-robot collisions? | **0/10** (Phase 1: 4/10, impacts at 1.5–2.5 m/s). |
+| Avoidable parked-robot collisions? | **0/10** (Phase 1: 4/10, impacts at 1.5–2.5 m/s). But the final build slides along the parked robot to 0.024 m and fails the fixture's stay-put check in 10/10 seeds (93e3df5: 0/10 failures). Not promoted; see §6b. |
 | Unnecessary vetoes? | Crossing scenario, tracks veto: 108, down from 351 in Phase 1 (−69%; the target was −80%). In the crowd the target is **not met** (§6). |
-| Crowded-field collection recovered? | **No.** It is still below the endpoint architecture (median 35). See §6. |
+| Crowded-field collection recovered? | **Partly.** On the same 10 seeds da8e49a collects 177 fuel against 181 for Phase 1 motion, while contacts we started fall from 383 to 29 (§6c). It is still below the endpoint architecture (349), which pushes through robots. |
 | Is motion-reference execution still more accurate? | Yes. Execution code is unchanged from Phase 1. |
 | Ready for internal promotion? | Promote the **perception and tracking** work (M8, partial-aware tracking, reacquisition, calibrated prediction, the versioned robot-track message). Do **not** treat crowd navigation as solved. |
 | Is Phase 3 ready to start? | Only on uncrowded collection. Crowded navigation is still the limiting factor. |
@@ -211,6 +211,7 @@ Ten seeds, motion-reference execution:
 | parked_v5 | before turn guard | 0/10 | 0.004 m (escape graze) |
 | parked_v6 | 7a3fc35 + Java accel 0.3 | 0/10 | 0.161 m |
 | parked_v7 | 93e3df5 | 0/10 | 0.264 m |
+| parked_v9 | **da8e49a (final)** | 0/10 | 0.024 m; moves up to 1.2 m and fails the fixture's stay-put check in 10/10 (§6b) |
 
 Fuel in this fixture is unreachable by design, so collected = 0 is expected.
 The rover now backs out of the parked robot's margin while searching. It is
@@ -283,6 +284,7 @@ hold guard now does that.
 | Phase 2, 93e3df5, single camera, repeat | 20 / 247 | 120 | −0.037 m | 49% |
 | **Phase 2, b6a1d43 (turn guard), single camera** | **16.5 / 167** | **47** | **−0.035 m** | 6% (+37% hold) |
 | **Phase 2, b6a1d43 (turn guard), single camera, repeat** | **18 / 177** | **33** | **−0.019 m** | 1% (+44% hold) |
+| **Phase 2, da8e49a (final), single camera** | **14.5 / 177** | **29** | **−0.039 m** | route selected in 37% of cycles (turn guard repeat: 6%) |
 
 Turn guard, pooled over both repeats (20 trials each side, all timing-qualified):
 
@@ -404,9 +406,10 @@ Fixes, in order:
 | parked | boxfit (before 1) | 0 | 0 | 0 | 0.232 m | moves past (median 3.3 m) |
 | parked | c3f32e3 (1+2) | 0 | 0 | 0 | 0.008 m | spins past the robot |
 | parked | 7dde639 (+3) | 0 | 0 | 0 | 0.271 m | **frozen at start** (median 0.1 m) |
-| parked | **da8e49a (+4)** | 0 | 0 | 0 | 0.024 m | moves (median 1.2 m); slides past it |
-| parked | d51b737, escape ratio 0.5 (arm) | 0 | 0 | 0 | 0.296 m | **frozen** (9 of 10 seeds 0.0 m) |
+| parked | **da8e49a (+4)** | 0 | 0 | 0 | 0.024 m | moves (median 1.2 m); slides past it; **fails the fixture check 10/10** |
+| parked | d51b737, escape ratio 0.5 (arm) | 0 | 0 | 0 | 0.296 m | stays put (9 of 10 seeds 0.0 m); passes the fixture check 9/10 |
 | crossing | boxfit | 50 | 59 | 16 | −0.069 m | |
+| crossing | adf6f02 (1 only) | 38 | 223 | 54 | −0.083 m | |
 | crossing | c3f32e3 | 50 | 115 | 26 | −0.068 m | |
 | crossing | 7dde639 | 40 | 282 | 58 | −0.055 m | |
 | crossing | **da8e49a** | 48 | 214 | 17 | −0.063 m | |
@@ -426,22 +429,103 @@ Decisions:
   is a Phase 3 decision problem (see below), not a perception defect.
 - **The close-range fix's effect on contacts is not established.** The
   earlier "contacts we started fall to 3–6" came from the contaminated
-  window, where a crawling rover started almost nothing. Its justification
-  is the reproduced observation defect itself (offline: every frame of the
-  2 s before contact was refused).
-- **Parked clearance regressed from about 0.23 m to 0.024 m** while the
-  rover now gets past instead of freezing. The rover starts inside the
-  parked robot's margin, and its escape route slides around the robot with
-  clearance growing a hair per grid step. Fix 5 was meant to address
-  that, but at ratio 0.5 no escape from the start satisfies it, and the
-  rover froze in 9 of 10 seeds. It stays off (default 0). Escaping from
-  inside a parked robot's margin without either freezing or sliding past
-  it needs a decision rule (back away first, then route), not a stricter
-  grid. That work moves to Phase 3.
+  window, where a crawling rover started almost nothing. A clean crossing
+  rerun of the build just before it (adf6f02) started 54 contacts against
+  26 for c3f32e3 (fix 1+2) and 17 for da8e49a, with a deeper worst overlap
+  (−0.083 m). That is consistent with the fix helping, but boxfit (before
+  fix 1) started only 16, so the spread between builds is close to the
+  run-to-run noise. Its justification remains the reproduced observation
+  defect (offline: every frame of the 2 s before contact was refused).
+- **Parked: the final build fails the fixture's own acceptance check.**
+  The parked fixture's smoke test (`closed_loop_smoke.py`) fails a trial
+  that moves the rover more than 0.2 m, because the fuel is unreachable by
+  design. 93e3df5 passed 10/10, 7dde639 6/10, da8e49a **0/10**, the escape
+  arm 9/10. An earlier draft of this section called the escape arm's
+  stillness a freeze and da8e49a's movement progress; that was wrong. What
+  drives the movement (traced in seed 6 and reproduced offline):
+  1. **Circle model.** Both robots are circumscribing circles. At the
+     start (centres 1.3 m apart) the model already reports contact while
+     the real gap is 0.44 m. The escape rule only forbids getting worse in
+     the model, so the rover can drive diagonally along the robot's face,
+     holding model clearance near zero while the real gap shrinks to
+     0.024 m. It does this on its way to a neutral-zone search point.
+  2. **False velocity while we rotate.** With the footprint estimator the
+     parked robot's centre drifts as our camera turns: 0.47 m in four
+     frames live, giving 2.3 m/s; offline (`close_parked_turn`) −0.38 m/s,
+     after which the track coasts 0.25 m along that velocity. The hold guard
+     then "makes room" from a robot that never moved. box_fit removes most
+     of this offline (§3.1) but needs the bumper-top height, a MUST INPUT.
+  The escape arm (each escape step must gain clearance at half its
+  length) keeps the rover still here, but it breaks
+  `tests/test_unseen_guard.py::test_robot_lost_beside_our_route_stops_translation_and_turns_to_look`
+  and has no crossing or crowd results yet. It stays off. **This behaviour
+  (escaping and searching next to a parked robot) is not promoted.** The
+  fix belongs in Phase 3: an oriented-footprint collision model, an
+  escape that must leave the margin, and no velocity from centre drift
+  while we rotate.
 - **Remaining crowd behaviour is a decision problem, moved to Phase 3:**
   31–45% of crowd time is "making room" and 24–30% holding. The rover
   starts beside robots, the defender keeps it pinned, and the planner
   offers hold, escape or nothing; it never weighs a different region.
+
+## 6c. Final build against Phase 1, matched seeds
+
+Same fixtures, seeds and actor scripts; Phase 1 is motion-reference
+execution at 11b152d with its own team patches (0001–0016), Phase 2 is
+da8e49a with 0001–0019. Simulation only. Every trial is timing-qualified.
+
+| scenario (seeds) | build | fuel | contacts | we started | worst | contact time |
+|---|---|---|---|---|---|---|
+| parked (1–3) | Phase 1 | 0 | 10 | 9 | −0.074 m, 2.3 m/s impact | 0.8 s |
+| parked (1–10) | Phase 2 | 0 | 0 | 0 | +0.024 m | 0 s |
+| crossing (1–10, 15 s) | Phase 1 | 50 | 219 | 44 | −0.107 m | 6.4 s |
+| crossing (1–10, 15 s) | Phase 2 | 48 | 214 | 17 | −0.063 m | 2.9 s |
+| crowd (1–10, 30 s) | Phase 1 | 181 | 797 | 383 | −0.180 m | 77.1 s |
+| crowd (1–10, 30 s) | Phase 2 | 177 | 288 | 29 | −0.039 m | 4.8 s |
+| crowd 60 s (seed 2) | Phase 1 | 21 | 211 | 118 | −0.090 m | 8.6 s |
+| crowd 60 s (seed 2) | Phase 2 | 19 | 4 | 0 | −0.003 m | 0.0 s |
+
+Reading:
+- In the crowd, Phase 2 collects about the same fuel as Phase 1 (−2%)
+  with 92% fewer contacts started by us and 94% less time in contact.
+  The crowd collection loss reported earlier came from intermediate
+  builds; the final build has recovered it against Phase 1 motion, but
+  not against the endpoint architecture (349).
+- Crossing: the same fuel, contacts we started down 61%, shallower worst
+  overlap. Total contacts are unchanged, because other robots still drive
+  into a rover that holds; that is a Phase 3 decision problem.
+- Parked: no contact, but Phase 2 slides along the robot to 0.024 m and
+  fails the fixture's stay-put check (section 6b).
+- The 60 s run is one seed. It shows sustained behaviour, not a
+  statistical result.
+
+### Recordings and replays
+
+Side-by-side replays (left Phase 1, right Phase 2) on one MapleSim clock,
+and 1× recordings of the Field and Drive views, for these seeds:
+
+| name | scenario | seed | what to look for |
+|---|---|---|---|
+| `parked` | parked robot ahead | 2 | Phase 1 drives into the parked robot at 2.3 m/s; Phase 2 keeps it as an obstacle while it is out of view |
+| `crossing` | robot crossing ahead | 10 | Phase 1 starts 31 contacts; Phase 2 two |
+| `crowd` | defender, chasers, partner, 30 s | 2 | dense moving traffic with five other robots |
+| `demo60` | the same crowd, 60 s uninterrupted | 2 | sustained crowded collection |
+
+Not recorded live: backwards blind approach, sudden direction change,
+temporary occlusion and camera handoff. Those are covered by the offline
+tracking bench (section 3), which has no MapleSim scene to record.
+
+Browser check (`tools/inspector/phase2_check.js`, Chromium at 1366×768),
+on the generated pages, all four pairs pass:
+- both panes land on the requested MapleSim time, within one decision
+  cycle of each run (offsets ≤ 0.07 s);
+- the drawn route equals the follower path of the selected cycle (19
+  cycles per run, 0 mismatches);
+- every robot track carries its ID;
+- no page errors.
+
+The 60 s Phase 2 run has one 0.2 s gap between decision cycles near a
+probe time, a missed deadline that is visible in the replay.
 
 ## 7. Jetson processing budget (desktop only)
 
@@ -513,11 +597,28 @@ stay false.
 
 ## 12. Readiness
 
-- **Simulation:** tracking and parked-robot safety are ready. Crossing is
-  much improved. Crowded navigation is not.
+- **Simulation, promote:** robot centre estimation (M8), partial-aware
+  tracking, reacquisition, calibrated prediction, the versioned robot-track
+  message and time-indexed Java veto, the start-refusal and search-turn
+  guards. Against Phase 1 on matched seeds they cut contacts we start by
+  61% (crossing) and 92% (crowd) at about the same fuel.
+- **Simulation, blocked:** escaping and searching next to a parked robot.
+  The final build fails the parked fixture's stay-put check in 10 of 10
+  seeds (slides to 0.024 m); 93e3df5 passed all 10. This is a clearance
+  regression without contact, and it blocks promotion of that behaviour
+  until the Phase 3 fix in §6b lands.
+- **Simulation, not solved:** crowd decision-making. The rover selects a
+  route in only 37% of crowd cycles; the rest are blocked goals (fuel
+  inside robot margins) and no-route cycles, and other robots still drive
+  into it while it holds. This moves to Phase 3.
+- **Tracking targets:** centre p50 met in 2 of 11 scenarios, velocity in
+  6 of 11, 0.5 s prediction borderline. Coverage of the uncertainty radius
+  is 95%, which is what the veto relies on.
 - **Hardware:** not started. Every geometry and timing constant above is a
   placeholder.
 - **Competition:** not ready. Activation stays disabled.
+
+Phase 3 can start from da8e49a.
 
 ## 13. Reproduction
 
@@ -532,6 +633,12 @@ python scripts/sim/execution_bench.py --team ../2026-rebuilt --out out/parked --
 python scripts/sim/crowd_summary.py crowd=out/crowd rear=out/crowd_rear
 python scripts/sim/parked_summary.py out/parked
 python scripts/sim/veto_classify.py out/cross/live-*/motion-final/
+python scripts/sim/crowd_seeds.py crowd final=out/crowd
+# paired replay and recordings (BEFORE and AFTER are trial folders of the same seed)
+python scripts/sim/replay.py AFTER/trial.json --out AFTER/replay.html --compare BEFORE --physics-compare --portable --labels "Phase 1 (11b152d),Phase 2 (da8e49a)"
+node tools/inspector/collection_video.js AFTER/comparison.html crowd_field.mp4 field
+node tools/inspector/collection_video.js AFTER/comparison.html crowd_drive.mp4 drive
+node tools/inspector/phase2_check.js PAIR_DIR   # PAIR_DIR holds before/ and after/
 ```
 
 `--team` is a copy of `ronin7447/2026-rebuilt` at c2ba38a with
