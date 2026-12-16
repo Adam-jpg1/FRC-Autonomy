@@ -12,7 +12,7 @@ Updated at each verified milestone. Read this first after an interruption.
   c2ba38a reproduce the tested Java tree (6375cb5…). Java tests: 159 run,
   only the 3 known baseline failures (FieldTargetsTest, RobustShotModelTest,
   ShotEvaluatorFixtureParityTest).
-- Tests at adf6f02: pytest 997 passed, 2 skipped; `test_decisions.py` 27/27.
+- Tests at da8e49a: pytest 1019 passed, 2 skipped; `test_decisions.py` 27/27.
 
 ## Phase 2 status
 
@@ -37,29 +37,36 @@ Done and measured (simulation):
   156 fuel, 305 contacts (39 we started), 54.8 s in contact, against the
   pre-shadow repeat's 177 / 136 (33) / 3.4 s. The contact rise reproduces;
   most of it is the defender pinning a rover that stays in place.
-- **Close-range robots unobserved (found while tracing crowd contacts).**
-  A robot within 0.9–1.05 m of our centre fills the bottom of the image; its
-  ground range was refused, so the robot pressing on us produced no
-  observation. When box jitter lifted the edge a few pixels the frame edge
-  was ranged as its contact and the observation landed 0.25–0.9 m off.
-  Fix 3e4cf0d (Phase 3 branch; cherry-picked as 871a38c on adf6f02 and
-  d75cbe1 on 724f56f in detached worktrees): a robot box whose lower edge
-  is within the clip margin of the frame bottom is bounded by the ground
-  point under the bottom row and reported partial (wide occupancy).
-  `tests/test_close_range_robot.py`. Live crowd verification queued.
+- **Close-range robots unobserved** (fix 3e4cf0d → b9464fb, corrected by
+  e360482 → 7d30e94): a robot box cut by the image bottom is bounded by the
+  ground point under the bottom row (`tests/test_close_range_robot.py`).
+- **Benches from 12-16 05:48–06:27 are withdrawn.** An orphaned perception
+  process published `Jetson/*` beside every trial (heartbeats went
+  backwards; Java restarted the stream from rest every few cycles). The
+  "close-range fix cuts contacts to 3–6" and "crossing 0 fuel" results were
+  both artefacts. Trials with a backwards heartbeat are now unqualified
+  (c3f32e3) and the runner stops leftovers after each job. Raw folders moved
+  to `scratchpad/contaminated/`.
+- Clean reruns of c3f32e3 (final code before today's fixes), 10 seeds:
+  crossing 50 fuel / 115 contacts / 26 started / worst −0.068 m; parked
+  0 contacts but worst 0.008 m and the rover froze in most seeds; crowd
+  162 fuel / 187 contacts / 44 started.
+- 7dde639: moving-search rotation held near a robot (parked worst 0.008 →
+  0.271 m) -- but it exposed a freeze: a side-clipped robot's 1.22 m partial
+  circle covered our start (`start_in_collision`, 8/10 seeds stuck).
+- 7afbb29 (port of d9c95c7) + da8e49a: the start refusal is judged on where
+  robots were seen, and for clipped-only tracks on the measured visible
+  point. pytest 1019 passed / 2 skipped, decisions 27/27.
 
-Queue (`scratchpad/queue5.sh`, log `scratchpad/queue5.log`, one sim at a time):
-1. `p2/crowd_noxclose` (pre-shadow 724f56f + close fix, `/home/user/p2noxclose`).
-2. `p2/crowd_close` (adf6f02 + close fix, `/home/user/p2close`).
-3. `p3/crowd_close` (Phase 3 3e4cf0d, `/home/user/p3close`).
-4. `p3/cross_close`, `p3/parked_close` (3e4cf0d); `p3/cross_start` (d9c95c7).
-5. `p3/b0_policies` (policy baseline, `/home/user/p3bench` eeeac00).
-6. `p3/b1_search` (spin vs scan, `/home/user/p3scan` f88733c).
+Queue (`scratchpad/runner.sh` reading `scratchpad/jobs.txt`, log
+`scratchpad/runner.log`; frozen worktrees `/home/user/wt/<sha>` from
+`scratchpad/wt.sh`): p2 crowd_guard (7dde639); p2 parked_v9, cross_v9,
+crowd_v9 (da8e49a); p2 cross_preclose (adf6f02); p3 parked/cross/crowd_v9
+(6eb012f = Phase 3 + the same fixes).
 
-Still to do for Phase 2: choose the Phase 2 crowd configuration from items
-1–3 (pre-shadow vs shadow, each with the close fix), cherry-pick the close
-fix, recordings and the 60 s crowd demo (after the benches, never
-alongside), browser checks, remove the draft banner, readiness, push.
+Still to do for Phase 2: judge da8e49a on parked/cross/crowd, update
+report 6b with clean numbers only, recordings and the 60 s crowd demo
+(after the benches), browser checks, readiness, push.
 
 ## Phase 3 status (local branch `phase3-intelligent-collection`, not pushed)
 
