@@ -54,6 +54,28 @@ def test_a_robot_driving_at_a_stopped_rover_makes_it_move_out_of_the_way():
     assert chosen["clearance_m"] >= g["hold_clearance_m"] + cfg.hold_guard_min_gain_m
 
 
+def test_a_robot_already_inside_our_margin_does_not_veto_every_escape():
+    # cross seed 4 (Phase 2 bench): a stationary robot track 1.05 m beside us
+    # put our own start point inside its "static" clearance, so every escape
+    # direction -- including straight away from both robots -- was rejected
+    # as infeasible and we held while a robot drove into us.  An escape is
+    # only infeasible if it goes DEEPER into static clearance than we are now.
+    for profile in ("holonomic", "differential"):
+        n, cfg = nav(goal=(9.0, 4.5))
+        n.drive_profile = cfg.drive_profile = profile
+        cfg.opponent_radius_m = 0.7   # the radius live robot tracks carry
+        tracks = [robot(1, 4.9, 2.2, 0.0, vx=-0.6),   # 1.9 m ahead, coming at us
+                  robot(2, 3.0, 3.25, 0.0)]           # parked beside us, inside our margin
+        m = n.plan(est(3.0, 2.2, 0.0, 0.0), [], tracks, 0.0)
+        g = n.last_decision.get("hold_guard")
+        assert g is not None and g["hold_clearance_m"] < 0.0, profile
+        assert m.stop_reason == "making_room", (profile, m.reason)
+        chosen = next(o for o in g["options"] if o["name"] == g["action"])
+        assert chosen["feasible"]
+        # it never drives toward the parked robot
+        assert not ("90 deg" in chosen["name"] and "270" not in chosen["name"]), chosen
+
+
 def test_holding_is_kept_when_traffic_passes_clear():
     # turn_traffic:finish_turn: a robot crossing 2 m away must not trigger a move.
     n, cfg = nav()
@@ -172,3 +194,18 @@ def test_line_of_sight_through_a_mapped_structure_is_blocked():
     n, cfg = gap_nav()
     assert n.line_of_sight_blocked(4.0, 3.0, 6.5, 3.0)       # through the barrier
     assert not n.line_of_sight_blocked(4.0, 5.0, 6.5, 5.0)   # over the top of it
+
+
+def test_an_escape_never_goes_deeper_into_a_wall_we_already_touch():
+    # Relative feasibility must not let an escape drive further into a wall:
+    # rover against the +y wall, robot driving at it along the wall.
+    n, cfg = nav(goal=(9.0, 2.0), width=5.0)
+    n.drive_profile = cfg.drive_profile = "holonomic"
+    m = n.plan(est(3.0, 4.75, 0.0, 0.0), [], [robot(1, 4.9, 4.75, 0.0, vx=-0.6)], 0.0)
+    g = n.last_decision.get("hold_guard")
+    assert g is not None
+    for o in g["options"]:
+        if o["name"] in ("move 90 deg", "move 45 deg", "move 135 deg"):
+            assert not o["feasible"], o
+    if m.stop_reason == "making_room":
+        assert m.vy_mps <= 1e-6, m

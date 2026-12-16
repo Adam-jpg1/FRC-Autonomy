@@ -1838,7 +1838,15 @@ class PlanningNavigator:
         a = max(1e-3, cfg.max_accel_mps2)
         diff = self.drive_profile == "differential"
         w = max(0.3, cfg.max_omega_radps * 0.8)
-        static_obs = self.obstacles([t for t in tracks if t.track_id not in {r.track_id for r in robots}], now)
+        static_obs = self.obstacles([t for t in tracks if t.track_id not in {r.track_id for r in robots}], now,
+                                    own=(pose.x, pose.y))
+        # Where we stand may already be inside a parked robot's margin (or a
+        # stale duplicate of the robot driving at us): judging escapes by an
+        # absolute threshold our own start point fails rejected every
+        # direction, including straight away (cross seed 4).  An escape is
+        # infeasible only if it ends up deeper in static clearance than now.
+        here_static = float(self.planner.clearance_at(pose.x, pose.y, static_obs)) - own
+        static_need = min(cfg.safety_margin_m * 0.5, here_static - 1e-3)
         best = kept = None
         commit = getattr(self, "_hold_commit", None)
         if commit is not None and now - commit[1] > cfg.hold_guard_commit_s:
@@ -1869,7 +1877,7 @@ class PlanningNavigator:
             end = along(H + t_turn)
             static_c = self.planner.segment_clearance((pose.x, pose.y), end, static_obs) - own
             c, _ = clearance(along)
-            ok = static_c >= cfg.safety_margin_m * 0.5
+            ok = static_c >= static_need
             record["options"].append({"name": name, "clearance_m": round(c, 3),
                                       "static_clearance_m": round(static_c, 3), "feasible": ok})
             if ok and (best is None or c > best[1]):
