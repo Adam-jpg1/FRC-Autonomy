@@ -752,6 +752,14 @@ class WorldModelConfig:
     field_margin_m: float = 0.5
     #: Cap on how far a stale track is extrapolated for collision checks.
     max_prediction_horizon_s: float = 1.0
+    #: Two robot centres can never be closer than this: half the width of the
+    #: smallest robot plus half of the next one, face to face.  An UNOBSERVED
+    #: robot track whose collision-check position (last seen + velocity,
+    #: capped at max_prediction_horizon_s) lies this close to a robot observed
+    #: this cycle is a stale duplicate of it and is dropped.  0.6 m sits well
+    #: under two bumpered robots touching (>= ~0.75 m); assumption, not a
+    #: measurement.  0 disables.
+    robot_exclusion_m: float = 0.6
     #: Identity memory for a robot that left every view (e.g. the blind wedge
     #: between a front and a rear camera): after expiry it is no longer
     #: reported, but for this long (since last seen) a new observation close

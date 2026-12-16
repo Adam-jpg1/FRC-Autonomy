@@ -451,6 +451,8 @@ class WorldModel:
         #: reported): see WorldModelConfig.reacquire_window_s.
         self._dormant: Dict[int, _TrackState] = {}
         self.reacquired = 0
+        #: Unobserved robot tracks dropped as physically impossible duplicates.
+        self.duplicates_dropped = 0
         #: Online estimate of per-axis observation noise VARIANCE for robots,
         #: from the residuals of the best-fitting motion model.  Only ever
         #: RAISES the noise used by the maneuver test above the configured
@@ -589,9 +591,10 @@ class WorldModel:
 
         for track_id, observation in assignments.items():
             self._update_track(self._states[track_id], observation, now)
-        for observation in unmatched:
-            self._create_track(observation, now)
+        created = [self._create_track(observation, now) for observation in unmatched]
 
+        observed_ids = set(assignments) | {t.track_id for t in created if t is not None}
+        self._drop_excluded_duplicates(observed_ids, now)
         matched_ids = set(assignments)
         for state in self._states.values():
             if state.track.track_id not in matched_ids:
@@ -602,6 +605,35 @@ class WorldModel:
             state.track.confidence = self._decayed_confidence(state.track, now)
 
         self._expire(now)
+
+    def _drop_excluded_duplicates(self, observed_ids, now: float) -> None:
+        """Drop unobserved robot tracks that cannot coexist with an observed one.
+
+        The collision-check position of a track that was not updated this
+        cycle (last seen + velocity, capped at ``max_prediction_horizon_s``)
+        closer than ``robot_exclusion_m`` to a robot observed this cycle is
+        physically impossible: it is that robot, seen again under a new ID
+        (crowd seed 4: a stale copy kept extrapolating toward us and blocked
+        every route).  The observed track is the one kept.
+        """
+        limit = self.cfg.robot_exclusion_m
+        if limit <= 0.0:
+            return
+        observed = [self._states[i].track for i in observed_ids
+                    if i in self._states and self._states[i].track.kind == "robot"]
+        if not observed:
+            return
+        drop = []
+        for tid, state in self._states.items():
+            track = state.track
+            if tid in observed_ids or track.kind != "robot":
+                continue
+            px, py = track.predict(now, self.cfg.max_prediction_horizon_s)
+            if any(math.hypot(px - o.x, py - o.y) < limit for o in observed):
+                drop.append(tid)
+        for tid in drop:
+            del self._states[tid]
+            self.duplicates_dropped += 1
 
     def _drop_late(self, observations: Iterable[FieldObservation]) -> List[FieldObservation]:
         """Refuse an observation older than the newest data on the track it
