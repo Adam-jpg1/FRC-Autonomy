@@ -1530,6 +1530,19 @@ PROFILES: Tuple[str, ...] = ("frc_7447", "frc_dual_color", "frc_single_color", "
 DEFAULT_PROFILE = "frc_7447"
 
 
+def mirrored_rear_camera(front: CameraConfig, hfov_deg: Optional[float] = None,
+                         name: str = "rear") -> CameraConfig:
+    """PLACEHOLDER rear camera: ``front``'s mount mirrored through the robot
+    centre and turned 180 deg.  For simulation and layout studies only; a real
+    rear camera's mount is MUST INPUT like any other."""
+    from dataclasses import replace
+
+    return replace(front, name=name, device_index=front.device_index + 1,
+                   mount_x_m=-front.mount_x_m, mount_y_m=-front.mount_y_m,
+                   yaw_deg=((front.yaw_deg or 0.0) + 180.0),
+                   horizontal_fov_deg=front.horizontal_fov_deg if hfov_deg is None else hfov_deg)
+
+
 def load_config(profile: Optional[str] = None) -> AppConfig:
     """Assemble the running configuration.
 

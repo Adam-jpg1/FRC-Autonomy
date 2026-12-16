@@ -37,7 +37,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from frc_perception.app import PerceptionApp, visible_field_fields  # noqa: E402
-from frc_perception.config import load_config  # noqa: E402
+from frc_perception.config import mirrored_rear_camera, load_config  # noqa: E402
 from frc_perception.geometry import robot_to_field  # noqa: E402
 from frc_perception.nt_io import SimulatedNT  # noqa: E402
 from frc_perception.prediction import predict  # noqa: E402
@@ -167,9 +167,7 @@ def make_config(center: str, layout: str):
     cams.append(front)
     if name == "rear":
         # Mirror of the front mount (placeholder geometry, like the front one).
-        cams.append(replace(front, name="rear", device_index=front.device_index + 1,
-                            mount_x_m=-front.mount_x_m, mount_y_m=-front.mount_y_m,
-                            yaw_deg=(front.yaw_deg or 0.0) + 180.0))
+        cams.append(mirrored_rear_camera(front))
     cfg.cameras = cams
     return cfg
 

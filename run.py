@@ -651,8 +651,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         # them whenever their bumper band is in frame.
         cfg.visibility.obstacle_height_m = cfg.sim_camera.bumper_top_m
         if os.environ.get("FRC_SIM_REAR") == "1":
-            from dataclasses import replace
-            cfg.cameras.append(replace(cfg.cameras[0], name="rear", device_index=1, yaw_deg=180.))
+            from frc_perception.config import mirrored_rear_camera
+            fov = os.environ.get("FRC_SIM_REAR_HFOV")
+            cfg.cameras.append(mirrored_rear_camera(cfg.cameras[0], float(fov) if fov else None))
         cfg.sim_camera.seed = int(os.environ.get("FRC_CAMERA_SEED", "0"))
         perturbation = os.environ.get("FRC_SENSOR_TEST")
         if perturbation == "noise":
