@@ -171,7 +171,7 @@ Same build (6063641), box_fit against footprint:
 | parked | box_fit | 0 (unreachable) | 0 | 0 | worst clearance 0.232 m | moved p50 3.3 m |
 | crossing | footprint (b6a1d43) | 44 | 164 | 14 | −0.049 m | vetoes 591 |
 | crossing | box_fit | 50 | 59 | 16 | −0.069 m | vetoes 295 |
-| crowd | footprint (b6a1d43, repeat) | 177 | 136 | 33 | −0.019 m | 2 trials froze (fixed later, section 6b) |
+| crowd | footprint (b6a1d43, repeat) | 177 | 136 | 33 | −0.019 m | 2 trials froze (section 6b) |
 | crowd | box_fit | 166 | 215 | 34 | −0.041 m | vetoes 2636 |
 
 With the footprint estimator the parked robot's centre sits close enough to
@@ -368,6 +368,56 @@ Phase 1 rover reversed into a parked robot. Phase 3 work: make the
 collection policy look where it is going during transitions, report the
 start-from-rest period separately, and use longer trials so it does not
 dominate the comparison. Camera coverage (rear camera) is Phase 4.
+
+## 6b. Crowd: stale duplicate tracks and robots against our bumper
+
+Two defects found by tracing individual crowd contacts. All numbers are
+10 seeds, 30 s, simulation; "frozen" means the rover stayed within 0.15 m
+for the whole trial (the run then exits non-zero and is kept as failed).
+
+**Stale duplicate track (freeze).** In the turn-guard repeat, seeds 4 and
+9 froze: an unobserved, aging track of a robot that was also being
+observed under a new ID kept a predicted circle over our position, and the
+planner refused to start (`no_route:start_in_collision`). The first fix
+(4272eb6) deleted such duplicates; it removed the freezes but broke
+`tests/test_track_reacquire.py` and more than doubled the contacts we
+started. adf6f02 replaces it: the duplicate is kept for association and
+display but left out of collision checks (`WorldModel.collision_robots`).
+
+**Robot against our bumper unobserved.** A robot within 0.9–1.05 m of our
+centre (under 0.2 m of gap) fills the bottom of the image. Its ground range
+was refused (`outside_usable_image`), so the robot pressing on us produced
+no observation. When box jitter lifted the clipped edge a few pixels above
+the cutoff, the frame edge was ranged as the robot's contact and the
+observation landed 0.25–0.9 m off. Offline, with the logged true poses of
+crowd seed 5, every frame of the 2 s before contact was refused; live, the
+few that passed were off by 0.25–0.93 m. b9464fb: a robot box whose lower
+edge is within the clip margin of the frame bottom is bounded by the ground
+point under the bottom row and reported partial, with the wide occupancy
+radius (`tests/test_close_range_robot.py`, 8 tests).
+
+| build | fuel total (median) | contacts | we started | worst overlap | contact time | frozen |
+|---|---|---|---|---|---|---|
+| turn guard, repeat (b6a1d43) | 177 (18) | 136 | 33 | −0.019 m | 3.4 s | 2 |
+| + shadowed duplicates (adf6f02) | 173 (16.5) | 305 | 66 | −0.080 m | 11.9 s | 0 |
+| + shadowed duplicates, repeat | 156 (15) | 305 | 39 | −0.024 m | 54.8 s | 0 |
+| turn guard + close-range fix (d75cbe1) | 173 (16.5) | 72 | 6 | −0.003 m | 0.2 s | 2 |
+| **shadowed + close-range fix (871a38c = b9464fb)** | **163 (17)** | **66** | **3** | **−0.014 m** | **3.7 s** | **2** |
+
+Decisions:
+- **Close-range fix: kept.** On both bases it cuts the contacts we started
+  to 3–6 (from 33–66) and the worst overlap to −0.003…−0.014 m, at a fuel
+  cost within the run-to-run noise (−2% against the turn-guard repeat, −1%
+  against the mean of the two shadowed runs).
+  Most remaining contacts are robots driving into us (we started 3 of 66).
+- **Shadowed duplicates: kept.** With the close-range fix the two bases are
+  equal within noise (3 vs 6 started, 163 vs 173 fuel, 2 frozen each). The
+  shadowing keeps the reacquire behaviour the deletion broke.
+- **Freezes are not solved.** With the close-range fix the remaining frozen
+  seeds are a robot genuinely beside us: the planner refuses to plan from a
+  deep overlap with a robot that is really there, holds, and the defender
+  keeps us pinned. That is a decision problem (escape instead of refusing),
+  moved to Phase 3.
 
 ## 7. Jetson processing budget (desktop only)
 
