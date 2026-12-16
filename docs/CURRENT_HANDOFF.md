@@ -33,22 +33,33 @@ Done and measured (simulation):
   4272eb6 deleted the duplicate: freezes gone, but contacts we started
   rose 32 → 86 and it broke tests/test_track_reacquire.py. Replaced by
   adf6f02 (kept, left out of collision checks only): freezes gone; contacts
-  we started 66 vs 33 in one 10-seed run, 45 of them in one seed with a
-  robot approaching outside the camera's view. A repeat
-  (`crowd_shadow_r2`) and crossing run (`cross_shadow`) are queued to
-  decide.
+  we started 66 vs 33 in one 10-seed run. Repeat (`crowd_shadow_r2`):
+  156 fuel, 305 contacts (39 we started), 54.8 s in contact, against the
+  pre-shadow repeat's 177 / 136 (33) / 3.4 s. The contact rise reproduces;
+  most of it is the defender pinning a rover that stays in place.
+- **Close-range robots unobserved (found while tracing crowd contacts).**
+  A robot within 0.9–1.05 m of our centre fills the bottom of the image; its
+  ground range was refused, so the robot pressing on us produced no
+  observation. When box jitter lifted the edge a few pixels the frame edge
+  was ranged as its contact and the observation landed 0.25–0.9 m off.
+  Fix 3e4cf0d (Phase 3 branch; cherry-picked as 871a38c on adf6f02 and
+  d75cbe1 on 724f56f in detached worktrees): a robot box whose lower edge
+  is within the clip margin of the frame bottom is bounded by the ground
+  point under the bottom row and reported partial (wide occupancy).
+  `tests/test_close_range_robot.py`. Live crowd verification queued.
 
-Queue (`scratchpad/queue2.sh`, log `scratchpad/queue2.log`, one sim at a time):
-1. `p3/crowd_start` (Phase 3 candidate d9c95c7, worktree `/home/user/p3cand`).
-2. `p2/crowd_shadow_r2` (adf6f02, worktree `/home/user/p2excl`).
-3. `p3/cross_start`, `p3/parked_start` (d9c95c7).
-4. `p2/cross_shadow` (adf6f02).
-5. `p3/b0_policies` (Phase 3 policy baseline, worktree `/home/user/p3bench`
-   at eeeac00; resumable manifest).
+Queue (`scratchpad/queue5.sh`, log `scratchpad/queue5.log`, one sim at a time):
+1. `p2/crowd_noxclose` (pre-shadow 724f56f + close fix, `/home/user/p2noxclose`).
+2. `p2/crowd_close` (adf6f02 + close fix, `/home/user/p2close`).
+3. `p3/crowd_close` (Phase 3 3e4cf0d, `/home/user/p3close`).
+4. `p3/cross_close`, `p3/parked_close` (3e4cf0d); `p3/cross_start` (d9c95c7).
+5. `p3/b0_policies` (policy baseline, `/home/user/p3bench` eeeac00).
+6. `p3/b1_search` (spin vs scan, `/home/user/p3scan` f88733c).
 
-Still to do for Phase 2: decide adf6f02 from the repeat, recordings and the
-60 s crowd demo (after the benches, never alongside), browser checks,
-remove the draft banner, readiness section, push.
+Still to do for Phase 2: choose the Phase 2 crowd configuration from items
+1–3 (pre-shadow vs shadow, each with the close fix), cherry-pick the close
+fix, recordings and the 60 s crowd demo (after the benches, never
+alongside), browser checks, remove the draft banner, readiness, push.
 
 ## Phase 3 status (local branch `phase3-intelligent-collection`, not pushed)
 
@@ -56,9 +67,10 @@ remove the draft banner, readiness section, push.
   tuning/held-out seeds (`scripts/sim/collection_bench.py`).
 - Moving-search "scan" mode (opt-in, `navigation.search_moving_mode`).
 - d9c95c7: `start_in_collision` judged on where robots were actually seen;
-  a predicted sweep over our position is escaped. Root cause of the crowd
-  stall: 3291 `start_in_collision` rejections in one 30 s crowd trial.
-  Live verification queued (item 1 above).
+  a predicted sweep over our position is escaped. Live crowd
+  (`crowd_start`, 10 seeds): 170 fuel, 279 contacts (93 we started) vs
+  shadow 173 / 305 (66): no fuel gain; not decided.
+- 3e4cf0d: close-range robot observation fix (above).
 
 ## Bench metrics
 
@@ -87,8 +99,10 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Summarize the queue as it completes (crowd_summary.py, parked_summary.py,
-   veto_classify.py); archive to docs/bench_metrics.
-2. Decide adf6f02 for Phase 2; finish recordings, browser checks, report; push.
+1. Summarize the queue as it completes (`scratchpad/p3/seedtab.py`,
+   crowd_summary.py, parked_summary.py, veto_classify.py); archive to
+   docs/bench_metrics.
+2. Decide the Phase 2 crowd configuration; finish recordings, browser
+   checks, report; push.
 3. Rebase Phase 3 onto the final Phase 2 commit; decide d9c95c7 from
    crowd/cross/parked; push the Phase 3 branch.
