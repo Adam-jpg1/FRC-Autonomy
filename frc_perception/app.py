@@ -198,6 +198,9 @@ class PerceptionApp:
         self.projection_drops: Dict[str, int] = {}
         #: Range rejections by reason (round-1 H7 adds inside_robot_box).
         self.range_rejections: Dict[str, int] = {}
+        #: Robots bounded by the image's bottom row because their lower edge
+        #: was below the frame (close-range fallback, partial extent).
+        self.range_frame_bottom = 0
         self.repeated_tag_frames = 0
         self._last_tag_frame: Dict[str, Any] = {}
         self._last_frames: Dict[str, Any] = {}
@@ -575,7 +578,21 @@ class PerceptionApp:
             contact = self.cfg.ranging.class_contact_height_m.get(detection.class_name)
             if contact is None:
                 contact = self.cfg.ranging.class_contact_height_m.get(class_name)
-            estimate = _range_one(detection, cam, self.cfg.ranging, known_width, contact)
+            margin_px = max(1.0, float(self.cfg.ranging.robot_clip_margin_px))
+            if (class_name != CLASS_FUEL and contact is not None
+                    and detection.y2 >= cam.height - margin_px):
+                # A robot right against our bumper: its lower edge is at or
+                # below the frame (within the same margin as the side edges,
+                # so box jitter cannot turn the image edge into a "ground
+                # contact").  Bound its near face by the image's bottom row
+                # and report it partial (wide occupancy) instead of dropping
+                # it or ranging the frame edge as if it were the robot.
+                from .geometry import estimate_from_frame_bottom
+                estimate = estimate_from_frame_bottom(detection.bbox, cam, self.cfg.ranging, contact)
+                if estimate.valid:
+                    self.range_frame_bottom += 1
+            else:
+                estimate = _range_one(detection, cam, self.cfg.ranging, known_width, contact)
             if estimate is None or not estimate.valid:
                 if estimate is not None:
                     self._count_rejection(estimate.rejection)
@@ -1584,7 +1601,7 @@ def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
     margin = 1.0 if ranging is None else max(1.0, float(ranging.robot_clip_margin_px))
     left_cut = detection.x1 <= margin
     right_cut = detection.x2 >= cam.width - margin
-    if left_cut != right_cut and ranging is not None:
+    if left_cut != right_cut and ranging is not None and getattr(hit, "edge", "bottom") == "bottom":
         from .geometry import ground_intersection
         plane = ranging.ground_plane_z_m if contact_height is None else contact_height
         edge_px = detection.x2 if left_cut else detection.x1
@@ -1592,9 +1609,11 @@ def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
         if edge is not None:
             return estimate_center_from_edge(float(edge[0]), float(edge[1]), cam.mount_x_m,
                                              cam.mount_y_m, half_side, toward_left=left_cut)
+    bounded = getattr(hit, "edge", "bottom") == "frame_bottom"
     estimate = estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
-                               half_side, partial=left_cut or right_cut)
-    if (ranging is not None and ranging.robot_center_model == "box_fit" and not estimate.partial):
+                               half_side, partial=left_cut or right_cut or bounded)
+    if (ranging is not None and ranging.robot_center_model == "box_fit" and not estimate.partial
+            and getattr(hit, "edge", "bottom") == "bottom"):
         from dataclasses import replace as _replace
         from .robot_box_fit import fit_robot_center
 

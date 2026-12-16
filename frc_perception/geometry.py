@@ -390,6 +390,47 @@ def estimate_ground_object(
     return result
 
 
+def estimate_from_frame_bottom(
+    bbox_xyxy: Sequence[float],
+    cam: CameraConfig,
+    ranging: RangingConfig,
+    contact_height_m: float,
+) -> RangeResult:
+    """Bound the range of a robot box whose LOWER edge is cut by the frame.
+
+    A robot within about 0.2 m of our bumper fills the bottom of the image,
+    so its ground contact is not visible.  Its near face must be at or
+    nearer than the ground point under the image's bottom row (at the
+    configured contact height): that point is returned as the visible point
+    with ``edge="frame_bottom"``, and callers must treat it as partial (wide
+    occupancy around it).  The top edge is not used: the top of a bumper box
+    is its far edge and depends on the bumper and body shape.
+    """
+    x1, y1, x2, y2 = (float(v) for v in bbox_xyxy)
+    if x2 <= x1 or y2 <= y1 or contact_height_m is None:
+        return RangeResult(False, RangeRejection.OUTSIDE_USABLE_IMAGE)
+    fx, fy, _cx, _cy = cam.effective_intrinsics()
+    if fx <= 0.0 or fy <= 0.0 or cam.mount_z_m <= contact_height_m:
+        return RangeResult(False, RangeRejection.BAD_INTRINSICS)
+    hit = ground_intersection((x1 + x2) * 0.5, float(cam.height), cam, contact_height_m,
+                              ranging.min_ray_descent)
+    if hit is None:
+        return RangeResult(False, RangeRejection.ABOVE_HORIZON)
+    camera_ground = np.array([cam.mount_x_m, cam.mount_y_m], dtype=float)
+    raw = float(np.linalg.norm(hit[:2] - camera_ground))
+    if raw < 1e-6:
+        return RangeResult(False, RangeRejection.DEGENERATE_RAY)
+    x_robot, y_robot = float(hit[0]), float(hit[1])
+    range_m = math.hypot(x_robot, y_robot)
+    if range_m > ranging.max_range_m:
+        return RangeResult(False, RangeRejection.TOO_FAR, raw_ground_distance_m=raw)
+    return RangeResult(
+        valid=True, x_robot_m=x_robot, y_robot_m=y_robot, range_m=range_m,
+        bearing_rad=math.atan2(y_robot, x_robot), raw_ground_distance_m=raw,
+        contact_height_m=contact_height_m, contact_height_assumed=False,
+        edge="frame_bottom")
+
+
 # ---------------------------------------------------------------------------
 # Robot <-> field (2D)
 # ---------------------------------------------------------------------------

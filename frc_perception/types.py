@@ -295,6 +295,10 @@ class RangeResult:
     contact_height_m: float = 0.0
     #: True when that height was NOT measured for this class (assumed).
     contact_height_assumed: bool = False
+    #: Which box edge was ranged: "bottom" (ground contact, the default) or
+    #: "frame_bottom" (a robot whose lower edge is cut by the image: the
+    #: image's bottom row bounds its near face; treat as partial).
+    edge: str = "bottom"
 
 
 @dataclass
