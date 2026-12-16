@@ -106,3 +106,70 @@ def test_track_says_whether_its_extent_is_only_a_clipped_bound():
     wm.update([_obs(6 / 30, 7.0, 2.0, partial=False, seq=6)], 6 / 30)
     tr, = wm.robots(6 / 30)
     assert not tr.extent_partial and tr.radius_m < 1.0
+
+
+def test_clipped_centre_drift_of_a_parked_robot_is_not_motion():
+    """A parked robot seen only clipped while WE turn: the clipped-box centre
+    slides as the robot sweeps out of the image (close_parked_turn, live
+    parked fixture: -0.38 m/s fitted, coasted 0.25 m, triggered "making
+    room").  Drift within the clipped-centre error bound over the window is
+    not evidence of motion: velocity reads zero, with that bound as its
+    uncertainty, and the track stays where it was seen."""
+    cfg = WorldModelConfig()
+    wm = WorldModel(cfg)
+    t = 0.0
+    for k in range(18):  # 0.6 s; centre drifts 0.30 m (within the 0.45 m bound)
+        wm.update([_obs(t, 7.3 - 0.5 * t, 3.9 - 0.15 * t, partial=True, seq=k)], t)
+        t += 1 / 30
+    tr, = wm.robots(t)
+    assert tr.velocity_valid
+    assert math.hypot(tr.vx, tr.vy) < 0.05, (tr.vx, tr.vy)
+    bound = cfg.partial_consistency_m / cfg.velocity_window_s
+    assert tr.velocity_sigma >= bound - 1e-9
+    x0, y0 = tr.predict(t, cfg.max_prediction_horizon_s)
+    assert math.hypot(x0 - tr.x, y0 - tr.y) < 1e-6
+
+
+def test_clipped_only_robot_moving_faster_than_clip_drift_keeps_its_velocity():
+    """The rule above must not hide a robot that really drives in from the
+    image edge faster than clipping alone can explain."""
+    wm = WorldModel(WorldModelConfig())
+    t = 0.0
+    for k in range(18):
+        wm.update([_obs(t, 7.0, 2.0 + 1.2 * t, partial=True, seq=k)], t)
+        t += 1 / 30
+    tr, = wm.robots(t)
+    assert tr.velocity_valid and abs(tr.vy - 1.2) < 0.3
+
+
+def test_one_full_view_in_the_window_restores_the_fitted_velocity():
+    """Only an all-clipped window is discounted."""
+    wm = WorldModel(WorldModelConfig())
+    t = 0.0
+    for k in range(18):
+        full = k % 6 == 0
+        wm.update([_obs(t, 7.0, 2.0 + 0.5 * t, partial=not full, seq=k)], t)
+        t += 1 / 30
+    tr, = wm.robots(t)
+    assert tr.velocity_valid and abs(tr.vy - 0.5) < 0.25, tr.vy
+
+
+def test_insignificant_velocity_of_a_young_track_reads_zero():
+    """close_parked_turn's first unclipped views while we spin: the centre
+    wobbles 9 cm in 0.17 s, a 1.5-sigma "0.54 m/s".  Below
+    velocity_zero_below_sigma the robot is reported as not moving (the
+    velocity sigma stays, so the prediction region still grows)."""
+    pts = [(0.0667, 7.385, 3.801), (0.1, 7.378, 3.786), (0.1333, 7.361, 3.776),
+           (0.2, 7.34, 3.747), (0.2333, 7.322, 3.739)]
+    on, off = WorldModelConfig(), WorldModelConfig()
+    off.velocity_zero_below_sigma = 0.0
+    out = {}
+    for name, cfg in (("on", on), ("off", off)):
+        wm = WorldModel(cfg)
+        for k, (t, x, y) in enumerate(pts):
+            wm.update([_obs(t, x, y, seq=k)], t)
+        out[name], = wm.robots(pts[-1][0])
+    assert math.hypot(out["off"].vx, out["off"].vy) > 0.3  # the old behaviour
+    assert out["on"].velocity_valid
+    assert math.hypot(out["on"].vx, out["on"].vy) == 0.0
+    assert math.isfinite(out["on"].velocity_sigma) and out["on"].velocity_sigma > 0.2

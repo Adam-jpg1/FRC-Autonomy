@@ -691,6 +691,16 @@ class WorldModelConfig:
     #: a velocity change is accepted.  Higher = fewer false maneuvers on a
     #: steady robot, later reaction to a real one.
     maneuver_threshold: float = 16.0
+    #: A robot's fitted speed below this many velocity sigmas is reported
+    #: as zero (velocity still valid, sigma kept, so the prediction region
+    #: still grows with the uncertainty).  A young track's few samples, or a
+    #: centre that wobbles while WE turn, otherwise produce a confident
+    #: false velocity that is coasted and acted on (close_parked_turn:
+    #: 0.54 m/s from a parked robot, 1.5 sigma).  0 disables.  2 (offline
+    #: bench, simulation): parked false motion 56 -> 21 frames in 20 noisy
+    #: runs, start-from-rest detection unchanged (0.17 s), a steady 0.3 m/s
+    #: robot zeroed in 1% of cycles (9% at 3).  TUNE with real detector noise.
+    velocity_zero_below_sigma: float = 2.0
 
     # -- Aging -------------------------------------------------------------
     #: An observation must be seen this many times before it is reported.

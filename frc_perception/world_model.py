@@ -34,7 +34,7 @@ import itertools
 import logging
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _replace
 from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .alliance import is_obstacle, kind_for_class, role_for_hint
@@ -893,6 +893,26 @@ class WorldModel:
             return
         if fit.valid:
             state.last_valid_fit = observation.timestamp
+        clipped_only = (track.kind == "robot" and fit.valid and state.samples
+                        and (state.last_full is None or state.last_full < state.samples[0][0]))
+        if clipped_only:
+            # Every sample in the window is a clipped box.  A clipped centre
+            # slides as the robot crosses the image edge (or WE turn), by up
+            # to partial_consistency_m; motion within that over the window is
+            # indistinguishable from the slide.  Report no motion, with the
+            # slide as the velocity uncertainty, rather than a fabricated
+            # velocity (live parked fixture: -0.38 m/s from a parked robot
+            # while we turned, then "making room").  Faster motion is real.
+            bound = cfg.partial_consistency_m / max(cfg.velocity_window_s, 1e-6)
+            if math.hypot(fit.vx, fit.vy) < bound:
+                fit = _replace(fit, vx=0.0, vy=0.0, maneuver=False, residual_var=None,
+                                   sigma_v=max(fit.sigma_v, bound))
+            else:
+                fit = _replace(fit, residual_var=None)
+        z = cfg.velocity_zero_below_sigma
+        if (z > 0 and fit.valid and track.kind == "robot" and math.isfinite(fit.sigma_v)
+                and math.hypot(fit.vx, fit.vy) < z * fit.sigma_v):
+            fit = _replace(fit, vx=0.0, vy=0.0, maneuver=False)
         track.vx, track.vy, track.velocity_valid = fit.vx, fit.vy, fit.valid
         self._update_turn_rate(state, observation.timestamp, fit.valid and not fit.maneuver)
         track.velocity_span_s, track.maneuver = fit.span_s, fit.maneuver
