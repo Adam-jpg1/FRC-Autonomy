@@ -126,6 +126,7 @@
       <label><input type="checkbox" data-layer="rejected"> Rejected candidates</label>
       <label><input type="checkbox" data-layer="scores"> Score terms</label>
       <label><input type="checkbox" data-layer="inflation"> Planner inflation &amp; predictions</label>
+      <label><input type="checkbox" data-layer="uncertainty"> Robot prediction uncertainty (now, +0.5 s, +1 s; sent to roboRIO)</label>
       <label><input type="checkbox" data-layer="coverage"> Camera coverage outline</label>
       <label><input type="checkbox" data-layer="why"> Why are we still stopped? (overlay)</label>
       <label><input type="checkbox" data-layer="poses"> Pose outlines: corrected · odometry-only · SIM truth</label>
@@ -847,6 +848,7 @@ function render(canvasOnly=false) {
   drawRoute(P, s);
   physicsRoutes(P,s,i);
   if (S.layers.inflation || motionOf(s).stop_reason === "no_route") drawInflation(P, s);
+  if (S.layers.uncertainty) drawUncertainty(P, s, labels);
   const labels = [];
   drawCollection(P,s,pose,labels);
   drawCrossing(P, s, labels);
@@ -1028,6 +1030,21 @@ function drawInflation(P, s) {
     const pred = o.kind === "predicted";
     fillPoly(groundPoly(P, circlePts(o.x, o.y, o.radius_m + own + margin, 30)), pred ? null : "rgba(192,57,43,.05)",
              pred ? "rgba(120,128,140,.6)" : "rgba(192,57,43,.5)", 1, [4, 4]);
+  }
+}
+/** Jetson/RobotTracks view of each robot: occupancy radius plus prediction
+ *  uncertainty at now, +0.5 s and +1 s, exactly as recorded for this cycle.
+ *  Held = out of view past the time expiry, kept until seen empty. */
+function drawUncertainty(P, s, labels) {
+  for (const t of s.tracks || []) {
+    if (t.kind !== "robot" || !t.uncertainty) continue;
+    const body = t.radius_m || 0;
+    t.uncertainty.forEach(([h, x, y, r], i) => {
+      fillPoly(groundPoly(P, circlePts(x, y, body + r, 28)), null,
+               ["rgba(70,90,120,.75)", "rgba(70,90,120,.5)", "rgba(70,90,120,.3)"][i] || "rgba(70,90,120,.3)", 1.2, i ? [3, 4] : []);
+    });
+    const sc = P.pt(t.x, t.y);
+    if (sc && t.held) labels.push({ x: sc.x, y: sc.y - 18, text: `#${t.id} held (unseen ${t.age_s.toFixed(1)} s)`, color: "#7a5a00", force: true, prio: 2 });
   }
 }
 function drawCandidates(P, s, labels) {

@@ -1152,9 +1152,24 @@ class PerceptionApp:
                 "age_s": now - frame.timestamp,
             })
         tracks = []
+        from .prediction import predict as _predict
+
+        expire_robot = self.cfg.world_model.expire_timeout_robot_s
         for track in self.world.all_tracks:
             px, py = track.predict(now, self.cfg.world_model.max_prediction_horizon_s)
+            extra = {}
+            if track.kind == "robot":
+                # The numbers published in Jetson/RobotTracks (prediction.py), so
+                # the inspector draws what the roboRIO's veto receives.
+                extra = {
+                    "radius_m": getattr(track, "radius_m", None),
+                    "held": track.staleness(now) > expire_robot,
+                    "uncertainty": [
+                        [h, *(lambda q: (q.x, q.y, q.radius_m))(_predict(track, now + h, self.cfg.prediction))]
+                        for h in (0.0, 0.5, 1.0)],
+                }
             tracks.append({
+                **extra,
                 "id": track.track_id, "kind": track.kind, "class": track.class_name,
                 "role": track.role.value, "alliance": track.alliance,
                 "x": track.x, "y": track.y,

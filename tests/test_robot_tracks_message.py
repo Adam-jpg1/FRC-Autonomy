@@ -77,3 +77,33 @@ def test_app_rows_use_track_age_and_prediction_sigma():
     # Position is the LAST OBSERVED centre; the reader extrapolates with age.
     assert r.x == 4.0
     assert abs(r.sigma_m - prediction_radius(0.25, 0.3, cfg.prediction)) < 1e-9
+
+
+def test_decision_snapshot_records_what_the_roborio_receives(tmp_path):
+    """Inspector layer: robot uncertainty and held state, per cycle."""
+    from frc_perception.app import PerceptionApp
+    from frc_perception.config import CameraConfig, NetworkTablesConfig
+    from frc_perception.prediction import predict
+    from frc_perception.sim import ScriptedNT
+    from frc_perception.types import DesiredMotion, FieldObservation, LocalizationSource, ObjectRole, PoseEstimate
+
+    cfg = AppConfig(networktables=NetworkTablesConfig(server_override="127.0.0.1"))
+    cfg.cameras = [CameraConfig(name="cam0", enabled=False)]
+    cfg.logging.decision_log_enabled = False
+    cfg.field_data.field_geometry_path = str(tmp_path / "none.json")
+    app = PerceptionApp(cfg, nt=ScriptedNT())
+    t = 0.0
+    while t < 1.0:
+        app.world.update([FieldObservation("cam0", t, "robot", ObjectRole.UNKNOWN, 0.9, 7.3, 3.8, 2.0,
+                                           extent_radius_m=0.66)], t)
+        t += 1 / 30
+    later = t + cfg.world_model.expire_timeout_robot_s + 1.0
+    app.world.update([], later)
+    pose = PoseEstimate(Pose2d(5, 4, 0), True, LocalizationSource.EXTERNAL, later)
+    snap = app.snapshot({}, pose, DesiredMotion(), later)
+    robot, = [tr for tr in snap["tracks"] if tr["kind"] == "robot"]
+    assert robot["held"] is True
+    track, = app.world.collision_robots(later)
+    for h, x, y, r in robot["uncertainty"]:
+        q = predict(track, later + h, cfg.prediction)
+        assert (x, y, r) == (q.x, q.y, q.radius_m)
