@@ -459,6 +459,19 @@ to keep checking what it was written for.
   moved to a separate working copy, and later runs are unaffected.
 - The first dual-camera crowd run passed `--extra --rear`, which argparse
   rejects. It was rerun as `--extra=--rear` (crowd_fix_rear).
+- **Contaminated benches (12-16, 05:48–06:27).** Stopping a bench queue
+  left one perception process running. It kept publishing `Jetson/*` on
+  the simulator's NT server through every later trial, so each trial had
+  two publishers: heartbeats went backwards and the goal alternated between
+  the two processes' choices. Java restarted the motion stream from rest
+  every few cycles, and the rover crawled (crossing: 0 fuel in all 10
+  trials of two builds). All nine benches from that window
+  (`crowd_noxclose`, `crowd_close`, `parked_close`, `cross_close`,
+  `crowd_close2` and their Phase 3 twins) are withdrawn and rerun; their
+  earlier conclusions in section 6b are replaced. Two guards now prevent a
+  repeat: a trial whose heartbeat goes backwards is unqualified
+  (`scripts/sim/trial_clock.py`, `tests/test_phase3_measure.py`), and the
+  bench runner stops everything a job leaves behind before the next job.
 
 ## 10. Team patches
 
