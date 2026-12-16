@@ -700,7 +700,15 @@ class WorldModelConfig:
     #: bench, simulation): parked false motion 56 -> 21 frames in 20 noisy
     #: runs, start-from-rest detection unchanged (0.17 s), a steady 0.3 m/s
     #: robot zeroed in 1% of cycles (9% at 3).  TUNE with real detector noise.
-    velocity_zero_below_sigma: float = 2.0
+    #: OFF (0) by default: live crowd, 2 x 10 seeds (simulation), contact
+    #: time 9.2 s -> 57.6 s, 2 -> 7 of 20 trials over 1 s of contact
+    #: (permutation p = 0.047) with this rule and the clipped-only rule on.
+    #: Slow movers read as parked lose their predicted sweep.  Not promoted.
+    velocity_zero_below_sigma: float = 0.0
+    #: A velocity window holding only clipped boxes: motion within the
+    #: clipped-centre bound (partial_consistency_m over velocity_window_s)
+    #: reads zero.  Off by default for the same crowd result.
+    clipped_drift_is_not_motion: bool = False
 
     # -- Aging -------------------------------------------------------------
     #: An observation must be seen this many times before it is reported.

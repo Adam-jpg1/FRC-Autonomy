@@ -64,51 +64,154 @@ space beside the front bumper corners has never been seen from rest). In an
 8 s trial that dominates; Phase 3 uses 12–30 s trials and reports the start
 period separately.
 
-## 3. Root causes found so far
+## 3. Findings and changes
 
-### 3.1 Crowd stall: predicted occupancy over our own position (fixed, d9c95c7)
+Each item below was reproduced in a trace before it was changed, and each
+change has a focused test that failed first. All live numbers are from the
+Java/MapleSim closed loop, 10 seeds per bench, motion-reference arm,
+footprint robot centres.
 
-In the five-robot crowd the rover spent about 95% of the time holding or
-"making room". In crowd seed 1 (Phase 2, 30 s) the planner rejected 3291
-candidates as `start_in_collision` and almost nothing else. The logged
-frame: robot #2 last seen 1.03 s earlier, 1.30 m away, closing at
-0.36 m/s. The planner brought it to the present (0.90 m) and swept it 0.75 s
-ahead as solid circles, so our own centre was 0.29 m from the inflated
-obstacle edge, under the 0.30 m deep-overlap limit.
+### 3.1 Crowd stall from predicted occupancy over our own position
 
-The deep-overlap refusal exists for a real collision or a sensor error. It
-is now judged on `physical_obstacles()` (robots where they were actually
-seen: no growth, no lead, no sweep). A predicted or stale circle over our
-start is escaped by the existing A* rule (clearance must strictly increase
-on every step until free). A real overlap is still refused
-(`tests/test_start_escape.py`).
+Fixed before this phase started and shipped in Phase 2 (`7afbb29`, then
+`da8e49a`); see Phase 2 report section 6. Listed here only because the
+earlier draft of this report described it.
 
-One existing test (`test_unseen_guard.py::test_a_look_that_ends_without_a_detection_still_counts_for_that_place`)
-reached its stop-and-look through this refusal. With the fix the rover does
-not need to look there: it keeps 1.25 m from the lost robot's last position
-(old code: 1.18 m) and gets further toward its goal. The test's invariant,
-never a second look for the same place, is kept (at most one look). The
-look-by-place memory itself now needs a scenario that reaches a look
-without a planner refusal.
+### 3.2 Parked fixture: search routes slid along the robot (`9894569`)
 
-Live verification: queued (`crowd_start`, `cross_start`, `parked_start`).
+Phase 2's final build failed the parked fixture's own stay-put check in
+10/10 trials (Phase 2 report section 6b). The rover starts inside the
+parked robot's safety margin; with the escape rule "clearance must not get
+worse", search routes slid around the robot face, gaining a hair per grid
+step, to 0.024 m. A decisive escape for every plan broke a lost-robot
+approach (`tests/test_unseen_guard.py`), so the ratio is now per plan:
+search points use `search_escape_min_outward_ratio = 0.5`, fuel and goal
+routes keep 0 (`tests/test_escape_outward.py`).
 
-### 3.2 Moving search drives backwards into unseen space (opt-in fix)
+| parked, 10 seeds | stay-put check passed | contacts | worst clearance | moved p50 |
+|---|---|---|---|---|
+| da8e49a (Phase 2 final) | 0/10 | 0 | 0.024 m | (moved in all) |
+| 9894569 | 8/10 | 0 | 0.265 m | 0.03 m |
+| 3854590 (+ 3.3) | 8/10 | 0 | 0.243 m | 0.10 m |
 
-In wide seed 75 (Phase 2) the worst capped stretch was "searching while
-moving": the rover spun continuously at 1 rad/s while translating, so its
-only camera faced away from the travel direction about half the time and
-the unseen-space cap held it at 0.35 m/s. `navigation.search_moving_mode =
-"scan"` sweeps the heading within ±25° of the travel direction instead
-(`tests/test_search_scan.py`). Default stays "spin" until a live comparison.
+Crossing looked worse in the first run (contacts we started 40 vs 17). A
+repeat of both builds shows that is run-to-run variation: the SAME
+da8e49a build gave 17 and then 36. Pooled over 20 trials each, the
+difference in contacts we started (+1.3 per trial) and in fuel (-0.45 per
+trial) has permutation p = 0.40 and 0.32. Kept.
 
-### 3.3 Sweep starts translate off the camera axis (open)
+| crossing, 2 x 10 seeds | fuel | contacts | we started | worst |
+|---|---|---|---|---|
+| da8e49a run 1 / run 2 | 48 / 47 | 214 / 229 | 17 / 36 | -0.063 / -0.135 m |
+| 9894569 run 1 / run 2 | 41 / 45 | 246 / 179 | 40 / 39 | -0.058 / -0.093 m |
 
-When a coverage pass starts, the rover translates toward it while its
-heading turns toward the pass heading, up to about 66° off the nose; the
-cap slows it. Open design question: lead the heading toward the travel
-direction during the transition, then turn to the pass heading.
+### 3.3 False velocity of a parked robot while we turn (`3854590`, now opt-in)
+
+Trace (offline `close_parked_turn`, then the live parked runs): the first
+unclipped centres of a parked robot wobbled 9 cm in 0.17 s while the rover
+turned. The tracker fitted 0.54 m/s at 1.5 sigma, clipped views then
+coasted the track along it, and the hold guard "made room" from a robot
+that never moved. Two rules:
+
+- `velocity_zero_below_sigma = 2.0`: a robot speed below 2 sigma reads
+  zero; the velocity sigma is kept, so the prediction region still grows.
+- A velocity window holding only clipped boxes: motion within the
+  clipped-centre bound (0.45 m over the 0.6 s window) reads zero.
+
+Offline tracking bench (5 seeds; simulation): close_parked_turn velocity
+error 0.50 -> 0.00 m/s, centre error 0.149 -> 0.064 m; brake 0.118 ->
+0.002 m/s; prediction p50 at 0.5 s 0.228 -> 0.216 m with 95% coverage
+kept; the other scenarios unchanged; brake/reversal correction time
+unchanged (67 ms). In 20 noisy runs a parked robot showed false motion
+(>0.3 m/s) in 56 -> 21 frames; a robot starting from rest is detected at
+0.75 m/s just as fast (0.17 s p50); a steady 0.3 m/s robot reads zero in
+1% of cycles (9% at 3 sigma, which is why 2 was chosen).
+
+Live crowd, 2 x 10 seeds each (simulation): with both rules on, contact
+time 57.6 s vs 9.2 s for 9894569, 7 vs 2 of 20 trials over 1 s of contact
+(permutation p = 0.047), contacts we started 71 / 59 vs 19 / 35; fuel
+166 / 212 vs 146 / 180. A safety regression, so both rules are OFF by
+default (`velocity_zero_below_sigma = 0`, `clipped_drift_is_not_motion =
+False`; sim arm `FRC_SIM_ZEROV`) and not promoted. Likely mechanism, not
+yet traced per contact: slow movers read as parked lose their predicted
+sweep and the crossing check's moving-robot handling.
+
+Live parked (table above): still 8/10. The two remaining failures (seeds
+3 and 8) are a different mechanism: the parked robot's UNCLIPPED centre
+drifts 0.36 m sideways in 0.5 s at about 1.3 m range while the rover turns
+only 4 degrees, a significant 0.8 m/s that the zero test correctly does not
+suppress. That is a close-range measurement error (box geometry at the
+image edge or bottom), not a fit artefact. The decision log does not keep
+per-detection boxes, so it is recorded as the open cause; the next step is
+logging the box and the projected centre per detection in the parked
+fixture.
+
+### 3.4 Crowd: what blocks the goals (evaluation only)
+
+Crowd bench on 9894569: no target selected in most cycles; the dominant
+rejection is `goal_blocked` (no clear cell within the goal tolerance of the
+fuel). The covering obstacle is mostly a stale or predicted robot circle
+(median 3.0 s since the robot was last seen). Joined against simulation
+truth (evaluation only, `blocked_truth.py`): a real robot was within the
+required clearance of the blocked fuel in 66% of the stale/predicted-only
+blocks and 80% of the observed ones. Most blocks are therefore correct;
+relaxing the clearance would buy fuel with contacts. The change is in the
+response instead (3.5).
+
+### 3.5 Staging near blocked fuel (`57540ab`, off by default)
+
+`navigation.stage_near_blocked_fuel_m` (sim arm `FRC_SIM_STAGE`): when the
+best fuel is goal_blocked, drive to the planner's nearest clear cell within
+that distance of it, facing it, instead of holding; only when that gets at
+least `stage_min_progress_m` closer (`tests/test_staging.py`). Same planner
+clearance, follower and limits.
+
+First live crowd run (10 seeds) had the 3.3 rules on as well: 206 fuel but
+45.1 s of contact; confounded and not promotable. Rerun with staging alone:
+pending (`crowd_stage2`).
+
+### 3.6 Crowd pinch: reversing into space a robot entered after we looked
+
+Crowd seed 3 at 3854590 had 67 "contacts we started". Trace (simulation
+truth for evaluation, decision log for what the Jetson knew):
+
+- 8.6-8.9 s: "Continuing sweep" travels at +158 to +164 degrees from the
+  heading (backwards) at 1.3-1.7 m/s. The visibility cap allowed it: 1.10 m
+  "observed ahead of travel", evidence from earlier, while the rover faced
+  that way.
+- Robot 0 was beside that space, never tracked (the nearest track was
+  2-4 m away), and drove into it at about 1.1 m/s. Contact at 8.88 s.
+- 9.5 s: a new reference accelerated again while in contact; from 9.57 s
+  the Jetson holds, the Java ramp brakes from -1.8 m/s at its 4.5 m/s^2.
+- 9.8-13 s: pinned between robots 0 and 2, clearance flickering around
+  0.00 m while the command is zero. Each flicker counts as a new episode,
+  so one pinch scores dozens of "contacts we started".
+
+This is the documented limitation of the visibility memory
+(`VisibilityConfig.fresh_s`): space seen empty stays clear for 10 s, and a
+robot that MOVES into it afterwards is left to the tracker and the Java
+veto, neither of which had this robot. It is not caused by 3.3 (the robot
+had no track at all).
+
+Experiment, not committed: motion-aware evidence (hidden-robot centres may
+drive through earlier-observed space at an assumed speed). With one 70
+degree front camera it capped ALL reverse travel to the 0.35 m/s minimum,
+even immediately after driving through the space, at 1.0 and 1.5 m/s alike,
+and doubled the cap query cost (3.1 -> 6.4 ms, desktop). Under that
+worst case reversing is never provably safe with this camera layout. The
+remedies are a rear camera (Phase 4 hardware) or keeping travel within the
+camera's view (heading follows travel when the intake does not need to lead;
+the open item below). Metric note: contact episodes need debouncing before
+"we started" counts are compared; contact time is the more robust measure.
+
+### 3.7 Earlier opt-in changes (not yet live-compared)
+
+- Moving search "scan" instead of a full spin (`b5abed8`,
+  `search_moving_mode`), from Phase 2's wide seed 75.
+- Sweep starts translate up to 66 degrees off the camera axis; open design
+  question (lead the heading toward the travel direction first).
 
 ## 4. Results
 
-Pending: policy baseline (`b0_policies`), crowd/cross/parked with d9c95c7.
+Pending: crowd with and without staging; policy baseline (`b0_policies`)
+on the tuning seeds; held-out evaluation.

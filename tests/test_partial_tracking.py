@@ -115,7 +115,8 @@ def test_clipped_centre_drift_of_a_parked_robot_is_not_motion():
     room").  Drift within the clipped-centre error bound over the window is
     not evidence of motion: velocity reads zero, with that bound as its
     uncertainty, and the track stays where it was seen."""
-    cfg = WorldModelConfig()
+    cfg = WorldModelConfig(clipped_drift_is_not_motion=True)
+    assert not WorldModelConfig().clipped_drift_is_not_motion  # off: crowd contact regression
     wm = WorldModel(cfg)
     t = 0.0
     for k in range(18):  # 0.6 s; centre drifts 0.30 m (within the 0.45 m bound)
@@ -161,8 +162,8 @@ def test_insignificant_velocity_of_a_young_track_reads_zero():
     velocity sigma stays, so the prediction region still grows)."""
     pts = [(0.0667, 7.385, 3.801), (0.1, 7.378, 3.786), (0.1333, 7.361, 3.776),
            (0.2, 7.34, 3.747), (0.2333, 7.322, 3.739)]
-    on, off = WorldModelConfig(), WorldModelConfig()
-    off.velocity_zero_below_sigma = 0.0
+    on, off = WorldModelConfig(velocity_zero_below_sigma=2.0), WorldModelConfig()
+    assert off.velocity_zero_below_sigma == 0.0  # off by default: crowd contact regression
     out = {}
     for name, cfg in (("on", on), ("off", off)):
         wm = WorldModel(cfg)

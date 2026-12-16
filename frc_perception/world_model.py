@@ -893,7 +893,7 @@ class WorldModel:
             return
         if fit.valid:
             state.last_valid_fit = observation.timestamp
-        clipped_only = (track.kind == "robot" and fit.valid and state.samples
+        clipped_only = (cfg.clipped_drift_is_not_motion and track.kind == "robot" and fit.valid and state.samples
                         and (state.last_full is None or state.last_full < state.samples[0][0]))
         if clipped_only:
             # Every sample in the window is a clipped box.  A clipped centre

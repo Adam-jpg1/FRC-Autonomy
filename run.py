@@ -656,6 +656,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         search = os.environ.get("FRC_SIM_SEARCH")
         if search in ("scan", "spin"):
             cfg.navigation.search_moving_mode = search
+        # Phase 3 arm: FRC_SIM_ZEROV=<sigma> enables the zero-velocity test
+        # and the clipped-drift rule (both off by default).
+        zerov = os.environ.get("FRC_SIM_ZEROV")
+        if zerov:
+            cfg.world_model.velocity_zero_below_sigma = float(zerov)
+            cfg.world_model.clipped_drift_is_not_motion = True
         # Phase 3 arm: FRC_SIM_STAGE=<metres> enables staging near blocked fuel.
         stage = os.environ.get("FRC_SIM_STAGE")
         if stage:
