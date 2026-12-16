@@ -85,6 +85,7 @@ class GridPlanner:
         passable_terrain: frozenset = frozenset(),
         terrain_speed_mps: Optional[Dict[str, float]] = None,
         cruise_speed_mps: Optional[float] = None,
+        escape_min_outward_ratio: float = 0.0,
     ) -> None:
         if resolution_m <= 0:
             raise ValueError("resolution must be positive")
@@ -94,6 +95,10 @@ class GridPlanner:
         self.margin = float(safety_margin_m)
         self.wall_extra = float(wall_margin_extra_m)
         self.clock = clock
+        #: While escaping the inflated zone, each step must gain at least this
+        #: fraction of its length in clearance (0 = any strict gain; 0.5 = no
+        #: more than 60 deg from straight out).
+        self.escape_ratio = float(escape_min_outward_ratio)
         #: Terrain kinds this robot has a measured crossing limit for; every
         #: other terrain zone is treated as a wall.
         self.passable_terrain = frozenset(passable_terrain)
@@ -344,8 +349,12 @@ class GridPlanner:
                 if nidx in closed:
                     continue
                 if not flat_free[nidx]:
-                    # Escaping the inflated zone: only strictly outward.
-                    if here_free or flat_clear[nidx] <= here_clear:
+                    # Escaping the inflated zone: only outward, by at least
+                    # escape_ratio of the step (no sliding around a robot).
+                    # The start is not at a cell centre, so its first step
+                    # is too coarse to judge: any strict gain, as before.
+                    gain = 0.0 if idx == start_idx else self.escape_ratio * step
+                    if here_free or flat_clear[nidx] <= here_clear + gain - 1e-9:
                         continue
                 if di and dj:
                     # No corner cutting: both orthogonal neighbours must be
@@ -418,6 +427,7 @@ class GridPlanner:
             threshold = need
             if escaped and i == 0:
                 threshold = min(need, self.segment_clearance(raw[0], raw[1], obstacles))
+            outward = escaped and self.escape_ratio > 0 and endpoints is not None and endpoints[i] < need
             if endpoints is not None and endpoints[i] < threshold - 1e-9:
                 path.append(raw[best])
                 i = best
@@ -427,6 +437,12 @@ class GridPlanner:
                     continue
                 if cum is not None and self.segment_cost(raw[i], raw[j]) > cum[j] - cum[i] + 1e-6:
                     continue  # a straighter line that spends longer on slow terrain
+                if outward:
+                    # Still inside the margin: a shortcut must leave it as
+                    # decisively as the grid steps it replaces.
+                    target = min(endpoints[j], need)
+                    if target - endpoints[i] < self.escape_ratio * math.dist(raw[i], raw[j]) - 1e-6:
+                        continue
                 if self.segment_clearance(raw[i], raw[j], obstacles) >= threshold - 1e-9:
                     best = j
                     break

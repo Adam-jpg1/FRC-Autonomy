@@ -645,6 +645,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             for key in ("robot", "bumper_blue", "bumper_red"):
                 cfg.ranging.class_contact_height_m[key] = cfg.sim_camera.bumper_bottom_m
             cfg.ranging.robot_bumper_top_m = cfg.sim_camera.bumper_top_m
+        # Escape arm: FRC_SIM_ESCAPE_RATIO sets navigation.escape_min_outward_ratio.
+        ratio = os.environ.get("FRC_SIM_ESCAPE_RATIO")
+        if ratio:
+            cfg.navigation.escape_min_outward_ratio = float(ratio)
         # Phase 2C arms: FRC_SIM_VISIBILITY=0 disables the unseen-space cap.
         if os.environ.get("FRC_SIM_VISIBILITY") == "0":
             cfg.visibility.enabled = False

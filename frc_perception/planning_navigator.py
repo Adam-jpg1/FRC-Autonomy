@@ -132,6 +132,7 @@ class PlanningNavigator:
             geometry, cfg.grid_resolution_m, cfg.own_robot_radius_m, cfg.safety_margin_m,
             cfg.wall_margin_extra_m, clock=clock, passable_terrain=frozenset(self.terrain_limits),
             terrain_speed_mps=self.terrain_limits, cruise_speed_mps=cfg.max_speed_mps,
+            escape_min_outward_ratio=cfg.escape_min_outward_ratio,
         )
         self.last_terrain: Optional[Dict[str, Any]] = None
         #: Unseen-robot look in progress: {"track_id", "facing_since"}.

@@ -854,6 +854,15 @@ class NavigationConfig:
     #: The robot's free top speed (informational; caps are max_speed_mps).
     robot_top_speed_mps: Optional[float] = None
     safety_margin_m: float = 0.35
+    #: Escaping from inside a robot's margin, every planner step must gain
+    #: clearance of at least this fraction of its length (0.5: no more than
+    #: 60 deg from straight away).  0 = any strict gain, which let routes
+    #: slide around a parked robot almost tangentially (parked run seed 6:
+    #: 0.024 m corner clearance).  Tuning value, not a physical measurement.
+    #: Off by default: 0.5 changes when the unseen-robot guard releases
+    #: (tests/test_unseen_guard.py stop_look case moves closer to a lost
+    #: robot), so it is benchmarked as a sim arm (FRC_SIM_ESCAPE_RATIO) first.
+    escape_min_outward_ratio: float = 0.0
     #: A stationary search turn is not started while any robot's footprint
     #: circle is within own_robot_radius_m + its radius + this margin: a
     #: turning rectangle swings its corners outward into a robot alongside
