@@ -99,7 +99,7 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Summarize the queue as it completes (`scratchpad/p3/seedtab.py`,
+1. Summarize the queue as it completes (`scripts/sim/crowd_seeds.py`,
    crowd_summary.py, parked_summary.py, veto_classify.py); archive to
    docs/bench_metrics.
 2. Decide the Phase 2 crowd configuration; finish recordings, browser
