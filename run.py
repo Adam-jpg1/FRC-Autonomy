@@ -652,6 +652,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         # Phase 2C arms: FRC_SIM_VISIBILITY=0 disables the unseen-space cap.
         if os.environ.get("FRC_SIM_VISIBILITY") == "0":
             cfg.visibility.enabled = False
+        # Phase 3 arm: FRC_SIM_SEARCH=scan|spin selects the moving-search mode.
+        search = os.environ.get("FRC_SIM_SEARCH")
+        if search in ("scan", "spin"):
+            cfg.navigation.search_moving_mode = search
         # Synthetic robots are solid bodies this tall; the sim detector labels
         # them whenever their bumper band is in frame.
         cfg.visibility.obstacle_height_m = cfg.sim_camera.bumper_top_m
