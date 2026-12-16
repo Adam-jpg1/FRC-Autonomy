@@ -79,3 +79,39 @@ def test_moving_robot_still_expires_on_time():
     t += cfg.expire_timeout_robot_s + 0.5
     wm.update([], t)
     assert wm.collision_robots(t) == []
+
+
+def test_parked_robot_with_noisy_velocity_estimate_is_still_held():
+    """parked_v4 seed 3: a parked robot's fitted velocity read 0.29 m/s from
+    measurement noise, above view_clear_moving_mps, and it expired at 4 s."""
+    cfg = WorldModelConfig()
+    assert cfg.hold_parked_max_speed_mps >= 0.3
+    wm = WorldModel(cfg)
+    t = 0.0
+    while t < 1.0:  # apparent drift of 0.3 m/s
+        wm.update([_obs(t, 7.3 - 0.25 * t, 3.8 - 0.15 * t)], t)
+        t += 1 / 30
+    r, = wm.collision_robots(t)
+    assert r.velocity_valid and 0.2 < math.hypot(r.vx, r.vy) <= cfg.hold_parked_max_speed_mps
+    t += cfg.expire_timeout_robot_s + 3.0
+    wm.update([], t)
+    assert [x.track_id for x in wm.collision_robots(t)] == [r.track_id]
+
+
+def test_robot_partly_outside_the_view_is_not_cleared_as_seen_empty():
+    """parked_v4 seed 5: the parked robot's centre was 22 deg off-axis in a
+    70 deg view, but its 0.43 m half-width put the bumper past the image edge;
+    clipped boxes gave no detection and the centre-only "seen empty" test
+    deleted the track.  Only a footprint fully inside the view (with margin)
+    is evidence that it left."""
+    cfg = WorldModelConfig()
+    wm = WorldModel(cfg)
+    t = _seen_parked(wm, 7.26, 3.86)
+    t += 1.0
+    wm.update([], t)
+    cam = (6.0, 3.6, 0.584, math.radians(70))  # centre bearing -21.8 deg relative
+    assert wm.clear_seen_empty([cam], t) == []
+    assert wm.collision_robots(t)
+    # Turned to face it squarely: now its absence is real evidence.
+    facing = (6.0, 3.6, math.atan2(0.26, 1.26), math.radians(70))
+    assert wm.clear_seen_empty([facing], t) != []

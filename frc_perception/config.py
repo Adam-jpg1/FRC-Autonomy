@@ -700,6 +700,12 @@ class WorldModelConfig:
     #: route through a parked robot at 1.7 m/s.  0 disables.  TUNE on footage
     #: (how long robots really stay parked; ghost obstacles block routes).
     hold_parked_robot_s: float = 30.0
+    #: "Parked" for the hold above: fitted speed at most this (m/s).  Wider
+    #: than view_clear_moving_mps because a parked robot's fitted velocity is
+    #: noisy (parked_v4 seed 3 read 0.29 m/s and expired).  A held track is
+    #: extrapolated at most max_prediction_horizon_s, so a slow robot is kept
+    #: near where it was last heading.  TUNE with the real detector's noise.
+    hold_parked_max_speed_mps: float = 0.5
     #: "Seen empty": a ROBOT track whose predicted position is clearly inside
     #: a camera's view (bearing at least ``view_clear_edge_margin_deg`` inside
     #: the edge, range below ``view_clear_range_m``) and that camera produced
@@ -712,6 +718,14 @@ class WorldModelConfig:
     #: DEFAULT: measure the detection range of a bumper with your camera.
     view_clear_range_m: float = 5.0
     view_clear_edge_margin_deg: float = 5.0
+    #: "Seen empty" needs the robot's whole visible width inside the view
+    #: (bearing of its centre plus its angular half-width plus the edge
+    #: margin), not just its centre: a robot half past the image edge gives
+    #: clipped boxes that may not range (parked_v4 seed 5).  Physical half
+    #: width of a robot frame with bumpers, not the occupancy radius (which
+    #: includes position uncertainty).  0.43 m = the simulated robots' half
+    #: side.  MUST INPUT for a season's typical robot size.
+    view_clear_robot_half_width_m: float = 0.43
     #: A track moving faster than this (m/s) is not cleared "seen empty" once
     #: it has been unseen longer than ``max_prediction_horizon_s``: past the
     #: horizon its predicted position no longer follows it.

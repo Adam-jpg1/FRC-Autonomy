@@ -553,7 +553,7 @@ class WorldModel:
         fresh_limit, expire_limit = self._timeouts(track.role)
         if (track.kind == "robot" and self.cfg.hold_parked_robot_s > expire_limit
                 and track.velocity_valid and track.hit_count >= self.cfg.min_hits_to_confirm
-                and math.hypot(track.vx, track.vy) <= self.cfg.view_clear_moving_mps):
+                and math.hypot(track.vx, track.vy) <= self.cfg.hold_parked_max_speed_mps):
             expire_limit = self.cfg.hold_parked_robot_s
         if staleness <= fresh_limit:
             return TrackFreshness.RECENT
@@ -953,7 +953,8 @@ class WorldModel:
                 rng = math.hypot(px - cx, py - cy)
                 bearing = abs(math.atan2(math.sin(math.atan2(py - cy, px - cx) - heading),
                                          math.cos(math.atan2(py - cy, px - cx) - heading)))
-                if 0.5 <= rng <= cfg.view_clear_range_m and bearing <= hfov / 2.0 - margin:
+                half = math.asin(min(1.0, cfg.view_clear_robot_half_width_m / rng)) if rng > 0 else math.pi
+                if 0.5 <= rng <= cfg.view_clear_range_m and bearing + half <= hfov / 2.0 - margin:
                     if occluded is not None and occluded(cx, cy, px, py, track_id):
                         continue
                     del self._states[track_id]

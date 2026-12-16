@@ -1,0 +1,405 @@
+From a24efa3e221521abbc009697cfdfcae876cf44ac Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Wed, 16 Dec 2026 00:07:03 +0000
+Subject: [PATCH] Add versioned Jetson robot tracks with a time-indexed
+ collision veto
+
+Jetson/RobotTracks carries id, centre, velocity, radius, age and prediction
+uncertainty per robot, stamped with the heartbeat. The drivetrain veto
+predicts each robot forward and stops only when continuing would cause or
+hasten contact compared with braking now. Without a coherent RobotTracks
+packet the legacy Jetson/Robots veto applies unchanged.
+---
+ .../robot/commands/autopilot/JetsonDrive.java |  21 +++
+ .../robot/commands/autopilot/RobotTracks.java | 141 ++++++++++++++++++
+ .../java/frc/robot/constants/Constants.java   |  11 ++
+ .../subsystems/CommandSwerveDrivetrain.java   |  17 ++-
+ .../commands/autopilot/RobotTracksTest.java   | 116 ++++++++++++++
+ 5 files changed, 305 insertions(+), 1 deletion(-)
+ create mode 100644 src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+ create mode 100644 src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index b90119e..4047090 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -42,6 +42,12 @@ public final class JetsonDrive {
+     private final BooleanSubscriber goalValid;
+     private final IntegerSubscriber heartbeat;
+     private final DoubleArraySubscriber robots;
++    private final DoubleArraySubscriber robotTracks;
++    /** Swept veto with robot velocities; simulation can select the legacy one with FRC_SIM_OBSTACLES=legacy. */
++    private final boolean useTracks = Constants.Jetson.USE_ROBOT_TRACKS
++        && !(edu.wpi.first.wpilibj.RobotBase.isSimulation() && "legacy".equals(System.getenv("FRC_SIM_OBSTACLES")));
++    private RobotTracks acceptedTracks;
++    private String tracksRejection = "";
+     private final DoubleSubscriber speedLimit;
+     private long acceptedBeat;
+     private final boolean continuity = edu.wpi.first.wpilibj.RobotBase.isSimulation()
+@@ -87,6 +93,7 @@ public final class JetsonDrive {
+         heartbeat = nt.getIntegerTopic(Constants.Jetson.HEARTBEAT_TOPIC).subscribe(0, fast);
+         speedLimit = nt.getDoubleTopic("/Jetson/SpeedLimit").subscribe(Double.NaN, fast, PubSubOption.keepDuplicates(true));
+         robots = nt.getDoubleArrayTopic(Constants.Jetson.ROBOTS_TOPIC).subscribe(new double[0], fast, PubSubOption.keepDuplicates(true));
++        robotTracks = nt.getDoubleArrayTopic(Constants.Jetson.ROBOT_TRACKS_TOPIC).subscribe(new double[0], fast, PubSubOption.keepDuplicates(true));
+         motionTopic = motion
+             ? nt.getDoubleArrayTopic(Constants.Jetson.MOTION_TOPIC).subscribe(new double[0], fast, PubSubOption.keepDuplicates(true))
+             : null;
+@@ -120,6 +127,19 @@ public final class JetsonDrive {
+         acceptedAt = NetworkTablesJNI.now();
+         publishedAt = beat.timestamp;
+         acceptedRobots = obstacles.value;
++        // Tracks are used only when stamped with this heartbeat and well formed; otherwise the
++        // legacy [x, y, r] veto (validated above) applies. Never both, never neither.
++        RobotTracks tracks = null;
++        if (useTracks) {
++            var tr = robotTracks.getAtomic();
++            tracksRejection = tr.timestamp == 0 ? "absent"
++                : tr.timestamp != beat.timestamp ? "stamp" : RobotTracks.rejection(tr.value);
++            tracks = tracksRejection == null ? RobotTracks.parse(tr.value) : null;
++            if (edu.wpi.first.wpilibj.RobotBase.isSimulation()) {
++                SmartDashboard.putString("JetsonDrive/TracksRejected", tracksRejection == null ? "" : tracksRejection);
++            }
++        }
++        acceptedTracks = ok ? tracks : null;
+         if (ok && edu.wpi.first.wpilibj.RobotBase.isSimulation()) {
+             SmartDashboard.putNumber("JetsonDrive/DecisionAgeMs", (now - beat.timestamp) / 1000.0);
+         }
+@@ -266,6 +286,7 @@ public final class JetsonDrive {
+         @Override
+         public void execute() {
+             drivetrain.setJetsonSpeedLimit(acceptedLimit, acceptedRobots);
++            drivetrain.setJetsonTracks(acceptedTracks, publishedAt);
+             if (feedObstacles) {
+                 double[] r = acceptedRobots;
+                 if (!Arrays.equals(r, lastRobots)) {
+diff --git a/src/main/java/frc/robot/commands/autopilot/RobotTracks.java b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+new file mode 100644
+index 0000000..edb87d5
+--- /dev/null
++++ b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+@@ -0,0 +1,141 @@
++package frc.robot.commands.autopilot;
++
++import edu.wpi.first.math.geometry.Pose2d;
++import frc.robot.constants.Constants;
++
++/**
++ * Versioned robot obstacles from the Jetson ({@code /Jetson/RobotTracks}), published with the same
++ * NT timestamp as {@code /Jetson/Heartbeat}. Blue-origin field frame, SI units:
++ * <pre>
++ *  [0] version (1)   [1] stride (9)   [2] count
++ *  then count rows of
++ *  id, x, y, vx, vy, radius, age_s, sigma_m, flags
++ * </pre>
++ * x, y is the centre at the last observation; age_s is the time from that observation to the
++ * Jetson's publication; sigma_m is the prediction uncertainty at that age (not the robot size);
++ * flags bit 0 = velocity valid, bit 1 = partial (clipped) view. Other flag bits are rejected.
++ *
++ * <p>The local veto ({@link #blocked}) predicts each robot forward in time and checks it against
++ * our own stopping motion, so a robot crossing ahead or driving toward us is seen before it is in
++ * our straight-line path, and a robot that will be gone by the time we get there is not.
++ */
++public final class RobotTracks {
++    public static final int VERSION = 1;
++    public static final int STRIDE = 9;
++    public static final int VELOCITY_VALID = 1;
++    public static final int PARTIAL = 2;
++
++    private final double[] v;
++    public final int count;
++
++    private RobotTracks(double[] v) {
++        this.v = v;
++        this.count = (int) v[2];
++    }
++
++    /** Reason a packet was rejected, or null when it is acceptable. */
++    public static String rejection(double[] v) {
++        if (v == null || v.length < 3) return "length";
++        for (double d : v) {
++            if (!Double.isFinite(d)) return "non_finite";
++        }
++        if (v[0] != VERSION) return "version";
++        if (v[1] != STRIDE) return "stride";
++        if (v[2] < 0 || v[2] != Math.floor(v[2]) || v.length != 3 + (int) v[2] * STRIDE) return "length";
++        for (int i = 3; i < v.length; i += STRIDE) {
++            if (!(v[i + 5] > 0) || v[i + 6] < 0 || v[i + 7] < 0) return "row";
++            double flags = v[i + 8];
++            if (flags != Math.floor(flags) || flags < 0 || flags > (VELOCITY_VALID | PARTIAL)) return "flags";
++        }
++        return null;
++    }
++
++    /** The parsed packet, or null when {@link #rejection} is non-null. */
++    public static RobotTracks parse(double[] v) {
++        return rejection(v) == null ? new RobotTracks(v.clone()) : null;
++    }
++
++    public double x(int i) { return v[3 + i * STRIDE + 1]; }
++    public double y(int i) { return v[3 + i * STRIDE + 2]; }
++    public double vx(int i) { return velocityValid(i) ? v[3 + i * STRIDE + 3] : 0; }
++    public double vy(int i) { return velocityValid(i) ? v[3 + i * STRIDE + 4] : 0; }
++    public double radius(int i) { return v[3 + i * STRIDE + 5]; }
++    public double ageS(int i) { return v[3 + i * STRIDE + 6]; }
++    public double sigma(int i) { return v[3 + i * STRIDE + 7]; }
++    public boolean velocityValid(int i) { return (((long) v[3 + i * STRIDE + 8]) & VELOCITY_VALID) != 0; }
++
++    /** The legacy {@code [x, y, r, ...]} form (for PathPlanner's dynamic obstacles). */
++    public double[] flat() {
++        double[] out = new double[3 * count];
++        for (int i = 0; i < count; i++) {
++            out[3 * i] = x(i);
++            out[3 * i + 1] = y(i);
++            out[3 * i + 2] = radius(i);
++        }
++        return out;
++    }
++
++    /** Distance travelled after {@code t} s at {@code speed}: react, then brake to rest. */
++    static double travel(double speed, double t, double reactS, double brake) {
++        if (t <= reactS) return speed * t;
++        double tb = Math.min(t - reactS, speed / brake);
++        return speed * reactS + speed * tb - 0.5 * brake * tb * tb;
++    }
++
++    /** Distance travelled after {@code t} s when braking starts now. */
++    static double brakingNow(double speed, double t, double brake) {
++        double tb = Math.min(t, speed / brake);
++        return speed * tb - 0.5 * brake * tb * tb;
++    }
++
++    /**
++     * True when driving along the field-frame unit vector (ux, uy) at {@code speed} would bring our
++     * footprint into a predicted robot's footprint before we could stop, AND braking now would
++     * keep more clearance. A robot that will hit us whether or not we brake (one driving into us
++     * from behind) is not a reason to stop: the Jetson's planner has to move us out of the way.
++     *
++     * @param messageAgeS time since the Jetson published the packet (receiver clock)
++     */
++    public static boolean blocked(Pose2d pose, double ux, double uy, double speed, RobotTracks tracks,
++                                  double messageAgeS) {
++        if (tracks == null || tracks.count == 0 || !(speed > 0)) return false;
++        double react = Constants.Jetson.OBSTACLE_REACTION_S;
++        double brake = Constants.Jetson.OBSTACLE_BRAKE_MPS2;
++        double horizon = react + speed / brake;
++        double step = Constants.Jetson.OBSTACLE_STEP_S;
++        double own = Constants.Jetson.OWN_RADIUS_M + Constants.Jetson.OBSTACLE_MARGIN_M;
++        for (int i = 0; i < tracks.count; i++) {
++            double age0 = tracks.ageS(i) + Math.max(0, messageAgeS);
++            double hitGo = Double.POSITIVE_INFINITY;
++            double hitStop = Double.POSITIVE_INFINITY;
++            double firstGo = 0, firstStop = 0;
++            int k = 0;
++            for (double t = 0; t <= horizon + 1e-9; t += step, k++) {
++                double tau = Math.min(age0 + t, Constants.Jetson.OBSTACLE_MAX_PREDICTION_S);
++                // Prediction uncertainty grows from the published sigma with unmodelled acceleration.
++                double a = Math.min(tracks.ageS(i), tau);
++                double grow = 0.5 * Constants.Jetson.OBSTACLE_ACCEL_MPS2 * (tau * tau - a * a);
++                double reach = own + tracks.radius(i) + tracks.sigma(i) + Math.max(0, grow);
++                double ox = tracks.x(i) + tracks.vx(i) * tau - pose.getX();
++                double oy = tracks.y(i) + tracks.vy(i) * tau - pose.getY();
++                double go = travel(speed, t, react, brake);
++                double stop = brakingNow(speed, t, brake);
++                double cGo = Math.hypot(ox - go * ux, oy - go * uy) - reach;
++                double cStop = Math.hypot(ox - stop * ux, oy - stop * uy) - reach;
++                if (k == 1) {
++                    firstGo = cGo;
++                    firstStop = cStop;
++                }
++                if (cGo <= 0 && hitGo == Double.POSITIVE_INFINITY) hitGo = t;
++                if (cStop <= 0 && hitStop == Double.POSITIVE_INFINITY) hitStop = t;
++            }
++            if (hitGo == Double.POSITIVE_INFINITY) continue;
++            // Braking now avoids the contact or delays it: stop.
++            if (hitGo < hitStop - 0.5 * step) return true;
++            // Already overlapping (contact at the same instant either way): stop only if continuing
++            // closes on it faster than braking does, so backing or sliding away stays allowed.
++            if (hitGo <= hitStop + 0.5 * step && hitGo == 0 && firstGo < firstStop - 1e-6) return true;
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/frc/robot/constants/Constants.java b/src/main/java/frc/robot/constants/Constants.java
+index 3cfe724..e415357 100644
+--- a/src/main/java/frc/robot/constants/Constants.java
++++ b/src/main/java/frc/robot/constants/Constants.java
+@@ -125,6 +125,17 @@ public final class Constants {
+         public static final String GOAL_VALID_TOPIC = "/Jetson/GoalValid";
+         public static final String HEARTBEAT_TOPIC = "/Jetson/Heartbeat";
+         public static final String ROBOTS_TOPIC = "/Jetson/Robots"; // [x0, y0, r0, x1, ...] meters.
++        public static final boolean USE_ROBOT_TRACKS = true; // Use RobotTracks (with velocity) for the local veto when present.
++        public static final String ROBOT_TRACKS_TOPIC = "/Jetson/RobotTracks"; // Versioned rows with velocity; see RobotTracks.
++        // Local collision veto. Braking and reaction are conservative assumptions, NOT measured on the
++        // robot; calibrate them on hardware before relying on them (docs/COLLISION_INTERFACE.md).
++        public static final double OBSTACLE_REACTION_S = 0.2; // Time before braking starts.
++        public static final double OBSTACLE_BRAKE_MPS2 = 2.0; // Assumed deceleration.
++        public static final double OBSTACLE_MARGIN_M = 0.1; // Extra clearance around our footprint.
++        public static final double OWN_RADIUS_M = 0.5 * Math.hypot(0.84, 0.86); // Circle around our 0.84 x 0.86 m frame.
++        public static final double OBSTACLE_ACCEL_MPS2 = 1.0; // Unmodelled acceleration of other robots (simulation-calibrated).
++        public static final double OBSTACLE_MAX_PREDICTION_S = 2.0; // Never extrapolate a track further than this.
++        public static final double OBSTACLE_STEP_S = 0.02; // Time step of the swept check.
+         // Motion-reference execution (bounded, expiring field vx/vy/omega + pose from the Jetson).
+         // Off on the robot; simulation selects it with FRC_SIM_EXECUTION=motion.
+         public static final boolean ENABLE_MOTION_REFERENCE = false;
+diff --git a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+index 2a53c80..d53eb10 100644
+--- a/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
++++ b/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java
+@@ -57,8 +57,18 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         jetsonMaxSpeed = limit;
+     }
+ 
++    private frc.robot.commands.autopilot.RobotTracks jetsonTracks;
++    private long jetsonTracksStampUs;
++
++    /** Robot tracks for the swept veto (null: use the legacy {@code [x, y, r]} array). */
++    public void setJetsonTracks(frc.robot.commands.autopilot.RobotTracks tracks, long stampUs) {
++        jetsonTracks = tracks;
++        jetsonTracksStampUs = stampUs;
++    }
++
+     public void clearJetsonSpeedLimit() {
+         jetsonMaxSpeed = Double.POSITIVE_INFINITY;
++        jetsonTracks = null;
+     }
+ 
+     public boolean jetsonAssistActive() {
+@@ -139,7 +149,12 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
+         var state = getState();
+         double measured = Math.hypot(state.Speeds.vxMetersPerSecond, state.Speeds.vyMetersPerSecond);
+         double cap = Math.min(speed, jetsonMaxSpeed);
+-        if (blockedDirection(state.Pose, vx / speed, vy / speed, Math.max(measured, cap), jetsonRobots)) {
++        var tracks = jetsonTracks;
++        boolean blocked = tracks != null
++            ? frc.robot.commands.autopilot.RobotTracks.blocked(state.Pose, vx / speed, vy / speed, Math.max(measured, cap),
++                tracks, (edu.wpi.first.networktables.NetworkTablesJNI.now() - jetsonTracksStampUs) * 1e-6)
++            : blockedDirection(state.Pose, vx / speed, vy / speed, Math.max(measured, cap), jetsonRobots);
++        if (blocked) {
+             return tracedScale(vx, vy, 0, true);
+         }
+         return tracedScale(vx, vy, cap / speed, false);
+diff --git a/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java b/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
+new file mode 100644
+index 0000000..86b797c
+--- /dev/null
++++ b/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
+@@ -0,0 +1,116 @@
++package frc.robot.commands.autopilot;
++
++import static org.junit.jupiter.api.Assertions.assertArrayEquals;
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertNotNull;
++import static org.junit.jupiter.api.Assertions.assertNull;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import edu.wpi.first.math.geometry.Pose2d;
++import edu.wpi.first.math.geometry.Rotation2d;
++import org.junit.jupiter.api.Test;
++
++class RobotTracksTest {
++    private static double[] packet(double[]... rows) {
++        double[] out = new double[3 + rows.length * RobotTracks.STRIDE];
++        out[0] = 1;
++        out[1] = RobotTracks.STRIDE;
++        out[2] = rows.length;
++        for (int i = 0; i < rows.length; i++) {
++            System.arraycopy(rows[i], 0, out, 3 + i * RobotTracks.STRIDE, RobotTracks.STRIDE);
++        }
++        return out;
++    }
++
++    // id, x, y, vx, vy, radius, age, sigma, flags
++    private static double[] row(double x, double y, double vx, double vy) {
++        return new double[] {1, x, y, vx, vy, 0.61, 0.0, 0.18, 1};
++    }
++
++    private static final Pose2d POSE = new Pose2d(5, 4, Rotation2d.kZero);
++
++    @Test
++    void rejectsMalformedPackets() {
++        assertEquals("version", RobotTracks.rejection(new double[] {2, 9, 0}));
++        assertEquals("stride", RobotTracks.rejection(new double[] {1, 3, 0}));
++        assertEquals("length", RobotTracks.rejection(new double[] {1, 9, 1}));
++        assertEquals("length", RobotTracks.rejection(new double[] {1, 9}));
++        double[] bad = packet(row(6, 4, 0, 0));
++        bad[3 + 8] = 4;
++        assertEquals("flags", RobotTracks.rejection(bad));
++        bad = packet(row(6, 4, 0, 0));
++        bad[3 + 5] = 0;
++        assertEquals("row", RobotTracks.rejection(bad));
++        bad = packet(row(6, Double.NaN, 0, 0));
++        assertEquals("non_finite", RobotTracks.rejection(bad));
++        assertNull(RobotTracks.rejection(new double[] {1, 9, 0}));
++    }
++
++    @Test
++    void invalidVelocityIsIgnoredAndFlatMatchesLegacy() {
++        double[] r = row(6, 4, 3, 3);
++        r[8] = 0;
++        RobotTracks t = RobotTracks.parse(packet(r));
++        assertNotNull(t);
++        assertEquals(0, t.vx(0));
++        assertArrayEquals(new double[] {6, 4, 0.61}, t.flat());
++    }
++
++    @Test
++    void stationaryRobotMatchesLegacyDirectionRule() {
++        RobotTracks t = RobotTracks.parse(packet(row(6.4, 4, 0, 0)));
++        assertTrue(RobotTracks.blocked(POSE, 1, 0, 1, t, 0));
++        assertFalse(RobotTracks.blocked(POSE, 0, 1, 1, t, 0));
++        assertFalse(RobotTracks.blocked(POSE, -1, 0, 1, t, 0)); // backing away stays allowed
++    }
++
++    @Test
++    void alreadyOverlappingRobotAheadStillVetoesForwardButNotSideways() {
++        RobotTracks t = RobotTracks.parse(packet(row(6.2, 4, 0, 0)));
++        assertTrue(RobotTracks.blocked(POSE, 1, 0, 1, t, 0));
++        assertFalse(RobotTracks.blocked(POSE, 0, 1, 1, t, 0));
++        assertFalse(RobotTracks.blocked(POSE, -1, 0, 1, t, 0));
++    }
++
++    @Test
++    void robotCrossingIntoOurPathIsSeenBeforeItIsInTheWay() {
++        // 2 m ahead and 1.6 m to the side, driving across at 2 m/s: legacy sees nothing ahead.
++        double[] legacy = {7.0, 2.4, 0.61};
++        assertFalse(frc.robot.subsystems.CommandSwerveDrivetrain.blockedDirection(POSE, 1, 0, 2.0, legacy));
++        RobotTracks t = RobotTracks.parse(packet(row(7.0, 2.4, 0, 2.0)));
++        assertTrue(RobotTracks.blocked(POSE, 1, 0, 2.0, t, 0));
++    }
++
++    @Test
++    void robotThatWillHaveLeftIsNotAVeto() {
++        // In our lane now, but driving out of it fast: gone before we arrive.
++        RobotTracks t = RobotTracks.parse(packet(row(7.0, 4.0, 0, 3.0)));
++        assertTrue(frc.robot.subsystems.CommandSwerveDrivetrain.blockedDirection(POSE, 1, 0, 2.0, new double[] {7.0, 4.0, 0.61}));
++        assertFalse(RobotTracks.blocked(POSE, 1, 0, 2.0, t, 0));
++    }
++
++    @Test
++    void robotDrivingIntoUsFromBehindDoesNotFreezeUs() {
++        // Braking would not help: it closes faster than we can move. Leave it to the planner.
++        RobotTracks t = RobotTracks.parse(packet(row(4.0, 4.0, 3.0, 0)));
++        assertFalse(RobotTracks.blocked(POSE, 1, 0, 1.0, t, 0));
++    }
++
++    @Test
++    void oncomingRobotVetoesEarlierThanStationaryOne() {
++        // 3.2 m ahead: stationary is outside our 1 m/s stopping reach, oncoming at 2 m/s is not.
++        assertFalse(RobotTracks.blocked(POSE, 1, 0, 1.0, RobotTracks.parse(packet(row(8.2, 4, 0, 0))), 0));
++        assertTrue(RobotTracks.blocked(POSE, 1, 0, 1.0, RobotTracks.parse(packet(row(8.2, 4, -2.0, 0))), 0));
++    }
++
++    @Test
++    void olderEvidenceIsExtrapolatedFurther() {
++        // Crossing robot that, seen 0.6 s ago, has already passed our lane.
++        RobotTracks fresh = RobotTracks.parse(packet(row(6.6, 3.0, 0, 2.5)));
++        assertTrue(RobotTracks.blocked(POSE, 1, 0, 1.5, fresh, 0));
++        double[] old = row(6.6, 3.0, 0, 2.5);
++        old[6] = 1.2;
++        assertFalse(RobotTracks.blocked(POSE, 1, 0, 1.5, RobotTracks.parse(packet(old)), 0));
++    }
++}
+-- 
+2.43.0
+

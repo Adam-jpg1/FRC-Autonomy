@@ -18,6 +18,12 @@ to the separate WPILib project.
 | `VirtualControllerFeedback` (new) | RIO → Jetson | `gate`, `source`, `applied_left_x`, `applied_left_y`, `applied_right_x`, `applied_heartbeat`, `rio_time` | What the RIO **actually applied** this loop. |
 | `Perception` (v1 keys unchanged) | Jetson → RIO | `opponents_field_*`/`opponent_count` keep the v1 meaning (non-friendly robots). New: `robots_field_x/y`, `robot_obstacle_count`, `confirmed_opponent_count`, `teammate_count`, `unknown_robot_count`, `nav_hard_stop`, `nav_translation_inhibited`, `nav_stop_reason`, `nav_plan_id`, `drive_profile`, `decision_cycle` | |
 
+Team 7447 Jetson-drive topics (`/Jetson/*`, all stamped with the heartbeat):
+`/Jetson/Robots` keeps its `[x, y, r, ...]` layout. `/Jetson/RobotTracks`
+(Phase 2E) adds a versioned per-robot message with id, velocity, age and
+prediction uncertainty, used by the roboRIO's local collision veto. See
+[COLLISION_INTERFACE.md](COLLISION_INTERFACE.md).
+
 The Jetson marks a command as applied (`applied_known=true`) only while
 `VirtualControllerFeedback/applied_heartbeat` echoes one of its own recent
 heartbeats (within `max_command_age_s` worth of cycles). It never compares a
