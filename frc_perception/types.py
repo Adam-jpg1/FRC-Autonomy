@@ -535,6 +535,9 @@ class Track:
     #: Last measured visible surface point of a robot (field frame).
     visible_x: Optional[float] = None
     visible_y: Optional[float] = None
+    #: True while ``radius_m`` comes only from views cut by the image edge
+    #: (a conservative bound, not a measured size).
+    extent_partial: bool = False
     #: Rate of change of the velocity's DIRECTION, rad/s (0 = straight or
     #: unknown).  Estimated only while the robot moves fast enough.
     turn_rate: float = 0.0

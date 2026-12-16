@@ -1052,9 +1052,21 @@ class PlanningNavigator:
         """Every robot where it was last actually seen: no staleness growth,
         no lead to the present, no predicted sweep.  The planner's refusal to
         start from inside an obstacle is judged on these (a real overlap or a
-        sensor error), never on a prediction over our own position."""
-        return [CircleObstacle(t.x, t.y, robot_radius(t, self.cfg), t.track_id, "observed")
-                for t in robot_tracks]
+        sensor error), never on a prediction over our own position.
+
+        A robot only ever seen cut by the image edge has a wide extent that
+        bounds where it could be, not where it is; its measured visible
+        surface point is the physical evidence (parked run, seed 2: a
+        side-clipped robot 0.44 m from our bumper froze the rover at its
+        start).  Planning still keeps clear of the wide extent.
+        """
+        out = []
+        for t in robot_tracks:
+            if getattr(t, "extent_partial", False) and t.visible_x is not None and t.visible_y is not None:
+                out.append(CircleObstacle(t.visible_x, t.visible_y, 0.0, t.track_id, "observed"))
+            else:
+                out.append(CircleObstacle(t.x, t.y, robot_radius(t, self.cfg), t.track_id, "observed"))
+        return out
 
     def _grid_plan(self, start, goal, obstacles, **kw) -> PlanResult:
         kw.setdefault("start_obstacles", getattr(self, "_start_obstacles", None))

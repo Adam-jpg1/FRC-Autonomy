@@ -430,8 +430,8 @@ class _TrackState:
         self.track = track
         self.created = created
         self.samples: Deque[Tuple[float, float, float]] = deque()
-        #: (time, occupancy radius) of recent robot measurements.
-        self.extents: List[Tuple[float, float]] = []
+        #: (time, occupancy radius, from a clipped view) of recent robot measurements.
+        self.extents: List[Tuple[float, float, bool]] = []
         #: Time of the newest unclipped observation (None: never).
         self.last_full: Optional[float] = None
         #: Time of the newest observation that produced a valid velocity fit.
@@ -777,10 +777,12 @@ class WorldModel:
         if extent is None:
             return
         history = state.extents
-        history.append((observation.timestamp, float(extent)))
+        history.append((observation.timestamp, float(extent), bool(observation.partial)))
         cutoff = observation.timestamp - self.EXTENT_MEMORY_S
-        history[:] = [(t, r) for t, r in history if t >= cutoff]
-        track.radius_m = min(r for _, r in history)
+        history[:] = [e for e in history if e[0] >= cutoff]
+        tightest = min(history, key=lambda e: e[1])
+        track.radius_m = tightest[1]
+        track.extent_partial = tightest[2]
 
     def _create_track(self, observation: FieldObservation, now: float) -> Track:
         track = Track(

@@ -93,3 +93,16 @@ def test_clipped_view_far_from_prediction_is_used_maneuver():
     tr, = wm.robots(t)
     predicted_if_coasting = y_stop + 1.5 * 0.4
     assert abs(tr.y - y_stop) < abs(tr.y - predicted_if_coasting)
+
+
+def test_track_says_whether_its_extent_is_only_a_clipped_bound():
+    """The planner's refusal to start from inside a robot reads this flag
+    (tests/test_start_escape.py): a clipped-only extent is not a size."""
+    wm = WorldModel(WorldModelConfig())
+    for k in range(5):
+        wm.update([_obs(k / 30, 7.0, 2.0, partial=True, seq=k)], k / 30)
+    tr, = wm.robots(5 / 30)
+    assert tr.extent_partial and tr.radius_m >= 1.2
+    wm.update([_obs(6 / 30, 7.0, 2.0, partial=False, seq=6)], 6 / 30)
+    tr, = wm.robots(6 / 30)
+    assert not tr.extent_partial and tr.radius_m < 1.0
