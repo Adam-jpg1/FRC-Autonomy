@@ -14,6 +14,10 @@ def qualify(rows, period=0.004):
         b < a for a, b in zip(ticks, ticks[1:])
     ):
         return {"qualified": False, "reason": "clock discontinuity"}
+    beats = [r["heartbeat"] for r in rows if r.get("heartbeat")]
+    if any(b < a for a, b in zip(beats, beats[1:])):
+        # Another process is publishing Jetson/* on the same NT server.
+        return {"qualified": False, "reason": "heartbeat went backwards (second publisher?)"}
     elapsed = times[-1] - times[0]
     physics = period * (ticks[-1] - ticks[0])
     windows = []

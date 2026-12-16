@@ -111,3 +111,22 @@ def test_clock_qualification_rejects_catch_up_and_reset(monkeypatch):
     assert not qualify(rows)["qualified"]
     rows[-1]["ticks"]=0
     assert qualify(rows)["reason"]=="clock discontinuity"
+
+
+def test_clock_qualification_rejects_a_second_heartbeat_publisher(monkeypatch):
+    """A leftover perception process on the same NT server interleaves its
+    own heartbeats and goals with the trial's; Java then restarts the motion
+    stream every few cycles (Phase 2 crossing runs of 2026-12-16 06:07+
+    collected 0 fuel this way).  Such a trial is not evidence."""
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/sim"))
+    from trial_clock import qualify
+
+    rows = [dict(t=i / 10, ticks=i * 25, heartbeat=100 + i) for i in range(41)]
+    assert qualify(rows)["qualified"]
+    rows[20]["heartbeat"] = 4912
+    result = qualify(rows)
+    assert not result["qualified"]
+    assert result["reason"] == "heartbeat went backwards (second publisher?)"
+    # Heartbeat 0 (nothing published yet) is not a regression.
+    rows = [dict(t=i / 10, ticks=i * 25, heartbeat=0 if i < 5 else i) for i in range(41)]
+    assert qualify(rows)["qualified"]
