@@ -79,16 +79,28 @@ Done and measured (simulation):
 Held bench jobs (`scratchpad/jobs.hold`): p3 cross_v9, crowd_v9 at
 6eb012f. Wanted next: escape-arm crossing and crowd at d51b737.
 
-## Phase 3 status (local branch `phase3-intelligent-collection`, not pushed)
+## Phase 3 status (`phase3-intelligent-collection`, pushed; see docs/PHASE3_REPORT.md)
 
-- Resumable collection benchmark with named suites and disjoint
-  tuning/held-out seeds (`scripts/sim/collection_bench.py`).
-- Moving-search "scan" mode (opt-in, `navigation.search_moving_mode`).
-- d9c95c7: `start_in_collision` judged on where robots were actually seen;
-  a predicted sweep over our position is escaped. Live crowd
-  (`crowd_start`, 10 seeds): 170 fuel, 279 contacts (93 we started) vs
-  shadow 173 / 305 (66): no fuel gain; not decided.
-- 3e4cf0d: close-range robot observation fix (above).
+Rebased on the Phase 2 checkpoint (1f353f1). Commits since: 07426b5,
+b5abed8, a60d6e7, bbe25c0, 598cfae (benchmark, scan mode, report draft, sim
+arm), then:
+- 9894569 search points escape a robot's margin decisively (ratio 0.5);
+  fuel and goal routes unchanged. Parked stay-put check 0/10 -> 8/10, worst
+  clearance 0.265 m. Crossing difference vs da8e49a is within run-to-run
+  variation (2 x 10 seeds each, p 0.3-0.4). KEPT (default).
+- 3854590 / aa7a2bc zero-velocity test (2 sigma) and clipped-drift rule:
+  fix offline parked-turn false velocity, but live crowd contact time
+  9.2 s -> 57.6 s (p = 0.047). OFF by default; sim arm FRC_SIM_ZEROV.
+- 57540ab staging near blocked fuel: OFF by default; sim arm FRC_SIM_STAGE.
+  Staging alone (10 seeds): 153 fuel, contact 13.6 s vs 9894569 146/180
+  fuel, 1.6/7.6 s; selected in 1.8% of cycles. No gain; stays off.
+- Crowd analysis (evaluation only): 66-80% of goal_blocked fuel really had
+  a robot within the clearance; the seed-3 pinch was reversing into space
+  an untracked robot entered after we looked (visibility memory limit).
+  Motion-aware evidence was tried and not committed (caps all reversing
+  with one 70 degree camera).
+
+Tests at aa7a2bc: pytest 1043 passed, 2 skipped; decisions 27/27.
 
 ## Bench metrics
 
@@ -117,10 +129,10 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Phase 3 branch: rebase onto the Phase 2 checkpoint; first item is the
-   parked regression (oriented footprint, escape must leave the margin,
-   no velocity from centre drift while rotating). Bench parked, crossing
-   and crowd for each candidate, with the escape arm as one candidate.
-2. Then the Phase 3 decision problem: goal_blocked (fuel inside robot
-   margins, 29% of crowd cycles at da8e49a), no route (23%) and no
-   candidates (10%).
+1. Remaining parked failures (seeds 3 and 8 at 3854590): an unclipped
+   close-range centre drifting 0.36 m in 0.5 s. Log the box and projected
+   centre per detection in the parked fixture to find the cause.
+2. Travel within the camera's view: heading follows travel when the intake
+   does not need to lead (crowd pinch, PHASE3_REPORT 3.6).
+3. Contact metric: debounce episodes before counting "we started".
+4. Policy baseline on tuning seeds, then the held-out evaluation.

@@ -167,8 +167,18 @@ least `stage_min_progress_m` closer (`tests/test_staging.py`). Same planner
 clearance, follower and limits.
 
 First live crowd run (10 seeds) had the 3.3 rules on as well: 206 fuel but
-45.1 s of contact; confounded and not promotable. Rerun with staging alone:
-pending (`crowd_stage2`).
+45.1 s of contact; confounded and not promotable. Rerun with staging alone
+(aa7a2bc + `FRC_SIM_STAGE=1.5`, 10 seeds) against the two 9894569 runs:
+
+| crowd, 10 seeds | fuel | contacts we started | contact time | trials > 1 s contact |
+|---|---|---|---|---|
+| 9894569 run 1 / run 2 | 146 / 180 | 19 / 35 | 1.6 / 7.6 s | 0 / 2 |
+| staging only | 153 | 17 | 13.6 s | 3 |
+
+Staging was selected in only 1.8% of cycles and gained no fuel. Kept OFF.
+Most no-selection cycles are not "a blocked fuel with a clear point nearer
+to it": the rover already holds close to the blocked fuel, or it is
+waiting on traffic around itself.
 
 ### 3.6 Crowd pinch: reversing into space a robot entered after we looked
 
@@ -211,7 +221,13 @@ the open item below). Metric note: contact episodes need debouncing before
 - Sweep starts translate up to 66 degrees off the camera axis; open design
   question (lead the heading toward the travel direction first).
 
-## 4. Results
+## 4. Results so far (simulation)
 
-Pending: crowd with and without staging; policy baseline (`b0_policies`)
-on the tuning seeds; held-out evaluation.
+Promoted (default): 3.2, the search-point escape (parked 0/10 -> 8/10, no
+measurable crossing or crowd cost). Opt-in only, with the reason measured:
+3.3 (crowd contact regression), 3.5 (no gain). Not committed: motion-aware
+visibility evidence (3.6). Phase 3 throughput targets are NOT reached yet:
+no crowd fuel gain without more contact has been demonstrated.
+
+Pending: policy baseline (`b0_policies`) on the tuning seeds; held-out
+evaluation; the open items in docs/CURRENT_HANDOFF.md.

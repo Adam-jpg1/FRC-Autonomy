@@ -1,0 +1,63 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "opponent",
+      "behavior": "parked",
+      "start": [
+        7.3,
+        3.8,
+        0
+      ]
+    }
+  ],
+  "seconds": 8.0,
+  "fixture": "single",
+  "seed": 3,
+  "reset_seq": 197256341810860,
+  "passed": false,
+  "sync_reset": false,
+  "start_monotonic_s": 6544.440999444,
+  "duration_clock": "physics",
+  "initial_ticks": 1091,
+  "end_ticks": 3092,
+  "end_host_s": 8.011193751000064,
+  "elapsed_physics_s": 8.004,
+  "max_displacement_m": 0.934232862235171,
+  "collected": 0,
+  "time_to_first_pickup_s": null,
+  "valid_fraction": 0.9467005076142132,
+  "physics_realtime_factor": 1.001642058377163,
+  "clock_quality": {
+    "host_s": 7.990872098000182,
+    "physics_s": 7.984,
+    "ratio": 0.9991400065079378,
+    "min_one_second": 0.9673154538249804,
+    "max_one_second": 1.0379404424579886,
+    "window_stdev": 0.014883234814834306,
+    "qualified": true
+  },
+  "error": "AssertionError: unexpected motion or pickup against parked blocker",
+  "recorded_cycles": 229,
+  "cycle_gaps": 0
+}

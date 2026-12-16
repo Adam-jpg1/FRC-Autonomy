@@ -1,0 +1,88 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "opponent",
+      "behavior": "parked",
+      "start": [
+        7.3,
+        3.8,
+        0
+      ]
+    }
+  ],
+  "seconds": 8.0,
+  "fixture": "single",
+  "seed": 6,
+  "reset_seq": 1148551833355398,
+  "passed": true,
+  "sync_reset": false,
+  "start_monotonic_s": 6587.685862654,
+  "duration_clock": "physics",
+  "initial_ticks": 1090,
+  "end_ticks": 3090,
+  "end_host_s": 7.989551172000574,
+  "elapsed_physics_s": 8.0,
+  "max_displacement_m": 0.00904232328787534,
+  "collected": 0,
+  "time_to_first_pickup_s": null,
+  "valid_fraction": 0.04580152671755725,
+  "physics_realtime_factor": 1.00386117923628,
+  "clock_quality": {
+    "host_s": 7.969213336000394,
+    "physics_s": 7.96,
+    "ratio": 0.9988438838801349,
+    "min_one_second": 0.9777846032468595,
+    "max_one_second": 1.0287622178453242,
+    "window_stdev": 0.011692761912466546,
+    "qualified": true
+  },
+  "goal_changes": 11,
+  "observed_goal_age_ms": {
+    "50": 28.985,
+    "95": 47.716,
+    "99": 51.057,
+    "100": 52.908
+  },
+  "pose_error_m": {
+    "50": 0.015321532701808088,
+    "95": 0.015321532701808088,
+    "99": 0.015321532701808088,
+    "100": 0.015321532701808088
+  },
+  "perception_latency_ms": {
+    "50": 61.85240299964789,
+    "95": 82.548482000675,
+    "99": 91.02513400011958,
+    "100": 102.44638299991493
+  },
+  "sampled_accepted_age_ms": {
+    "50": 15.149,
+    "95": 30.477,
+    "99": 37.411,
+    "100": 37.411
+  },
+  "pieces_per_minute": 0.0,
+  "recorded_cycles": 239,
+  "cycle_gaps": 0
+}

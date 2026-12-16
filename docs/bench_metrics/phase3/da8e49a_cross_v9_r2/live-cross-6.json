@@ -1,0 +1,99 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+        7.4,
+        1,
+        0
+      ],
+      "waypoints": [
+        [
+          7.4,
+          1
+        ],
+        [
+          7.4,
+          7
+        ]
+      ]
+    }
+  ],
+  "seconds": 15.0,
+  "fixture": "line",
+  "seed": 6,
+  "reset_seq": 602109502244563,
+  "passed": true,
+  "sync_reset": false,
+  "start_monotonic_s": 6405.422089387,
+  "duration_clock": "physics",
+  "initial_ticks": 1111,
+  "end_ticks": 4870,
+  "end_host_s": 15.003451029000644,
+  "elapsed_physics_s": 15.036,
+  "max_displacement_m": 4.064563995011006,
+  "collected": 5,
+  "time_to_first_pickup_s": 3.814182090000031,
+  "valid_fraction": 0.9932157394843962,
+  "physics_realtime_factor": 1.003527661290016,
+  "clock_quality": {
+    "host_s": 14.98313513499943,
+    "physics_s": 14.996,
+    "ratio": 1.000858623037479,
+    "min_one_second": 0.9594652286853533,
+    "max_one_second": 1.0281874557649107,
+    "window_stdev": 0.014066036949085594,
+    "qualified": true
+  },
+  "release_to_observed_idle_ms": 20.11608500015427,
+  "goal_changes": 46,
+  "observed_goal_age_ms": {
+    "50": 27.867,
+    "95": 47.122,
+    "99": 53.104,
+    "100": 70.889
+  },
+  "pose_error_m": {
+    "50": 0.020224874042740176,
+    "95": 0.2513630350708917,
+    "99": 0.26274892190585314,
+    "100": 0.2717785325557366
+  },
+  "perception_latency_ms": {
+    "50": 64.79825299993536,
+    "95": 89.65292299944849,
+    "99": 109.06978300045012,
+    "100": 128.9503500001956
+  },
+  "sampled_accepted_age_ms": {
+    "50": 16.387,
+    "95": 32.468,
+    "99": 38.674,
+    "100": 52.846
+  },
+  "pieces_per_minute": 20.02249922765395,
+  "recorded_cycles": 446,
+  "cycle_gaps": 0
+}

@@ -1,0 +1,73 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+        7.4,
+        1,
+        0
+      ],
+      "waypoints": [
+        [
+          7.4,
+          1
+        ],
+        [
+          7.4,
+          7
+        ]
+      ]
+    }
+  ],
+  "seconds": 15.0,
+  "fixture": "line",
+  "seed": 4,
+  "reset_seq": 1870221742365507,
+  "passed": false,
+  "sync_reset": false,
+  "start_monotonic_s": 5441.166253643,
+  "duration_clock": "physics",
+  "initial_ticks": 1145,
+  "end_ticks": 4895,
+  "end_host_s": 15.007445962999554,
+  "elapsed_physics_s": 15.0,
+  "max_displacement_m": 2.0282683426795027,
+  "collected": 0,
+  "time_to_first_pickup_s": null,
+  "valid_fraction": 0.7639077340569878,
+  "physics_realtime_factor": 1.000867959834302,
+  "clock_quality": {
+    "host_s": 14.98698088800029,
+    "physics_s": 14.98,
+    "ratio": 0.9995342031825851,
+    "min_one_second": 0.9785183777736072,
+    "max_one_second": 1.037643952619666,
+    "window_stdev": 0.008617559659244198,
+    "qualified": true
+  },
+  "error": "AssertionError: no physical pickup through driver intake binding",
+  "recorded_cycles": 441,
+  "cycle_gaps": 0
+}

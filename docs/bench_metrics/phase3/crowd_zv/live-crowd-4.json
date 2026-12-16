@@ -1,0 +1,144 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+        3,
+        2,
+        0
+      ],
+      "waypoints": [
+        [
+          3,
+          2
+        ],
+        [
+          8,
+          2
+        ]
+      ]
+    },
+    {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+        4,
+        6,
+        0
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+        9,
+        4,
+        3
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+        10,
+        1,
+        3
+      ],
+      "waypoints": [
+        [
+          10,
+          7
+        ],
+        [
+          10,
+          1
+        ]
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+        13,
+        6,
+        3
+      ]
+    }
+  ],
+  "seconds": 30.0,
+  "fixture": "standard",
+  "seed": 4,
+  "reset_seq": 149833081104742,
+  "passed": true,
+  "sync_reset": false,
+  "start_monotonic_s": 6995.841941264,
+  "duration_clock": "physics",
+  "initial_ticks": 1134,
+  "end_ticks": 8635,
+  "end_host_s": 30.00635398600025,
+  "elapsed_physics_s": 30.004,
+  "max_displacement_m": 3.797021996675868,
+  "collected": 22,
+  "time_to_first_pickup_s": 0.4518443720007781,
+  "valid_fraction": 0.8246091094493542,
+  "physics_realtime_factor": 1.0005995508869716,
+  "clock_quality": {
+    "host_s": 29.986012967000534,
+    "physics_s": 29.984,
+    "ratio": 0.9999328698015723,
+    "min_one_second": 0.9677152944091998,
+    "max_one_second": 1.0561345254574286,
+    "window_stdev": 0.011098682667423065,
+    "qualified": true
+  },
+  "goal_changes": 227,
+  "observed_goal_age_ms": {
+    "50": 30.58,
+    "95": 80.829,
+    "99": 141.268,
+    "100": 286.044
+  },
+  "pose_error_m": {
+    "50": 0.07396463000408074,
+    "95": 0.9262900892425541,
+    "99": 0.939129238595757,
+    "100": 0.9468456633912552
+  },
+  "perception_latency_ms": {
+    "50": 84.65612500003772,
+    "95": 143.7505220001185,
+    "99": 179.61556499994913,
+    "100": 356.51673400025174
+  },
+  "sampled_accepted_age_ms": {
+    "50": 20.648,
+    "95": 71.947,
+    "99": 122.057,
+    "100": 183.275
+  },
+  "pieces_per_minute": 44.02051083758174,
+  "recorded_cycles": 736,
+  "cycle_gaps": 0
+}

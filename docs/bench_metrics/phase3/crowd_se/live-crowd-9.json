@@ -1,0 +1,119 @@
+{
+  "architecture": "motion",
+  "stimulus": "",
+  "refine": false,
+  "swerve": false,
+  "rear": false,
+  "stable": false,
+  "coverage": true,
+  "continuity": true,
+  "sample_20ms": true,
+  "driver": "assist",
+  "sensor": "normal",
+  "trajectory": true,
+  "adaptive": true,
+  "sweeps": true,
+  "camera_seed": 0,
+  "start": [
+    6.0,
+    3.8,
+    0.0
+  ],
+  "station": "Blue1",
+  "actors": [
+    {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+        3,
+        2,
+        0
+      ],
+      "waypoints": [
+        [
+          3,
+          2
+        ],
+        [
+          8,
+          2
+        ]
+      ]
+    },
+    {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+        4,
+        6,
+        0
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+        9,
+        4,
+        3
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+        10,
+        1,
+        3
+      ],
+      "waypoints": [
+        [
+          10,
+          7
+        ],
+        [
+          10,
+          1
+        ]
+      ]
+    },
+    {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+        13,
+        6,
+        3
+      ]
+    }
+  ],
+  "seconds": 30.0,
+  "fixture": "standard",
+  "seed": 9,
+  "reset_seq": 1343312270946330,
+  "passed": false,
+  "sync_reset": false,
+  "start_monotonic_s": 5898.704337522,
+  "duration_clock": "physics",
+  "initial_ticks": 1056,
+  "end_ticks": 8556,
+  "end_host_s": 30.000262477999968,
+  "elapsed_physics_s": 30.0,
+  "max_displacement_m": 0.101921420857384,
+  "collected": 11,
+  "time_to_first_pickup_s": 0.899492444000316,
+  "valid_fraction": 0.32043448744059744,
+  "physics_realtime_factor": 1.0006754407122092,
+  "clock_quality": {
+    "host_s": 29.97973627400006,
+    "physics_s": 29.984,
+    "ratio": 1.0001422202637467,
+    "min_one_second": 0.9630215575786328,
+    "max_one_second": 1.0434133615140655,
+    "window_stdev": 0.010233227579914208,
+    "qualified": true
+  },
+  "error": "AssertionError: assist did not move robot",
+  "recorded_cycles": 711,
+  "cycle_gaps": 0
+}
