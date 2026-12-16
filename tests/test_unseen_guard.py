@@ -373,4 +373,14 @@ def test_a_look_that_ends_without_a_detection_still_counts_for_that_place():
         return [tr]
     rec = drive_until(n, robots, 5.0, pose_out=n_pose)
     episodes = sum(1 for a, b in zip(rec, rec[1:]) if b[6] == "unseen_robot" and a[6] != "unseen_robot")
-    assert episodes == 1, episodes
+    # Requirement change (Phase 3, tests/test_start_escape.py): this look was
+    # reached through "no route", caused by the lost robot's grown, swept
+    # circle covering our own position (start_in_collision).  The planner now
+    # escapes a predicted circle instead of refusing, so here the rover drives
+    # on without needing a look (1.25 m minimum distance, more progress).  The
+    # invariant this test protects -- never a second look for the same place --
+    # is unchanged: at most one episode.
+    assert episodes <= 1, episodes
+    d0 = math.hypot(4.1 - 5.2, 2.2 - 1.5)
+    assert min(math.hypot(r[1] - 5.2, r[2] - 1.5) for r in rec) >= d0 - 0.06
+    assert rec[-1][1] > 5.5  # made progress toward the goal

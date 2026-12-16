@@ -239,13 +239,20 @@ class GridPlanner:
         goal_tolerance_m: float = 0.0,
         max_expansions: int = 40000,
         deadline_s: Optional[float] = None,
+        start_obstacles: Optional[Sequence[CircleObstacle]] = None,
     ) -> PlanResult:
+        """``start_obstacles``: what the deep-overlap refusal at the start is
+        judged on (robots where they were actually seen).  Default: the
+        planning obstacles.  A predicted or stale-grown circle over our start
+        is escaped (clearance must increase), not refused."""
         started = self.clock()
-        result = self._plan(start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started)
+        result = self._plan(start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started,
+                            start_obstacles)
         result.plan_time_s = self.clock() - started
         return result
 
-    def _plan(self, start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started) -> PlanResult:
+    def _plan(self, start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started,
+              start_obstacles=None) -> PlanResult:
         geometry = self.geometry
         if not geometry.contains(start[0], start[1]):
             return PlanResult(False, reason="start_outside_field")
@@ -254,7 +261,9 @@ class GridPlanner:
 
         need = self.required_clearance
         start_clear = float(self.clearance_at(start[0], start[1], obstacles))
-        if start_clear < self.robot_radius * 0.5:
+        deep = start_clear if start_obstacles is None else float(
+            self.clearance_at(start[0], start[1], start_obstacles))
+        if deep < self.robot_radius * 0.5:
             # Deep overlap: a sensor error or a real collision. Do not try to
             # "escape" through an obstacle we are apparently inside.
             return PlanResult(False, reason="start_in_collision")

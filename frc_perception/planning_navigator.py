@@ -297,6 +297,7 @@ class PlanningNavigator:
         # In "timed" mode a MOVING robot is not a static wall for the route
         # planner: the crossing check compares positions at the same instant.
         obstacles = self.obstacles(robot_tracks, now, exclude_moving=timed, own=(pose.x, pose.y))
+        self._start_obstacles = self.physical_obstacles(robot_tracks, now)
         # The last-resort stopping-distance check still sees every robot
         # where it is now.
         moving_now = self.moving_now(robot_tracks, now) if timed else []
@@ -954,7 +955,7 @@ class PlanningNavigator:
         for t in cands:
             x, y, r = self._lost_disc(t, now - t.last_seen + cfg.unseen_guard_latency_s + 1.0)
             extra.append(CircleObstacle(x, y, r + cfg.unseen_guard_margin_m, t.track_id, "lost"))
-        result = self.planner.plan((pose.x, pose.y), (selected.x, selected.y), list(obstacles) + extra,
+        result = self._grid_plan((pose.x, pose.y), (selected.x, selected.y), list(obstacles) + extra,
                                    goal_tolerance_m=selected.tolerance_m, max_expansions=cfg.max_expansions,
                                    deadline_s=cfg.max_plan_time_s)
         self.plans_total += 1
@@ -1047,6 +1048,18 @@ class PlanningNavigator:
                         x + track.vx * t, y + track.vy * t, radius, track.track_id, "predicted"))
         return circles
 
+    def physical_obstacles(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
+        """Every robot where it was last actually seen: no staleness growth,
+        no lead to the present, no predicted sweep.  The planner's refusal to
+        start from inside an obstacle is judged on these (a real overlap or a
+        sensor error), never on a prediction over our own position."""
+        return [CircleObstacle(t.x, t.y, robot_radius(t, self.cfg), t.track_id, "observed")
+                for t in robot_tracks]
+
+    def _grid_plan(self, start, goal, obstacles, **kw) -> PlanResult:
+        kw.setdefault("start_obstacles", getattr(self, "_start_obstacles", None))
+        return self.planner.plan(start, goal, obstacles, **kw)
+
     def moving_now(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
         """Moving robots at their current estimated position (no sweep)."""
         out = []
@@ -1060,7 +1073,7 @@ class PlanningNavigator:
         time-unaware rule) -- a candidate the crossing check then times."""
         swept = list(obstacles) + [o for o in self.obstacles(robot_tracks, now)
                                    if o.track_id in {r.track_id for r in moving_robots(self.cfg, robot_tracks, now)}]
-        result = self.planner.plan((pose.x, pose.y), (target.x, target.y), swept,
+        result = self._grid_plan((pose.x, pose.y), (target.x, target.y), swept,
                                    goal_tolerance_m=target.tolerance_m, max_expansions=self.cfg.max_expansions,
                                    deadline_s=self.cfg.max_plan_time_s)
         self.plans_total += 1
@@ -1202,7 +1215,7 @@ class PlanningNavigator:
             result = PlanResult(safe, [start,end] if safe else [], reason="" if safe else "wall_clearance",
                                 length_m=math.dist(start,end))
         else:
-            result = self.planner.plan(
+            result = self._grid_plan(
                 (pose.x, pose.y), (c.x, c.y), obstacles,
                 goal_tolerance_m=0. if c.sweep else c.tolerance_m,
                 max_expansions=self.cfg.max_expansions,
@@ -1540,7 +1553,7 @@ class PlanningNavigator:
         disputed = None
         for t in sorted(stale, key=lambda t: math.hypot(t.x - pose.x, t.y - pose.y))[:3]:
             without = [o for o in obstacles if o.track_id != t.track_id]
-            r = self.planner.plan((pose.x, pose.y), (target.x, target.y), without,
+            r = self._grid_plan((pose.x, pose.y), (target.x, target.y), without,
                                   goal_tolerance_m=target.tolerance_m, max_expansions=cfg.max_expansions,
                                   deadline_s=cfg.max_plan_time_s)
             self.plans_total += 1
@@ -1587,7 +1600,7 @@ class PlanningNavigator:
             cands.insert(0, (0.0, prev[1], prev[2], prev[3]))
         best = None
         for _, x, y, face in cands[:cfg.viewpoint_max_candidates]:
-            r = self.planner.plan((pose.x, pose.y), (x, y), obstacles, goal_tolerance_m=0.15,
+            r = self._grid_plan((pose.x, pose.y), (x, y), obstacles, goal_tolerance_m=0.15,
                                   max_expansions=cfg.max_expansions, deadline_s=cfg.max_plan_time_s)
             self.plans_total += 1
             if not r.ok:
