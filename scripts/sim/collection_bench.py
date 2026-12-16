@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Phase 3 closed-loop collection benchmark: resumable, one simulation at a time.
+
+Every trial is the team's Java robot code + MapleSim physics + the Jetson
+pipeline (run_full_sim.py), motion-reference execution.  Pickups are the
+physical intake counter.  Simulator truth scores the trial afterwards and is
+never an autonomy input.
+
+    python scripts/sim/collection_bench.py --team ../team-p2 --out out/p3 \\
+        --cases line dense wide crowd --policies coverage corridors \\
+        --seeds 101 102 103 --seconds 20
+
+Re-running the same command resumes: trials already ``completed`` (exit 0 and
+timing-qualified) are skipped; ``failed`` and ``unqualified`` trials are kept
+in the manifest and re-run only with ``--retry``.  The manifest
+(``manifest.json``) lists every planned trial and its status; per-trial
+metrics go to ``results.jsonl`` (append-only; the newest row per trial wins).
+
+Policies select an existing collection policy (run_full_sim flags):
+  coverage   --coverage            (Phase 1/2 default: coverage + corridors + sweeps)
+  corridors  --trajectory          (Phase 3A.2 corridors + sweeps)
+  sweeps     --sweeps              (bounded rolling passes)
+  adaptive   (no flag)             (adaptive pockets)
+  density    --density             (legacy pocket ranking)
+  refine     --coverage --refine
+  swerve     --coverage --swerve
+Extra environment per policy variant: ``--variant LABEL:KEY=VAL,...``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from benchmark import CASES, RUN  # noqa: E402
+
+POLICIES = {
+    "coverage": ["--coverage"],
+    "corridors": ["--trajectory"],
+    "sweeps": ["--sweeps"],
+    "adaptive": [],
+    "density": ["--density"],
+    "refine": ["--coverage", "--refine"],
+    "swerve": ["--coverage", "--swerve"],
+}
+
+STATUSES = ("pending", "completed", "failed", "unqualified")
+
+
+def trial_key(case: str, policy: str, variant: str, seed: int) -> str:
+    return f"{case}/{policy}{'-' + variant if variant else ''}/{seed}"
+
+
+def plan(cases, policies, variants, seeds, order_seed=7447):
+    """Planned trials in a reproducible randomized order within each seed."""
+    rng = random.Random(order_seed)
+    out = []
+    for seed in seeds:
+        block = [(c, p, v) for c in cases for p in policies for v in (variants or [""])]
+        rng.shuffle(block)
+        out += [dict(key=trial_key(c, p, v.partition(":")[0], seed), case=c, policy=p,
+                     variant=v, seed=seed, status="pending") for c, p, v in block]
+    return out
+
+
+def load_manifest(path: Path, planned):
+    """Merge a planned list with an existing manifest (statuses are kept)."""
+    old = {}
+    if path.exists():
+        old = {t["key"]: t for t in json.loads(path.read_text())["trials"]}
+    merged = []
+    for t in planned:
+        prev = old.get(t["key"])
+        merged.append(dict(t, **{k: prev[k] for k in ("status", "attempts", "error") if prev and k in prev}))
+    return merged
+
+
+def save_manifest(path: Path, trials, meta):
+    counts = {s: sum(1 for t in trials if t["status"] == s) for s in STATUSES}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(meta, counts=counts, trials=trials), indent=1))
+    tmp.replace(path)
+    return counts
+
+
+def todo(trials, retry: bool):
+    want = ("pending", "failed", "unqualified") if retry else ("pending",)
+    return [t for t in trials if t["status"] in want]
+
+
+def command(args, t, out: Path):
+    cmd = [sys.executable, str(RUN), "--team-repo", str(args.team.resolve()), "--execution", "motion",
+           "--out", str(out.resolve()), "--limited-jit", "--trace-execution", "--nt", "direct",
+           "--fixture", *CASES[t["case"]], *POLICIES[t["policy"]], "--sample-20ms", "--settle",
+           "--physics-duration", "--seed", str(t["seed"]), "--seconds", str(args.seconds)]
+    return cmd + list(args.extra)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--team", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cases", nargs="+", required=True, choices=sorted(CASES))
+    p.add_argument("--policies", nargs="+", default=["coverage"], choices=sorted(POLICIES))
+    p.add_argument("--variant", action="append", default=[])
+    p.add_argument("--seeds", nargs="+", type=int, required=True)
+    p.add_argument("--seconds", type=float, default=20.0)
+    p.add_argument("--extra", nargs="*", default=[])
+    p.add_argument("--retry", action="store_true", help="re-run failed and unqualified trials")
+    p.add_argument("--dry-run", action="store_true")
+    a = p.parse_args(argv)
+    a.team = a.team.resolve()
+    a.out.mkdir(parents=True, exist_ok=True)
+    mpath = a.out / "manifest.json"
+    meta = dict(cases=a.cases, policies=a.policies, variants=a.variant, seeds=a.seeds,
+                seconds=a.seconds, extra=a.extra, cwd=os.getcwd())
+    trials = load_manifest(mpath, plan(a.cases, a.policies, a.variant, a.seeds))
+    save_manifest(mpath, trials, meta)
+    queue = todo(trials, a.retry)
+    print(f"{len(queue)} trial(s) to run, {len(trials) - len(queue)} kept", flush=True)
+    if a.dry_run:
+        return 0
+    from execution_report import read, report
+    from collection_metrics import trial_metrics
+
+    with (a.out / "results.jsonl").open("a", buffering=1) as log:
+        for t in queue:
+            label = t["variant"].partition(":")[0]
+            spec = t["variant"].partition(":")[2]
+            out = a.out / t["key"].replace("/", "__")
+            if out.exists():  # a previous attempt: keep it, start a fresh folder
+                out = out.with_name(out.name + f"__{int(time.time())}")
+            env = dict(os.environ, **dict(kv.split("=", 1) for kv in spec.split(",") if kv))
+            cmd = command(a, t, out)
+            status = subprocess.run(cmd, check=False, env=env).returncode
+            row = dict(key=t["key"], case=t["case"], policy=t["policy"], variant=label, seed=t["seed"],
+                       status=status, out=str(out), argv=cmd)
+            try:
+                row["metrics"] = report(read(out / "trial.json"))
+                row["collection"] = trial_metrics(out / "trial.json")
+            except (ValueError, OSError, KeyError) as exc:
+                row["error"] = f"{type(exc).__name__}: {exc}"
+            qualified = (row.get("metrics", {}).get("clock") or {}).get("qualified", False)
+            t["attempts"] = t.get("attempts", 0) + 1
+            t["status"] = ("completed" if status == 0 and qualified else
+                           "unqualified" if status == 0 else "failed")
+            t["error"] = row.get("error") or (row.get("metrics") or {}).get("error")
+            log.write(json.dumps(row, allow_nan=False, default=str) + "\n")
+            counts = save_manifest(mpath, trials, meta)
+            print(f"{t['key']}: {t['status']} {counts}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
