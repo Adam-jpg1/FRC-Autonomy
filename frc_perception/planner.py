@@ -245,19 +245,25 @@ class GridPlanner:
         max_expansions: int = 40000,
         deadline_s: Optional[float] = None,
         start_obstacles: Optional[Sequence[CircleObstacle]] = None,
+        escape_ratio: Optional[float] = None,
     ) -> PlanResult:
         """``start_obstacles``: what the deep-overlap refusal at the start is
         judged on (robots where they were actually seen).  Default: the
         planning obstacles.  A predicted or stale-grown circle over our start
-        is escaped (clearance must increase), not refused."""
+        is escaped (clearance must increase), not refused.
+
+        ``escape_ratio`` overrides ``escape_min_outward_ratio`` for this plan
+        only (the navigator makes exploration escape decisively)."""
         started = self.clock()
         result = self._plan(start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started,
-                            start_obstacles)
+                            start_obstacles, self.escape_ratio if escape_ratio is None else float(escape_ratio))
         result.plan_time_s = self.clock() - started
         return result
 
     def _plan(self, start, goal, obstacles, goal_tolerance_m, max_expansions, deadline_s, started,
-              start_obstacles=None) -> PlanResult:
+              start_obstacles=None, ratio=None) -> PlanResult:
+        if ratio is None:
+            ratio = self.escape_ratio
         geometry = self.geometry
         if not geometry.contains(start[0], start[1]):
             return PlanResult(False, reason="start_outside_field")
@@ -353,7 +359,7 @@ class GridPlanner:
                     # escape_ratio of the step (no sliding around a robot).
                     # The start is not at a cell centre, so its first step
                     # is too coarse to judge: any strict gain, as before.
-                    gain = 0.0 if idx == start_idx else self.escape_ratio * step
+                    gain = 0.0 if idx == start_idx else ratio * step
                     if here_free or flat_clear[nidx] <= here_clear + gain - 1e-9:
                         continue
                 if di and dj:
@@ -384,7 +390,7 @@ class GridPlanner:
         if len(raw) == 1:
             raw.append(goal_point)
 
-        path = self.simplify(raw, obstacles, escaped)
+        path = self.simplify(raw, obstacles, escaped, ratio)
         min_clear = self.path_clearance(path, obstacles)
         # Verification. The grid guarantees `need` at cell centres; between
         # centres the exact clearance may dip by up to ~half a diagonal cell.
@@ -403,8 +409,10 @@ class GridPlanner:
             expansions=expansions, escaped_start=escaped, goal_adjusted=goal_adjusted,
         )
 
-    def simplify(self, raw: Sequence[Point], obstacles: Sequence[CircleObstacle], escaped: bool) -> List[Point]:
+    def simplify(self, raw: Sequence[Point], obstacles: Sequence[CircleObstacle], escaped: bool,
+                 escape_ratio: Optional[float] = None) -> List[Point]:
         """Greedy line-of-sight shortcutting, checked continuously."""
+        ratio = self.escape_ratio if escape_ratio is None else escape_ratio
         need = self.required_clearance
         if len(raw) <= 2:
             return list(raw)
@@ -427,7 +435,7 @@ class GridPlanner:
             threshold = need
             if escaped and i == 0:
                 threshold = min(need, self.segment_clearance(raw[0], raw[1], obstacles))
-            outward = escaped and self.escape_ratio > 0 and endpoints is not None and endpoints[i] < need
+            outward = escaped and ratio > 0 and endpoints is not None and endpoints[i] < need
             if endpoints is not None and endpoints[i] < threshold - 1e-9:
                 path.append(raw[best])
                 i = best
@@ -441,7 +449,7 @@ class GridPlanner:
                     # Still inside the margin: a shortcut must leave it as
                     # decisively as the grid steps it replaces.
                     target = min(endpoints[j], need)
-                    if target - endpoints[i] < self.escape_ratio * math.dist(raw[i], raw[j]) - 1e-6:
+                    if target - endpoints[i] < ratio * math.dist(raw[i], raw[j]) - 1e-6:
                         continue
                 if self.segment_clearance(raw[i], raw[j], obstacles) >= threshold - 1e-9:
                     best = j

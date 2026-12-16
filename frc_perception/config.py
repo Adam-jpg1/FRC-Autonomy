@@ -863,6 +863,13 @@ class NavigationConfig:
     #: (tests/test_unseen_guard.py stop_look case moves closer to a lost
     #: robot), so it is benchmarked as a sim arm (FRC_SIM_ESCAPE_RATIO) first.
     escape_min_outward_ratio: float = 0.0
+    #: The same rule for exploration only: plans to SEARCH points (no fuel
+    #: in reach) must leave a robot's margin at this ratio.  A search point
+    #: has no reason to scrape along a robot's face; the parked fixture's
+    #: stay-put check failed 10/10 at da8e49a because search routes slid
+    #: around the parked robot to 0.024 m.  Fuel and goal routes keep
+    #: ``escape_min_outward_ratio``.  Tuning value, not a measurement.
+    search_escape_min_outward_ratio: float = 0.5
     #: A stationary search turn is not started while any robot's footprint
     #: circle is within own_robot_radius_m + its radius + this margin: a
     #: turning rectangle swings its corners outward into a robot alongside

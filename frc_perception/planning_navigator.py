@@ -982,7 +982,7 @@ class PlanningNavigator:
             x, y, r = self._lost_disc(t, now - t.last_seen + cfg.unseen_guard_latency_s + 1.0)
             extra.append(CircleObstacle(x, y, r + cfg.unseen_guard_margin_m, t.track_id, "lost"))
         result = self._grid_plan((pose.x, pose.y), (selected.x, selected.y), list(obstacles) + extra,
-                                   goal_tolerance_m=selected.tolerance_m, max_expansions=cfg.max_expansions,
+                                   kind=selected.kind, goal_tolerance_m=selected.tolerance_m, max_expansions=cfg.max_expansions,
                                    deadline_s=cfg.max_plan_time_s)
         self.plans_total += 1
         self.plan_times_s.append(result.plan_time_s)
@@ -1094,8 +1094,10 @@ class PlanningNavigator:
                 out.append(CircleObstacle(t.x, t.y, robot_radius(t, self.cfg), t.track_id, "observed"))
         return out
 
-    def _grid_plan(self, start, goal, obstacles, **kw) -> PlanResult:
+    def _grid_plan(self, start, goal, obstacles, kind=None, **kw) -> PlanResult:
         kw.setdefault("start_obstacles", getattr(self, "_start_obstacles", None))
+        if kind == "search_point":
+            kw.setdefault("escape_ratio", self.cfg.search_escape_min_outward_ratio)
         return self.planner.plan(start, goal, obstacles, **kw)
 
     def moving_now(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
@@ -1254,7 +1256,7 @@ class PlanningNavigator:
                                 length_m=math.dist(start,end))
         else:
             result = self._grid_plan(
-                (pose.x, pose.y), (c.x, c.y), obstacles,
+                (pose.x, pose.y), (c.x, c.y), obstacles, kind=c.kind,
                 goal_tolerance_m=0. if c.sweep else c.tolerance_m,
                 max_expansions=self.cfg.max_expansions,
                 deadline_s=max(budget_left, 0.0),
