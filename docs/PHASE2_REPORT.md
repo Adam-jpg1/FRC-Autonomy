@@ -413,6 +413,18 @@ Decisions:
 - **Shadowed duplicates: kept.** With the close-range fix the two bases are
   equal within noise (3 vs 6 started, 163 vs 173 fuel, 2 frozen each). The
   shadowing keeps the reacquire behaviour the deletion broke.
+- **Crossing regression in that first version (fixed, re-verification
+  queued).** The table above used b9464fb, which put the wide partial
+  circle (1.22 m) around the image-bottom bound, about 0.2 m ahead of our
+  bumper. That circle always covered our own centre, so in the crossing
+  scenario every clipped robot became a deep overlap: the Phase 3 build
+  with the same change collected 0 fuel in all 10 crossing trials (held
+  with `no_route:start_in_collision`). The follow-up places the robot's
+  near face between our own bumper and the bound and its centre a half
+  side to a half diagonal beyond it (`robot_footprint.bounded_center`,
+  regression test in `tests/test_close_range_robot.py`). Parked, crossing
+  and crowd runs of the corrected build are queued; until they finish the
+  crowd row above stands for the first version only.
 - **Freezes are not solved.** With the close-range fix the remaining frozen
   seeds are a robot genuinely beside us: the planner refuses to plan from a
   deep overlap with a robot that is really there, holds, and the defender
