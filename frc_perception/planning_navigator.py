@@ -488,8 +488,22 @@ class PlanningNavigator:
         if selected.kind == "search_point":
             moving_omega, _ = search_rotation(self.cfg)
             if moving_omega and self.drive_profile == "holonomic":
-                motion.omega_radps = moving_omega
+                omega, why = self._moving_search_omega(pose, moving_omega)
+                motion.omega_radps = omega
+                if why:
+                    motion.reason += why
         return self._emit(decision, motion, now)
+
+    def _moving_search_omega(self, pose, rate):
+        """Search rotation added while translating, and a note when held.
+
+        Like the stationary search turn, it holds the heading while a robot
+        is within turning reach: rotating swings our corners toward it.
+        """
+        close = self._robot_in_turning_reach(pose)
+        if close is not None:
+            return 0.0, f"; holding heading: robot #{close[0]} {close[1]:.2f} m away is within turning reach"
+        return rate, ""
 
     def _follow(self, pose, active: ActivePlan, selected: Candidate, face, obstacles) -> FollowCommand:
         """Follower command; while ESCAPING (inside the clearance margin) aim
@@ -1414,11 +1428,12 @@ class PlanningNavigator:
                 vx, vy, omega = self._limit(follow, pose, obstacles, 0.0)
                 if vx is None:
                     return DesiredMotion.stopped("search move blocked inside stopping distance", "imminent_collision")
+                held = ""
                 if moving_omega and self.drive_profile == "holonomic":
-                    omega = moving_omega
+                    omega, held = self._moving_search_omega(pose, moving_omega)
                 return DesiredMotion(vx, vy, omega,
                                      reason="no reachable fuel; moving to search point" +
-                                     (f" ({', '.join(reasons)})" if reasons else ""),
+                                     (f" ({', '.join(reasons)})" if reasons else "") + held,
                                      target=point, confidence=0.0, field_relative=follow.field_relative,
                                      stamp=now, plan_id=self.active.plan_id, drive_profile=self.drive_profile)
             reasons.append(f"search_point:{result.reason}")
