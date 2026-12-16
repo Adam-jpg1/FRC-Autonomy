@@ -102,3 +102,17 @@ def test_box_jitter_near_the_frame_bottom_is_not_ranged_as_ground_contact():
     assert obs.partial
     fx, fy = robot_to_field(obs.x_robot_m, obs.y_robot_m, 4.0, 4.0, 0.0)
     assert math.hypot(fx - robot[0], fy - robot[1]) < obs.extent_radius_m
+
+
+@pytest.mark.parametrize("ahead,side,yaw", [(0.95, 0.0, 0.0), (0.9, -0.4, 0.0),
+                                            (1.0, 0.1, 0.4), (0.95, 0.3, 1.2)])
+def test_a_clipped_robot_is_not_placed_over_our_own_centre(ahead, side, yaw):
+    """Crossing regression: the wide partial circle around the frame-bottom
+    bound covered our own centre, so every clipped robot became a deep
+    overlap and the planner refused to start (0 fuel in 10 crossing trials).
+    The robot's near face lies between our own bumper and the bound."""
+    cfg, cam, app = _setup()
+    det, (obs,) = _observe(cfg, cam, app, (4.0 + ahead, 4.0 + side, yaw, True))
+    assert math.hypot(obs.x_robot_m, obs.y_robot_m) > obs.extent_radius_m
+    fx, fy = robot_to_field(obs.x_robot_m, obs.y_robot_m, 4.0, 4.0, 0.0)
+    assert math.hypot(fx - 4.0 - ahead, fy - 4.0 - side) < obs.extent_radius_m

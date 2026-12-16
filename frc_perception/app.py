@@ -601,7 +601,8 @@ class PerceptionApp:
             if class_name != CLASS_FUEL and self.cfg.ranging.robot_center_model in FOOTPRINT_MODELS:
                 footprint = robot_footprint_from_range(detection, estimate, cam,
                                                        other_robot_half_side(self.cfg),
-                                                       self.cfg.ranging, contact)
+                                                       self.cfg.ranging, contact,
+                                                       own_front_m=own_front_extent(self.cfg))
             fields = dict(
                 camera_id=detection.camera_id,
                 timestamp=detection.capture_timestamp,
@@ -1579,6 +1580,14 @@ def robot_track_rows(tracks, now: float, cfg, default_radius: float):
     return rows
 
 
+def own_front_extent(cfg) -> float:
+    """Distance from our robot centre to our front bumper (robot frame +x)."""
+    nav = cfg.navigation
+    if nav.own_half_length_m is not None:
+        return float(nav.own_half_length_m)
+    return float(nav.own_robot_radius_m) / math.sqrt(2.0)
+
+
 def robot_obstacle_radius(cfg) -> float:
     """Occupancy radius of a robot track whose extent is unknown."""
     from .robot_footprint import enclosing_radius
@@ -1589,7 +1598,7 @@ def robot_obstacle_radius(cfg) -> float:
 
 
 def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
-                               ranging=None, contact_height=None):
+                               ranging=None, contact_height=None, own_front_m=None):
     """Centre + occupancy of a robot from its ranged VISIBLE point (audit M8).
 
     A box cut by the image edge is anchored on its unclipped side, which is a
@@ -1610,6 +1619,10 @@ def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
             return estimate_center_from_edge(float(edge[0]), float(edge[1]), cam.mount_x_m,
                                              cam.mount_y_m, half_side, toward_left=left_cut)
     bounded = getattr(hit, "edge", "bottom") == "frame_bottom"
+    if bounded and own_front_m is not None:
+        from .robot_footprint import bounded_center
+        return bounded_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
+                              half_side, own_front_m)
     estimate = estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
                                half_side, partial=left_cut or right_cut or bounded)
     if (ranging is not None and ranging.robot_center_model == "box_fit" and not estimate.partial

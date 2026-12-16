@@ -140,6 +140,38 @@ def estimate_center_from_edge(edge_x_m: float, edge_y_m: float, camera_x_m: floa
                              (hi - lo) * SQRT2 / 2.0, True)
 
 
+def bounded_center(bound_x_m: float, bound_y_m: float, camera_x_m: float,
+                   camera_y_m: float, half_side_m: float,
+                   own_front_m: float) -> FootprintEstimate:
+    """Centre of a robot whose lower edge runs off the bottom of the image.
+
+    ``bound_*`` is the ground point under the image's bottom row: the robot's
+    near face is no farther than that along the ray.  It is also no nearer
+    than our own front bumper (``own_front_m`` ahead of our centre), or the
+    two robots would overlap.  The near face is placed midway between those
+    limits and the robot's centre a half side (face-on) to a half diagonal
+    (corner-on) beyond it; the occupied radius adds the remaining spread.
+    """
+    if half_side_m <= 0.0:
+        raise ValueError("half_side_m must be positive")
+    dx, dy = bound_x_m - camera_x_m, bound_y_m - camera_y_m
+    far = math.hypot(dx, dy)
+    if far < 1e-6:
+        return estimate_center(bound_x_m, bound_y_m, camera_x_m, camera_y_m, half_side_m, partial=True)
+    ux, uy = dx / far, dy / far
+    near = 0.0
+    if ux > 1e-3:
+        near = min(max((own_front_m - camera_x_m) / ux, 0.0), far)
+    face = 0.5 * (near + far)
+    spread = 0.5 * (far - near)
+    lo, hi = center_offset_range(half_side_m)
+    depth = face + 0.5 * (lo + hi)
+    return FootprintEstimate(camera_x_m + ux * depth, camera_y_m + uy * depth,
+                             camera_x_m + ux * face, camera_y_m + uy * face,
+                             enclosing_radius(half_side_m) + spread,
+                             0.5 * (hi - lo) + spread, True)
+
+
 def square_corners(cx: float, cy: float, heading: float, half_side_m: float):
     """Corners of a square footprint (evaluation and tests)."""
     c, s = math.cos(heading), math.sin(heading)
