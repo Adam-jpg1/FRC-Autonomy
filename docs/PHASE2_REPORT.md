@@ -294,6 +294,34 @@ acceptable on a real field. Fixing this needs Phase 3 work: wait, sidestep
 or retarget instead of a binary route/no-route decision. It is not a
 tracking problem.
 
+## 6a. Uncrowded collection against Phase 1 (5 seeds, 71–75, motion)
+
+Same seeds and fixtures as the Phase 1 report, collection pieces per trial
+(physical pickups in the sim):
+
+| fixture | Phase 1 (11b152d) | Phase 2 (c67e50d) | median paired Δ | seeds better / worse |
+|---|---|---|---|---|
+| line | 5, 6, 6, 6, 6 | 6, 6, 6, 6, 6 | +0 | 1 / 0 |
+| adjacent | 24, 24, 24, 24, 24 | 24, 23, 24, 24, 24 | +0 | 0 / 1 |
+| wide | 17, 15, 18, 17, 18 | 17, 14, 18, 15, 11 | −1 | 0 / 3 |
+| dense | 40, 40, 36, 42, 37 | 34, 35, 37, 13, 40 | −5 | 2 / 3 |
+
+All 20 trials were timing-qualified. Phase 2 is unchanged on line and
+adjacent and worse on wide and dense. The cause is the Phase 2 unseen-space
+speed cap: the coverage policy translates sideways and backwards relative to
+the single front camera, and the cap slows motion toward space no camera
+has observed. The cap was active in 13–52% of cycles; the two worst trials
+had the highest shares (dense seed 74: 44%, 13 pieces; wide seed 75: 50%,
+11 pieces). Dense seed 74 also started with a stale robot track from a
+robot visible before the fixture's pose reset (harness start-up; it cost
+about 0.4 s).
+
+The cap is correct for safety: moving fast into unobserved space is how the
+Phase 1 rover reversed into a parked robot. The fix is to make the collection
+policy look where it is going (lead the heading toward the direction of
+travel, which with a front intake is also the collecting direction) or to
+add camera coverage. That is Phase 3 work.
+
 ## 7. Jetson processing budget (desktop only)
 
 Crowd runs, 10 seeds, about 10 000 cycles each, same desktop:
