@@ -405,6 +405,7 @@ Fixes, in order:
 | parked | c3f32e3 (1+2) | 0 | 0 | 0 | 0.008 m | spins past the robot |
 | parked | 7dde639 (+3) | 0 | 0 | 0 | 0.271 m | **frozen at start** (median 0.1 m) |
 | parked | **da8e49a (+4)** | 0 | 0 | 0 | 0.024 m | moves (median 1.2 m); slides past it |
+| parked | d51b737, escape ratio 0.5 (arm) | 0 | 0 | 0 | 0.296 m | **frozen** (9 of 10 seeds 0.0 m) |
 | crossing | boxfit | 50 | 59 | 16 | −0.069 m | |
 | crossing | c3f32e3 | 50 | 115 | 26 | −0.068 m | |
 | crossing | 7dde639 | 40 | 282 | 58 | −0.055 m | |
@@ -431,8 +432,12 @@ Decisions:
 - **Parked clearance regressed from about 0.23 m to 0.024 m** while the
   rover now gets past instead of freezing. The rover starts inside the
   parked robot's margin, and its escape route slides around the robot with
-  clearance growing a hair per grid step. Fix 5 addresses that. The
-  `parked_esc` row below records its result.
+  clearance growing a hair per grid step. Fix 5 was meant to address
+  that, but at ratio 0.5 no escape from the start satisfies it, and the
+  rover froze in 9 of 10 seeds. It stays off (default 0). Escaping from
+  inside a parked robot's margin without either freezing or sliding past
+  it needs a decision rule (back away first, then route), not a stricter
+  grid. That work moves to Phase 3.
 - **Remaining crowd behaviour is a decision problem, moved to Phase 3:**
   31–45% of crowd time is "making room" and 24–30% holding. The rover
   starts beside robots, the defender keeps it pinned, and the planner
