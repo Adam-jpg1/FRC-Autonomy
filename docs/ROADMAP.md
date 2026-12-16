@@ -9,7 +9,7 @@ stays disabled.
 |---|---|---|---|
 | 1 | Execution architecture: bounded holonomic motion reference | **Done (simulation).** Position error 10–48 cm → 3–8 cm, 180° turn heading error 28° → 3°, zero command rebuilds | `phase1-execution-dev` 11b152d (`phase-1-execution` e910728 is the earlier handoff) |
 | 2 | Predictive robot tracking and dynamic navigation | **Finishing.** Tracking, parked-robot safety and crossing are improved; crowded navigation is not solved and moves to Phase 3 | `phase2-predictive-navigation` |
-| 3 | Holonomic collection and intelligent coverage, including crowded decision-making | Not started (earlier experiments in `docs/PHASE3*.md` are historical) | `phase3-intelligent-collection` (to be created) |
+| 3 | Holonomic collection and intelligent coverage, including crowded decision-making | **Started.** Benchmark driver with suites and held-out seeds; crowd stall root cause found (`start_in_collision` from predicted occupancy), fix in live verification (earlier experiments in `docs/PHASE3*.md` are historical) | `phase3-intelligent-collection` (local) |
 | 4 | Physical dual-camera validation and Jetson optimization | Preparation only: tools and checklists, no hardware measurements | — |
 | 5 | Hardware calibration and reliability | Not started (needs hardware) | — |
 | 6 | Human-driver benchmarking | Not started (needs drivers and a field) | — |

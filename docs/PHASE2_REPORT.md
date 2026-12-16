@@ -162,6 +162,27 @@ live closed-loop run confirms it (section 6). Without a measured
 `ranging.robot_bumper_top_m` (MUST INPUT), box_fit behaves exactly like
 footprint.
 
+**Live closed-loop check (10 seeds each, simulation, all timing-qualified).**
+Same build (6063641), box_fit against footprint:
+
+| fixture | arm | fuel total | contacts | started by us | worst overlap / clearance | other |
+|---|---|---|---|---|---|---|
+| parked | footprint | 0 (unreachable) | 0 | 0 | worst clearance 0.157 m | moved p50 0.12 m |
+| parked | box_fit | 0 (unreachable) | 0 | 0 | worst clearance 0.232 m | moved p50 3.3 m |
+| crossing | footprint (b6a1d43) | 44 | 164 | 14 | −0.049 m | vetoes 591 |
+| crossing | box_fit | 50 | 59 | 16 | −0.069 m | vetoes 295 |
+| crowd | footprint (b6a1d43, repeat) | 177 | 136 | 33 | −0.019 m | 2 trials froze (fixed later, section 6b) |
+| crowd | box_fit | 166 | 215 | 34 | −0.041 m | vetoes 2636 |
+
+With the footprint estimator the parked robot's centre sits close enough to
+the rover's start that the planner barely moves it (0.03–0.12 m in every
+parked run since parked_v7); with box_fit it searches the open side (3.3 m)
+and still keeps at least 0.23 m. Crossing has a third of the contacts but a
+worse worst overlap; the crowd is within run-to-run noise. Because one
+safety measure got worse in crossing and the bumper top height is a MUST
+INPUT, **box_fit stays opt-in**; it is the leading candidate for the default
+once more crossing trials and a measured bumper height are available.
+
 Velocity in the arc scenario (0.44 m/s) is still poor. It is the
 constant-velocity filter lagging a turning robot, not a centre bias; ctrv
 did not help beyond 0.5 s. A Kalman/IMM filter was not implemented: with the

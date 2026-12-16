@@ -12,8 +12,7 @@ Updated at each verified milestone. Read this first after an interruption.
   c2ba38a reproduce the tested Java tree (6375cb5…). Java tests: 159 run,
   only the 3 known baseline failures (FieldTargetsTest, RobustShotModelTest,
   ShotEvaluatorFixtureParityTest).
-- Tests at 6063641: pytest 995 passed, 2 skipped. `test_decisions.py`
-  27/27 at b6a1d43 (re-run at the checkpoint).
+- Tests at adf6f02: pytest 997 passed, 2 skipped; `test_decisions.py` 27/27.
 
 ## Phase 2 status
 
@@ -22,36 +21,44 @@ Done and measured (simulation):
   calibrated prediction uncertainty, parked-robot hold, versioned
   `Jetson/RobotTracks`, time-indexed Java veto (patch 0017).
 - Hold-guard escape fix (93e3df5) and stationary search-turn guard
-  (b6a1d43).
-- Turn guard, crowd, two 10-seed repeats each side: all contacts
-  2334 → 304, contacts we started 298 → 80, fuel 439 → 344 (−22%).
-  Crossing: contacts we started 22 → 14. **Kept.** With the guard the rover
-  spends ~95% of crowd time making room or holding (a Phase 3 problem).
+  (b6a1d43, **kept**: crowd contacts we started 298 → 80, fuel −22%).
 - Missed vetoes (deduplicated): mostly pushing against robots no camera has
-  seen (453 of 486 in the crowd). Needs coverage or a Java stall detector.
-- box_fit robot centres (6063641, opt-in): offline centre p50 3–4x better,
-  parked-while-turning velocity 0.28 → 0.06 m/s, 0.5 s prediction 0.23 →
-  0.11 m. Live paired runs queued (`scratchpad/p2/batch3.sh`, worktree
-  `/home/user/p2boxfit`: crowd, parked, cross with box_fit).
+  seen. Needs coverage or a Java stall detector.
+- box_fit robot centres (opt-in): offline 3–4x better centres; live parked
+  run moves 3.3 m with 0 contacts (footprint: 0.12 m); crossing has a third
+  of the contacts but a worse worst overlap. **Stays opt-in.**
+- Uncrowded loss against Phase 1 explained (report 6a): start-from-rest
+  speed cap plus off-axis travel during sweep starts and moving search.
+- Crowd freeze (seeds 4 and 9): a stale duplicate robot track. First fix
+  4272eb6 deleted the duplicate: freezes gone, but contacts we started
+  rose 32 → 86 and it broke tests/test_track_reacquire.py. Replaced by
+  adf6f02 (kept, left out of collision checks only): freezes gone; contacts
+  we started 66 vs 33 in one 10-seed run, 45 of them in one seed with a
+  robot approaching outside the camera's view. A repeat
+  (`crowd_shadow_r2`) and crossing run (`cross_shadow`) are queued to
+  decide.
 
-In progress:
-- Batch 2 (`scratchpad/p2/batch2.sh`):
-  1. Phase 1 trajectory-accuracy regression (`tbench_p2`).
-  2. Crowd repeats with the guard (`crowd_turn_r2`) and without it
-     (`crowd_fix_r2`, worktree `/home/user/p2preguard` at 93e3df5).
-  3. Uncrowded live collection (`live_p2`).
-  4. Faults and takeover (`faults_p2`).
-- Batch 3 (`scratchpad/p2/batch3.sh`, starts after batch 2): box_fit live.
-- Recordings, the 60 s crowd demo and browser checks, all to run after the
-  benches finish (not alongside them).
-- Final `docs/PHASE2_REPORT.md` (currently a draft).
+Queue (`scratchpad/queue2.sh`, log `scratchpad/queue2.log`, one sim at a time):
+1. `p3/crowd_start` (Phase 3 candidate d9c95c7, worktree `/home/user/p3cand`).
+2. `p2/crowd_shadow_r2` (adf6f02, worktree `/home/user/p2excl`).
+3. `p3/cross_start`, `p3/parked_start` (d9c95c7).
+4. `p2/cross_shadow` (adf6f02).
+5. `p3/b0_policies` (Phase 3 policy baseline, worktree `/home/user/p3bench`
+   at eeeac00; resumable manifest).
 
-Known open problems, moving to Phase 3:
-- Crowded field: 38–72% of cycles report no feasible route. Collection
-  stays below the Phase 1 endpoint architecture (median 16–21.5 vs 35).
-- Some trials fail a harness check after a full-length run. The reason was
-  not recorded before c67e50d; `closed_loop_smoke.py` now stores it in
-  `metrics["error"]`.
+Still to do for Phase 2: decide adf6f02 from the repeat, recordings and the
+60 s crowd demo (after the benches, never alongside), browser checks,
+remove the draft banner, readiness section, push.
+
+## Phase 3 status (local branch `phase3-intelligent-collection`, not pushed)
+
+- Resumable collection benchmark with named suites and disjoint
+  tuning/held-out seeds (`scripts/sim/collection_bench.py`).
+- Moving-search "scan" mode (opt-in, `navigation.search_moving_mode`).
+- d9c95c7: `start_in_collision` judged on where robots were actually seen;
+  a predicted sweep over our position is escaped. Root cause of the crowd
+  stall: 3291 `start_in_collision` rejections in one 30 s crowd trial.
+  Live verification queued (item 1 above).
 
 ## Bench metrics
 
@@ -80,8 +87,8 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Summarize live_p2 and faults_p2; archive to docs/bench_metrics/phase2.
-2. Summarize batch 3; decide box_fit default.
-3. Recordings and browser checks.
-4. Final Phase 2 report; push.
-5. Create `phase3-intelligent-collection` from that checkpoint.
+1. Summarize the queue as it completes (crowd_summary.py, parked_summary.py,
+   veto_classify.py); archive to docs/bench_metrics.
+2. Decide adf6f02 for Phase 2; finish recordings, browser checks, report; push.
+3. Rebase Phase 3 onto the final Phase 2 commit; decide d9c95c7 from
+   crowd/cross/parked; push the Phase 3 branch.
