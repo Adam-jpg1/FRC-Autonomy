@@ -369,67 +369,74 @@ collection policy look where it is going during transitions, report the
 start-from-rest period separately, and use longer trials so it does not
 dominate the comparison. Camera coverage (rear camera) is Phase 4.
 
-## 6b. Crowd: stale duplicate tracks and robots against our bumper
+## 6b. Late Phase 2 fixes, clean reruns only
 
-Two defects found by tracing individual crowd contacts. All numbers are
-10 seeds, 30 s, simulation; "frozen" means the rover stayed within 0.15 m
-for the whole trial (the run then exits non-zero and is kept as failed).
+All rows are 10 seeds, simulation, and come from benches with one Jetson
+publisher (section 9 explains the withdrawn ones). "Started" counts contact
+onsets where our rover closed faster than the other robot; "worst" is the
+deepest bumper overlap (negative) or the smallest gap (positive). Repeating
+an unchanged build moves contacts by up to ±50% (crowd `turn` vs
+`turn_r2`: 168 vs 136 contacts, 47 vs 33 started), so only large or
+consistent differences are read as effects.
 
-**Stale duplicate track (freeze).** In the turn-guard repeat, seeds 4 and
-9 froze: an unobserved, aging track of a robot that was also being
-observed under a new ID kept a predicted circle over our position, and the
-planner refused to start (`no_route:start_in_collision`). The first fix
-(4272eb6) deleted such duplicates; it removed the freezes but broke
-`tests/test_track_reacquire.py` and more than doubled the contacts we
-started. adf6f02 replaces it: the duplicate is kept for association and
-display but left out of collision checks (`WorldModel.collision_robots`).
+Fixes, in order:
 
-**Robot against our bumper unobserved.** A robot within 0.9–1.05 m of our
-centre (under 0.2 m of gap) fills the bottom of the image. Its ground range
-was refused (`outside_usable_image`), so the robot pressing on us produced
-no observation. When box jitter lifted the clipped edge a few pixels above
-the cutoff, the frame edge was ranged as the robot's contact and the
-observation landed 0.25–0.9 m off. Offline, with the logged true poses of
-crowd seed 5, every frame of the 2 s before contact was refused; live, the
-few that passed were off by 0.25–0.93 m. b9464fb: a robot box whose lower
-edge is within the clip margin of the frame bottom is bounded by the ground
-point under the bottom row and reported partial, with the wide occupancy
-radius (`tests/test_close_range_robot.py`, 8 tests).
+1. **Stale duplicate track kept out of collision checks** (adf6f02): a
+   robot observed under a new ID left its old, unobserved track as a circle
+   over our position, freezing the rover.
+2. **Robot against our bumper observed** (b9464fb, corrected by 7d30e94): a
+   robot box cut by the image bottom is bounded by the ground point under
+   the bottom row; the robot's near face lies between our bumper and that
+   bound (`tests/test_close_range_robot.py`).
+3. **Moving-search rotation held near a robot** (7dde639): spinning while
+   edging past the parked robot swept our corners to 0.008 m of it.
+4. **Start refusal judged on physical evidence** (7afbb29, da8e49a): a
+   predicted sweep over our position is escaped, not refused; a robot seen
+   only cut by the image edge is judged by its measured visible surface,
+   not its 1.22 m partial bound. Without this, fix 3 froze the parked rover
+   at its start in 8 of 10 seeds.
+5. **Optional decisive escape** (d51b737, off by default): each step out of
+   a robot's margin must gain clearance at half its length. Benchmarked as
+   an arm; see the table note.
 
-| build | fuel total (median) | contacts | we started | worst overlap | contact time | frozen |
+| scenario | build | fuel | contacts | started | worst | travel / note |
 |---|---|---|---|---|---|---|
-| turn guard, repeat (b6a1d43) | 177 (18) | 136 | 33 | −0.019 m | 3.4 s | 2 |
-| + shadowed duplicates (adf6f02) | 173 (16.5) | 305 | 66 | −0.080 m | 11.9 s | 0 |
-| + shadowed duplicates, repeat | 156 (15) | 305 | 39 | −0.024 m | 54.8 s | 0 |
-| turn guard + close-range fix (d75cbe1) | 173 (16.5) | 72 | 6 | −0.003 m | 0.2 s | 2 |
-| **shadowed + close-range fix (871a38c = b9464fb)** | **163 (17)** | **66** | **3** | **−0.014 m** | **3.7 s** | **2** |
+| parked | boxfit (before 1) | 0 | 0 | 0 | 0.232 m | moves past (median 3.3 m) |
+| parked | c3f32e3 (1+2) | 0 | 0 | 0 | 0.008 m | spins past the robot |
+| parked | 7dde639 (+3) | 0 | 0 | 0 | 0.271 m | **frozen at start** (median 0.1 m) |
+| parked | **da8e49a (+4)** | 0 | 0 | 0 | 0.024 m | moves (median 1.2 m); slides past it |
+| crossing | boxfit | 50 | 59 | 16 | −0.069 m | |
+| crossing | c3f32e3 | 50 | 115 | 26 | −0.068 m | |
+| crossing | 7dde639 | 40 | 282 | 58 | −0.055 m | |
+| crossing | **da8e49a** | 48 | 214 | 17 | −0.063 m | |
+| crowd | turn guard (b6a1d43), two runs | 167 / 177 | 168 / 136 | 47 / 33 | −0.035 / −0.019 m | |
+| crowd | boxfit | 166 | 215 | 34 | −0.041 m | |
+| crowd | c3f32e3 | 162 | 187 | 44 | −0.025 m | |
+| crowd | 7dde639 | 156 | 159 | 43 | −0.047 m | |
+| crowd | **da8e49a** | 177 | 288 | 29 | −0.039 m | seed 7 alone: 49 fuel, 137 contacts |
 
 Decisions:
-- **Close-range fix: kept.** On both bases it cuts the contacts we started
-  to 3–6 (from 33–66) and the worst overlap to −0.003…−0.014 m, at a fuel
-  cost within the run-to-run noise (−2% against the turn-guard repeat, −1%
-  against the mean of the two shadowed runs).
-  Most remaining contacts are robots driving into us (we started 3 of 66).
-- **Shadowed duplicates: kept.** With the close-range fix the two bases are
-  equal within noise (3 vs 6 started, 163 vs 173 fuel, 2 frozen each). The
-  shadowing keeps the reacquire behaviour the deletion broke.
-- **Crossing regression in that first version (fixed, re-verification
-  queued).** The table above used b9464fb, which put the wide partial
-  circle (1.22 m) around the image-bottom bound, about 0.2 m ahead of our
-  bumper. That circle always covered our own centre, so in the crossing
-  scenario every clipped robot became a deep overlap: the Phase 3 build
-  with the same change collected 0 fuel in all 10 crossing trials (held
-  with `no_route:start_in_collision`). The follow-up places the robot's
-  near face between our own bumper and the bound and its centre a half
-  side to a half diagonal beyond it (`robot_footprint.bounded_center`,
-  regression test in `tests/test_close_range_robot.py`). Parked, crossing
-  and crowd runs of the corrected build are queued; until they finish the
-  crowd row above stands for the first version only.
-- **Freezes are not solved.** With the close-range fix the remaining frozen
-  seeds are a robot genuinely beside us: the planner refuses to plan from a
-  deep overlap with a robot that is really there, holds, and the defender
-  keeps us pinned. That is a decision problem (escape instead of refusing),
-  moved to Phase 3.
+- **Fixes 1–4 are kept.** Each removes a reproduced failure with a test
+  that failed first. Fix 4 is what makes fix 3 usable. On the
+  benchmarks, da8e49a has the fewest contacts started by us in the crowd
+  (29) and close to the fewest in crossing (17), no parked contact and no
+  freeze. Its total contacts are high in crossing and crowd. Most of those
+  are other robots driving into a rover that is holding or escaping. That
+  is a Phase 3 decision problem (see below), not a perception defect.
+- **The close-range fix's effect on contacts is not established.** The
+  earlier "contacts we started fall to 3–6" came from the contaminated
+  window, where a crawling rover started almost nothing. Its justification
+  is the reproduced observation defect itself (offline: every frame of the
+  2 s before contact was refused).
+- **Parked clearance regressed from about 0.23 m to 0.024 m** while the
+  rover now gets past instead of freezing. The rover starts inside the
+  parked robot's margin, and its escape route slides around the robot with
+  clearance growing a hair per grid step. Fix 5 addresses that. The
+  `parked_esc` row below records its result.
+- **Remaining crowd behaviour is a decision problem, moved to Phase 3:**
+  31–45% of crowd time is "making room" and 24–30% holding. The rover
+  starts beside robots, the defender keeps it pinned, and the planner
+  offers hold, escape or nothing; it never weighs a different region.
 
 ## 7. Jetson processing budget (desktop only)
 
