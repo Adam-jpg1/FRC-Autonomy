@@ -108,6 +108,67 @@ steady motion, so for roughly half a second after a manoeuvre the
 prediction should be treated as only as good as its (wider) uncertainty
 circle.
 
+### 3.1 Why the centre targets were missed, and the box_fit estimator
+
+Investigation (§3.2 of the brief). Our own pose is exact in this bench, so
+capture-time pose is not the cause here. With box noise off, a parked robot
+seen while we only turn in place still moved 0.1–0.3 m in the estimate. The
+footprint model ranges the box's bottom-CENTRE pixel. The lowest row of a
+bumper box belongs to the nearest corner, but its centre column does not, so
+off the image centre that pixel is not a point on the robot. The tracker
+reads the drift as velocity: 0.28 m/s for a parked robot (parked, we turn)
+and 0.50 m/s (close parked, we turn).
+
+`robot_center_model = "box_fit"` (`frc_perception/robot_box_fit.py`) fits a
+square bumper band to all four box edges (Gauss-Newton, 12 yaw starts,
+vectorized, desktop well under 4 ms per detection). It keeps the footprint
+estimate for clipped boxes, for fits with an RMS edge residual above 6 px or
+a move of more than 0.5 m, and when the bumper top height is unknown. The
+occupancy radius is unchanged (still every orientation). The fitted yaw is
+not reported: a square looks the same every 90°.
+
+Same bench, same 5 seeds:
+
+| scenario | centre p50 footprint → box_fit | velocity p50 footprint → box_fit |
+|---|---|---|
+| approach | 0.128 → 0.033 m | 0.07 → 0.05 m/s |
+| arc | 0.113 → 0.045 | 0.47 → 0.44 |
+| brake | 0.141 → 0.037 | 0.12 → 0.10 |
+| close pair | 0.123 → 0.049 | 0.17 → 0.13 |
+| close parked, we turn | 0.106 → 0.008 | 0.50 → 0.03 |
+| cross | 0.136 → 0.035 | 0.30 → 0.08 |
+| five robots | 0.109 → 0.032 | 0.20 → 0.19 |
+| camera handoff | 0.176 → 0.176 | 0.15 → 0.15 |
+| occlusion | 0.092 → 0.007 | 0.02 → 0.02 |
+| parked, we turn | 0.085 → 0.016 | 0.28 → 0.06 |
+| reverse | 0.144 → 0.039 | 0.29 → 0.10 |
+
+| horizon | p50 steady, footprint → box_fit | p50 abrupt, footprint → box_fit | coverage box_fit |
+|---|---|---|---|
+| 0.25 s | 0.18 → 0.09 m | 0.19 → 0.10 m | 96.5% |
+| 0.5 s | 0.23 → 0.11 m | 0.48 → 0.24 m | 97.9% |
+| 1.0 s | 0.37 → 0.30 m | 0.89 → 0.63 m | 98.5% |
+| 1.5 s | 0.58 → 0.40 m | 1.70 → 1.81 m | 100% |
+
+Two caveats. First, the five-robot scenario showed 2 IDs for one robot in 2
+of 5 seeds. That is a fixture artifact: the scripted circling robot drives
+through the parked robot (centres 0.26 m apart, which cannot happen
+physically), so the bench's nearest-track scoring credits it with the parked
+robot's track. The tracks themselves did not swap. The fixture is left
+unchanged. Second, this is exact only for the simulated square band. Real
+labels, bumper shapes, lens calibration and box noise make the gain smaller;
+it must be re-measured on recordings. **Default stays `footprint`** until a
+live closed-loop run confirms it (section 6). Without a measured
+`ranging.robot_bumper_top_m` (MUST INPUT), box_fit behaves exactly like
+footprint.
+
+Velocity in the arc scenario (0.44 m/s) is still poor. It is the
+constant-velocity filter lagging a turning robot, not a centre bias; ctrv
+did not help beyond 0.5 s. A Kalman/IMM filter was not implemented: with the
+centre bias removed, the remaining velocity errors are concentrated in
+turning and the first 0.5 s after a manoeuvre, and the measured gain from
+ctrv was negative, so there is no measured case for it yet.
+
 Blind zones (bearing only; there is also about 0.4–0.6 m of near-range
 blind zone below the camera):
 
@@ -143,7 +204,40 @@ observed.
 | Phase 2, legacy veto, before fixes | 35 | 70 | 27 | −0.063 m | 1625 / 195 / 375 |
 | Phase 2, tracks veto, before fixes | 40 | 147 | 35 | −0.103 m | 574 / 13 / 696 |
 | Phase 2, legacy veto, 93e3df5 | 33 | 102 | 18 | −0.021 m | 1598 / 206 / 556 |
-| **Phase 2, tracks veto, 93e3df5** | **47** | **72** | **22** | **−0.061 m** | **108 / 6 / 967** |
+| Phase 2, tracks veto, 93e3df5 | 47 | 72 | 22 | −0.061 m | 108 / 6 / 691 |
+| **Phase 2, tracks veto, b6a1d43 (turn guard)** | **44** | **164** | **14** | **−0.049 m** | **134 / 8 / 728** |
+
+Missed-veto counts are now deduplicated: the Java side re-evaluates the same
+request (heartbeat and stamp) several times, and earlier drafts counted each
+copy, which gave 967 for 93e3df5 instead of 691.
+
+With the turn guard, total contacts rose (72 to 164), but contacts we
+started fell (22 to 14). Fuel paired against 93e3df5: 6 seeds better, 2
+worse. The extra contacts are robots driving into a rover that now holds
+its heading instead of turning away; the rover started fewer of them, and
+the worst overlap is smaller. In the crowd the guard reduced both totals
+(section 6), so the guard stays.
+
+### What the missed conflicts are (deduplicated, 1 s horizon)
+
+| category | Phase 1 motion | 93e3df5 | b6a1d43 |
+|---|---|---|---|
+| missed total | 451 | 691 | 728 |
+| already touching and pushing (closing > 0.1 m/s) | 161 | 147 | 307 |
+| already touching, sliding | 7 | 11 | 17 |
+| constant-velocity artifact (no conflict with the true future) | 99 | 189 | 181 |
+| no contact followed within 1 s | 35 | 175 | 97 |
+| a contact followed that we started | 66 | 133 | 25 |
+| a contact followed that the other robot started | 83 | 36 | 101 |
+
+Joining the pushing requests with the decision log (`scripts/sim/push_analysis.py`)
+shows the cause. In the crowd, 453 of 486 pushing requests had the touching robot
+outside the front camera's view, and 434 were against a robot that had never been
+tracked in the previous 3 s. The Java veto checks the tracks the Jetson sends, so
+it cannot veto a robot no camera has seen. The fix is coverage (rear or wider
+cameras, Phase 4 hardware) and a drivetrain stall or contact detector on the Java
+side (Phase 3/4). It is not a veto-logic bug, and shrinking or loosening the veto
+would not change it.
 
 "Necessary", "unnecessary" and "missed" are judged against truth over a
 1 s horizon (`scripts/sim/veto_classify.py`). They depend on that horizon.
@@ -165,7 +259,26 @@ hold guard now does that.
 | Phase 2, tracks veto, accel 0.3 (confirmation run, 7a3fc35) | 21.5 / 212 | 120 | −0.039 m | 72% |
 | Phase 2, 93e3df5, single camera | 16 / 192 | 178 | −0.043 m | 53% |
 | Phase 2, 93e3df5, front + rear | 18 / 228 | 178 | −0.052 m | 38% |
-| Phase 2, b6a1d43 (turn guard), single camera | pending (bench running) | | | |
+| Phase 2, 93e3df5, single camera, repeat | 20 / 247 | 120 | −0.037 m | 49% |
+| **Phase 2, b6a1d43 (turn guard), single camera** | **16.5 / 167** | **47** | **−0.035 m** | 6% (+37% hold) |
+| **Phase 2, b6a1d43 (turn guard), single camera, repeat** | **18 / 177** | **33** | **−0.019 m** | 1% (+44% hold) |
+
+Turn guard, pooled over both repeats (20 trials each side, all timing-qualified):
+
+| | before guard (93e3df5) | with guard (b6a1d43) |
+|---|---|---|
+| all contacts | 1212 + 1122 = 2334 | 168 + 136 = 304 (−87%) |
+| contacts we started | 178 + 120 = 298 | 47 + 33 = 80 (−73%) |
+| worst overlap | −0.043 / −0.037 m | −0.035 / −0.019 m |
+| fuel total | 192 + 247 = 439 | 167 + 177 = 344 (−22%) |
+| time share: making room / hold / no route | 30% / 0% / 49% | 52% / 44% / 1% (repeat) |
+
+Decision: **keep the guard.** It removes most contacts, including the
+rotations into robots during "no feasible route" that caused the extra
+contacts we started before it. The cost is real: 22% less fuel. With the
+guard, the rover spends about 95% of crowd time making room or holding, so
+crowd throughput is now limited by decision-making (when to wait, sidestep
+or retarget), not by safety or tracking. That work moves to Phase 3.
 
 The same code at accel 0.3 gave 72 and then 120 contacts we started on
 two runs of the same 10 seeds. Run-to-run variation in this scenario is
