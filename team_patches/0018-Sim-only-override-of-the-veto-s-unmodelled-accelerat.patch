@@ -1,0 +1,48 @@
+From 47948c2a51e8de762b13e1d38ceb77c1a1e532a4 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Wed, 16 Dec 2026 01:06:31 +0000
+Subject: [PATCH 18/19] Sim-only override of the veto's unmodelled-acceleration
+ term for parameter studies
+
+---
+ .../robot/commands/autopilot/RobotTracks.java   | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/RobotTracks.java b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+index edb87d5..5530ba5 100644
+--- a/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
++++ b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+@@ -25,6 +25,21 @@ public final class RobotTracks {
+     public static final int VELOCITY_VALID = 1;
+     public static final int PARTIAL = 2;
+ 
++    /** Unmodelled acceleration of other robots over our stopping horizon (m/s^2). Simulation can
++     *  override it with FRC_SIM_OBSTACLE_ACCEL for parameter studies; the robot uses the constant. */
++    static final double ACCEL = simOverride("FRC_SIM_OBSTACLE_ACCEL", Constants.Jetson.OBSTACLE_ACCEL_MPS2);
++
++    private static double simOverride(String name, double value) {
++        String text = edu.wpi.first.wpilibj.RobotBase.isSimulation() ? System.getenv(name) : null;
++        if (text == null) return value;
++        try {
++            double parsed = Double.parseDouble(text);
++            return Double.isFinite(parsed) && parsed >= 0 ? parsed : value;
++        } catch (NumberFormatException e) {
++            return value;
++        }
++    }
++
+     private final double[] v;
+     public final int count;
+ 
+@@ -114,7 +129,7 @@ public final class RobotTracks {
+                 double tau = Math.min(age0 + t, Constants.Jetson.OBSTACLE_MAX_PREDICTION_S);
+                 // Prediction uncertainty grows from the published sigma with unmodelled acceleration.
+                 double a = Math.min(tracks.ageS(i), tau);
+-                double grow = 0.5 * Constants.Jetson.OBSTACLE_ACCEL_MPS2 * (tau * tau - a * a);
++                double grow = 0.5 * ACCEL * (tau * tau - a * a);
+                 double reach = own + tracks.radius(i) + tracks.sigma(i) + Math.max(0, grow);
+                 double ox = tracks.x(i) + tracks.vx(i) * tau - pose.getX();
+                 double oy = tracks.y(i) + tracks.vy(i) * tau - pose.getY();
+-- 
+2.43.0
+

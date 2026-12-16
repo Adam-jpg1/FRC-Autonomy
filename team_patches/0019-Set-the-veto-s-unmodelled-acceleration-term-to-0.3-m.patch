@@ -1,0 +1,29 @@
+From 0670302c1b030e11358a3b266bd64b6492c0a177 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Wed, 16 Dec 2026 01:20:24 +0000
+Subject: [PATCH 19/19] Set the veto's unmodelled-acceleration term to 0.3
+ m/s^2 from the crowd study
+
+---
+ src/main/java/frc/robot/constants/Constants.java | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/frc/robot/constants/Constants.java b/src/main/java/frc/robot/constants/Constants.java
+index e415357..c379320 100644
+--- a/src/main/java/frc/robot/constants/Constants.java
++++ b/src/main/java/frc/robot/constants/Constants.java
+@@ -133,7 +133,10 @@ public final class Constants {
+         public static final double OBSTACLE_BRAKE_MPS2 = 2.0; // Assumed deceleration.
+         public static final double OBSTACLE_MARGIN_M = 0.1; // Extra clearance around our footprint.
+         public static final double OWN_RADIUS_M = 0.5 * Math.hypot(0.84, 0.86); // Circle around our 0.84 x 0.86 m frame.
+-        public static final double OBSTACLE_ACCEL_MPS2 = 1.0; // Unmodelled acceleration of other robots (simulation-calibrated).
++        // Unmodelled acceleration of other robots over our stopping horizon. Simulation study (10-seed
++        // crowd, Phase 2 report): 1.0 vetoed 4x as often as the legacy check; 0.3 started the fewest
++        // contacts and collected more; 0 started twice as many contacts. Not hardware-validated.
++        public static final double OBSTACLE_ACCEL_MPS2 = 0.3;
+         public static final double OBSTACLE_MAX_PREDICTION_S = 2.0; // Never extrapolate a track further than this.
+         public static final double OBSTACLE_STEP_S = 0.02; // Time step of the swept check.
+         // Motion-reference execution (bounded, expiring field vx/vy/omega + pose from the Jetson).
+-- 
+2.43.0
+

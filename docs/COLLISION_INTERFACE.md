@@ -77,6 +77,13 @@ Each robot is predicted forward at constant velocity from its last
 observation. Its total age is capped at `OBSTACLE_MAX_PREDICTION_S`, and its
 radius grows by the published sigma plus `½·OBSTACLE_ACCEL_MPS2·t²`.
 
+`OBSTACLE_ACCEL_MPS2` (unmodelled acceleration of the other robot) is 0.3
+m/s². The value comes from the 10-seed crowd study (accel 0, 0.3 and 1.0 m/s²;
+results in `docs/PHASE2_REPORT.md`): 0.3 had the fewest contacts that we
+started. It is a simulation-tuned placeholder. In simulation only, the
+environment variable `FRC_SIM_OBSTACLE_ACCEL` overrides it for parameter
+studies; it has no effect on a real robot.
+
 Contact means the distance between centres is at most our circle
 (`OWN_RADIUS_M + OBSTACLE_MARGIN_M`) plus the robot radius plus the
 uncertainty. The veto stops translation when:
@@ -109,6 +116,7 @@ Unit tests: `RobotTracksTest` (Java) and `tests/test_robot_tracks_message.py`
   is measured on carpet.
 - **Own footprint:** modeled as a circle around the 0.84 × 0.86 m frame.
   This is pessimistic sideways. An oriented box is future work.
-- **Prediction constants:** calibrated against simulated robots only.
+- **Prediction constants:** calibrated against simulated robots only,
+  including `OBSTACLE_ACCEL_MPS2` = 0.3.
 - **Detection range and field of view:** they set how early a robot appears
   at all, and must be measured with the real camera.
