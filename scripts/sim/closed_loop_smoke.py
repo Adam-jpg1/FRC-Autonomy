@@ -396,6 +396,11 @@ def run(args):
                 result[name] = {str(q): values[round((len(values)-1)*q/100)] for q in (50,95,99,100)}
         result["pieces_per_minute"] = result["collected"]*60/rows[-1]["t"]
         result["passed"] = True
+    except BaseException as exc:
+        # Recorded so a failed trial can be classified later (benchmark
+        # manifests keep failed trials instead of dropping them).
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        raise
     finally:
         try:
             if os.environ.get("FRC_SIM_SESSION") and session.get() != os.environ["FRC_SIM_SESSION"]:

@@ -1,0 +1,7056 @@
+{
+ "label": "accel sweep 0/0.3",
+ "commit": "dcd933c",
+ "source": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep",
+ "manifest": {
+  "completed": 20
+ },
+ "trials": [
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "1",
+   "repeat": 1,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-1/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-1/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "1",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 1,
+    "reset_seq": 295649912708380,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4200.050251394,
+    "duration_clock": "physics",
+    "initial_ticks": 1049,
+    "end_ticks": 8554,
+    "end_host_s": 30.005390586999965,
+    "elapsed_physics_s": 30.02,
+    "max_displacement_m": 2.7840621246039956,
+    "collected": 16,
+    "time_to_first_pickup_s": 0.46651692999967054,
+    "valid_fraction": 0.8097165991902834,
+    "physics_realtime_factor": 1.0011612262628038,
+    "clock_quality": {
+     "host_s": 29.9851738010002,
+     "physics_s": 29.996000000000002,
+     "ratio": 1.0003610517341555,
+     "min_one_second": 0.9669895692174938,
+     "max_one_second": 1.0321226851250414,
+     "window_stdev": 0.011719847265527685,
+     "qualified": true
+    },
+    "goal_changes": 498,
+    "observed_goal_age_ms": {
+     "50": 29.422,
+     "95": 114.361,
+     "99": 177.803,
+     "100": 236.695
+    },
+    "pose_error_m": {
+     "50": 0.010037832109238505,
+     "95": 0.6558237618008155,
+     "99": 0.7060135134526271,
+     "100": 0.7136636345199494
+    },
+    "perception_latency_ms": {
+     "50": 69.1953219993593,
+     "95": 208.63284100050805,
+     "99": 244.90325399983703,
+     "100": 261.1034399997152
+    },
+    "sampled_accepted_age_ms": {
+     "50": 19.776,
+     "95": 104.487,
+     "99": 164.239,
+     "100": 194.823
+    },
+    "pieces_per_minute": 32.01581536350072,
+    "recorded_cycles": 794,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.9851738010002,
+     "physics_s": 29.996000000000002,
+     "ratio": 1.0003610517341555,
+     "min_one_second": 0.9669895692174938,
+     "max_one_second": 1.0321226851250414,
+     "window_stdev": 0.011719847265527685,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 1,
+    "architecture": "motion",
+    "collected": 16,
+    "last_pickup_s": 13.824,
+    "starts": 0,
+    "events": {
+     "6": 7
+    },
+    "vetoes": 62.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 79.886
+    },
+    "release": null,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 636,
+      "50": 10.911,
+      "95": 20.048,
+      "99": 20.489,
+      "100": 30.665
+     },
+     "poll_request_ms": {
+      "n": 636,
+      "50": 0.421,
+      "95": 0.652,
+      "99": 1.043,
+      "100": 27.969
+     },
+     "publish_poll_ms": {
+      "n": 636,
+      "50": 10.496,
+      "95": 19.604,
+      "99": 20.23,
+      "100": 20.488
+     },
+     "cycle_to_output_ms": {
+      "n": 636,
+      "50": 8.094167000308516,
+      "95": 44.0117049993205,
+      "99": 173.35903699949995,
+      "100": 202.8434659996492
+     },
+     "output_to_nt_set_ms": {
+      "n": 636,
+      "50": 0.043994000407110434,
+      "95": 0.09591199977876386,
+      "99": 0.18055700002150843,
+      "100": 0.36262300000089454
+     },
+     "proposal_request_mps": {
+      "n": 96,
+      "50": 0.10511598262794553,
+      "95": 2.3274595742645814,
+      "99": 3.299515050282292,
+      "100": 3.4109062238483516
+     },
+     "proposal_observed_mps": {
+      "n": 96,
+      "50": 0.15783071215204703,
+      "95": 1.529691288781894,
+      "99": 3.4370374907125387,
+      "100": 3.451753327945175
+     },
+     "proposal_request_radps": {
+      "n": 96,
+      "50": 0.11269149781151877,
+      "95": 0.8602788445033429,
+      "99": 1.831813336651963,
+      "100": 2.0795718996846686
+     },
+     "request_observed_mps": {
+      "n": 1211,
+      "50": 0.05863074543469414,
+      "95": 0.3026551946983986,
+      "99": 0.8257585453312326,
+      "100": 1.382312847705966
+     },
+     "veto": {
+      "n": 1211,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1211,
+      "50": 0.4099691921762038,
+      "95": 1.6130903171137525,
+      "99": 2.293936279773902,
+      "100": 2.6805946567673815
+     },
+     "path_request_mps": {
+      "n": 1211,
+      "50": 0.0,
+      "95": 0.3499999999999999,
+      "99": 1.0795521238147057,
+      "100": 1.8000253755825943
+     },
+     "wheel_vector_error_mps": {
+      "n": 4844,
+      "50": 0.13907372619027794,
+      "95": 0.7323579603662304,
+      "99": 1.3166121273738185,
+      "100": 1.8168654983781338
+     },
+     "wheel_target_abs": {
+      "n": 4844,
+      "50": 0.3856632072382384,
+      "95": 0.6024563852210754,
+      "99": 1.123496934158152,
+      "100": 2.102429599334758
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1209,
+      "50": 19.992999999885797,
+      "95": 23.495000000366417,
+      "99": 24.52900000025693,
+      "100": 2496.658000000025
+     },
+     "request_interval_ms": {
+      "n": 1210,
+      "50": 19.996,
+      "95": 20.322,
+      "99": 22.149,
+      "100": 2499.838
+     },
+     "replacement_dxy": {
+      "n": 6,
+      "50": 0.016405278836017806,
+      "95": 0.06404907955627334,
+      "99": 0.06404907955627334,
+      "100": 0.06404907955627334
+     },
+     "replacement_degrees": {
+      "n": 6,
+      "50": 0.17234577343890328,
+      "95": 4.1907851477184925,
+      "99": 4.1907851477184925,
+      "100": 4.1907851477184925
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.006418500483304612,
+    "contacts": 127,
+    "contact_s": 5.699605980997148,
+    "initiated_by_us": 0,
+    "rel_speed_mps": 8.798106171038684,
+    "near_misses": 8,
+    "worst_t": 27.277015081000172,
+    "samples": 1482
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "1",
+   "repeat": 1,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-1/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-1/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "1",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 1,
+    "reset_seq": 1901251227172487,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4237.023357745,
+    "duration_clock": "physics",
+    "initial_ticks": 1027,
+    "end_ticks": 8528,
+    "end_host_s": 30.015895114999694,
+    "elapsed_physics_s": 30.004,
+    "max_displacement_m": 1.80216074134431,
+    "collected": 21,
+    "time_to_first_pickup_s": 0.464792505999867,
+    "valid_fraction": 0.9723719676549866,
+    "physics_realtime_factor": 1.0002765215170015,
+    "clock_quality": {
+     "host_s": 29.99569888499991,
+     "physics_s": 29.984,
+     "ratio": 0.9996099812494864,
+     "min_one_second": 0.9636399264472754,
+     "max_one_second": 1.034145287256048,
+     "window_stdev": 0.012729469055735796,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.104666000406723,
+    "goal_changes": 845,
+    "observed_goal_age_ms": {
+     "50": 26.443,
+     "95": 46.753,
+     "99": 53.003,
+     "100": 79.34
+    },
+    "pose_error_m": {
+     "50": 0.2842668158812012,
+     "95": 0.9379532408782104,
+     "99": 0.944556359480505,
+     "100": 0.9471903010596885
+    },
+    "perception_latency_ms": {
+     "50": 68.16320100006124,
+     "95": 90.78957499968965,
+     "99": 108.48853700008476,
+     "100": 143.8548450005328
+    },
+    "sampled_accepted_age_ms": {
+     "50": 16.657,
+     "95": 33.061,
+     "99": 36.853,
+     "100": 46.208
+    },
+    "pieces_per_minute": 42.006013101967135,
+    "recorded_cycles": 892,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.99569888499991,
+     "physics_s": 29.984,
+     "ratio": 0.9996099812494864,
+     "min_one_second": 0.9636399264472754,
+     "max_one_second": 1.034145287256048,
+     "window_stdev": 0.012729469055735796,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 1,
+    "architecture": "motion",
+    "collected": 21,
+    "last_pickup_s": 27.86,
+    "starts": 0,
+    "events": {
+     "6": 1
+    },
+    "vetoes": 20.0,
+    "sampled_response_ms": {},
+    "release": 20.104666000406723,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 868,
+      "50": 10.463,
+      "95": 19.616,
+      "99": 20.245,
+      "100": 21.873
+     },
+     "poll_request_ms": {
+      "n": 868,
+      "50": 0.353,
+      "95": 0.532,
+      "99": 0.707,
+      "100": 5.708
+     },
+     "publish_poll_ms": {
+      "n": 868,
+      "50": 10.103,
+      "95": 19.211,
+      "99": 19.825,
+      "100": 20.247
+     },
+     "cycle_to_output_ms": {
+      "n": 868,
+      "50": 8.782152000094356,
+      "95": 17.96038900010899,
+      "99": 32.01114600051369,
+      "100": 45.45346599934419
+     },
+     "output_to_nt_set_ms": {
+      "n": 868,
+      "50": 0.04149699998379219,
+      "95": 0.09331000001111533,
+      "99": 0.15227000039885752,
+      "100": 0.3585619997465983
+     },
+     "proposal_request_mps": {
+      "n": 14,
+      "50": 0.0011984856431711394,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_observed_mps": {
+      "n": 14,
+      "50": 0.011856890166955758,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_request_radps": {
+      "n": 14,
+      "50": 0.0057294927705155985,
+      "95": 0.03090485296568246,
+      "99": 0.032955610838829585,
+      "100": 0.032955610838829585
+     },
+     "request_observed_mps": {
+      "n": 1454,
+      "50": 0.10288836432260776,
+      "95": 0.1902047188922056,
+      "99": 0.2613754443925944,
+      "100": 0.48695797995865847
+     },
+     "veto": {
+      "n": 1454,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1454,
+      "50": 0.8521939546126346,
+      "95": 1.2313817065561654,
+      "99": 1.3690222029638646,
+      "100": 1.8851952339809304
+     },
+     "path_request_mps": {
+      "n": 1454,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.0,
+      "100": 0.002024630723037301
+     },
+     "wheel_vector_error_mps": {
+      "n": 5816,
+      "50": 0.304166022285211,
+      "95": 0.6080768746544657,
+      "99": 0.7750938799104924,
+      "100": 1.0109846904273123
+     },
+     "wheel_target_abs": {
+      "n": 5816,
+      "50": 0.4105269751860246,
+      "95": 0.44588174167559774,
+      "99": 0.4621953338959186,
+      "100": 0.4797401440067376
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1453,
+      "50": 19.913000000087777,
+      "95": 20.9869999998773,
+      "99": 24.690000000191503,
+      "100": 640.0050000002011
+     },
+     "request_interval_ms": {
+      "n": 1453,
+      "50": 19.996,
+      "95": 20.331,
+      "99": 21.48,
+      "100": 640.059
+     },
+     "replacement_dxy": {
+      "n": 1,
+      "50": 0.0066468905737510015,
+      "95": 0.0066468905737510015,
+      "99": 0.0066468905737510015,
+      "100": 0.0066468905737510015
+     },
+     "replacement_degrees": {
+      "n": 1,
+      "50": 6.530464447411772,
+      "95": 6.530464447411772,
+      "99": 6.530464447411772,
+      "100": 6.530464447411772
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.04761496383225694,
+    "contacts": 207,
+    "contact_s": 9.32720187799805,
+    "initiated_by_us": 8,
+    "rel_speed_mps": 6.030347522681597,
+    "near_misses": 8,
+    "worst_t": 11.053745781000544,
+    "samples": 1484
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "2",
+   "repeat": 2,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-2/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-2/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "2",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 2,
+    "reset_seq": 426324203202936,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4274.331707293,
+    "duration_clock": "physics",
+    "initial_ticks": 1062,
+    "end_ticks": 8566,
+    "end_host_s": 30.03312817599999,
+    "elapsed_physics_s": 30.016000000000002,
+    "max_displacement_m": 1.831581429603628,
+    "collected": 24,
+    "time_to_first_pickup_s": 0.4470764439993218,
+    "valid_fraction": 0.9763513513513513,
+    "physics_realtime_factor": 1.0001052190923045,
+    "clock_quality": {
+     "host_s": 30.01283246299954,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9994391577995749,
+     "min_one_second": 0.9626372966862233,
+     "max_one_second": 1.03072147967699,
+     "window_stdev": 0.01205923546785923,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.16143299988471,
+    "goal_changes": 781,
+    "observed_goal_age_ms": {
+     "50": 26.298,
+     "95": 46.505,
+     "99": 54.556,
+     "100": 93.376
+    },
+    "pose_error_m": {
+     "50": 0.12991078950797286,
+     "95": 0.6400083593630703,
+     "99": 0.7519444650764109,
+     "100": 0.7759043464443361
+    },
+    "perception_latency_ms": {
+     "50": 72.84010999956081,
+     "95": 95.40177399958338,
+     "99": 106.4343709995228,
+     "100": 133.83809700007987
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.443,
+     "95": 34.153,
+     "99": 41.751,
+     "100": 85.847
+    },
+    "pieces_per_minute": 47.97946147031311,
+    "recorded_cycles": 892,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 30.01283246299954,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9994391577995749,
+     "min_one_second": 0.9626372966862233,
+     "max_one_second": 1.03072147967699,
+     "window_stdev": 0.01205923546785923,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 2,
+    "architecture": "motion",
+    "collected": 24,
+    "last_pickup_s": 29.296,
+    "starts": 0,
+    "events": {
+     "6": 3
+    },
+    "vetoes": 134.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 20.16143299988471,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 869,
+      "50": 10.9,
+      "95": 19.708,
+      "99": 20.768,
+      "100": 24.335
+     },
+     "poll_request_ms": {
+      "n": 869,
+      "50": 0.419,
+      "95": 0.622,
+      "99": 0.885,
+      "100": 16.048
+     },
+     "publish_poll_ms": {
+      "n": 869,
+      "50": 10.411,
+      "95": 19.159,
+      "99": 20.187,
+      "100": 23.97
+     },
+     "cycle_to_output_ms": {
+      "n": 869,
+      "50": 14.246179000110715,
+      "95": 26.82021500004339,
+      "99": 34.08138200029498,
+      "100": 80.08058500035986
+     },
+     "output_to_nt_set_ms": {
+      "n": 869,
+      "50": 0.0583949995416333,
+      "95": 0.11440400066931034,
+      "99": 0.20824199964408763,
+      "100": 0.9825770002862555
+     },
+     "request_observed_mps": {
+      "n": 1459,
+      "50": 0.10347853221058712,
+      "95": 0.2185368587987586,
+      "99": 0.36326499520668876,
+      "100": 0.9204686165981483
+     },
+     "veto": {
+      "n": 1459,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1459,
+      "50": 0.6933016983358589,
+      "95": 1.350341929292699,
+      "99": 2.0957190413335436,
+      "100": 3.124642742748268
+     },
+     "path_request_mps": {
+      "n": 1459,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.0,
+      "100": 0.8992088509653579
+     },
+     "wheel_vector_error_mps": {
+      "n": 5836,
+      "50": 0.33240034646060884,
+      "95": 0.7097505887907436,
+      "99": 1.0273654802376246,
+      "100": 1.8819717813813923
+     },
+     "wheel_target_abs": {
+      "n": 5836,
+      "50": 0.4052100489540514,
+      "95": 0.5420478832264899,
+      "99": 0.6590392986681399,
+      "100": 1.6754358100987767
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1458,
+      "50": 19.98100000037084,
+      "95": 24.373999999625084,
+      "99": 24.702000000615953,
+      "100": 63.86800000018411
+     },
+     "request_interval_ms": {
+      "n": 1458,
+      "50": 19.998,
+      "95": 20.445,
+      "99": 22.013,
+      "100": 61.184
+     },
+     "replacement_dxy": {
+      "n": 3,
+      "50": 0.0025055720886820298,
+      "95": 0.01932493412037945,
+      "99": 0.01932493412037945,
+      "100": 0.01932493412037945
+     },
+     "replacement_degrees": {
+      "n": 3,
+      "50": 0.5880146796875363,
+      "95": 0.595327380333486,
+      "99": 0.595327380333486,
+      "100": 0.595327380333486
+     },
+     "proposal_request_mps": {
+      "n": 88,
+      "50": 2.05,
+      "95": 2.0500000000000003,
+      "99": 2.0500000000000003,
+      "100": 2.0500000000000003
+     },
+     "proposal_observed_mps": {
+      "n": 88,
+      "50": 1.9226480836580844,
+      "95": 2.079257449094975,
+      "99": 2.112463620398969,
+      "100": 2.1450434268126166
+     },
+     "proposal_request_radps": {
+      "n": 88,
+      "50": 0.05866486151284889,
+      "95": 0.18543580087854417,
+      "99": 0.22892200752677283,
+      "100": 0.23691080409324883
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.022641230607939544,
+    "contacts": 227,
+    "contact_s": 9.074196529999426,
+    "initiated_by_us": 13,
+    "rel_speed_mps": 7.12211200095721,
+    "near_misses": 4,
+    "worst_t": 12.775166896999508,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "2",
+   "repeat": 2,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-2/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-2/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "2",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 2,
+    "reset_seq": 1417370756779040,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4312.185932179,
+    "duration_clock": "physics",
+    "initial_ticks": 1056,
+    "end_ticks": 8560,
+    "end_host_s": 30.023457645000235,
+    "elapsed_physics_s": 30.016000000000002,
+    "max_displacement_m": 1.7923436439365243,
+    "collected": 16,
+    "time_to_first_pickup_s": 0.5073668670002007,
+    "valid_fraction": 0.9041188386225524,
+    "physics_realtime_factor": 1.0010923725256473,
+    "clock_quality": {
+     "host_s": 30.003217115000552,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9997594552953143,
+     "min_one_second": 0.9590333393578897,
+     "max_one_second": 1.0332575396044361,
+     "window_stdev": 0.01346082544954888,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.28557499987073,
+    "goal_changes": 655,
+    "observed_goal_age_ms": {
+     "50": 28.556,
+     "95": 56.767,
+     "99": 131.011,
+     "100": 192.774
+    },
+    "pose_error_m": {
+     "50": 0.03281689119455247,
+     "95": 0.6380963713716589,
+     "99": 0.6820616417901196,
+     "100": 0.697494084089493
+    },
+    "perception_latency_ms": {
+     "50": 74.48470999952406,
+     "95": 135.15596900015225,
+     "99": 242.47946800005593,
+     "100": 251.69071199979953
+    },
+    "sampled_accepted_age_ms": {
+     "50": 18.849,
+     "95": 49.762,
+     "99": 135.674,
+     "100": 171.676
+    },
+    "pieces_per_minute": 31.996560048762195,
+    "recorded_cycles": 821,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 30.003217115000552,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9997594552953143,
+     "min_one_second": 0.9590333393578897,
+     "max_one_second": 1.0332575396044361,
+     "window_stdev": 0.01346082544954888,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 2,
+    "architecture": "motion",
+    "collected": 16,
+    "last_pickup_s": 26.696,
+    "starts": 0,
+    "events": {
+     "6": 5
+    },
+    "vetoes": 222.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 59.184,
+     "chassis": 59.184
+    },
+    "release": 40.28557499987073,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 745,
+      "50": 11.363,
+      "95": 19.776,
+      "99": 20.547,
+      "100": 21.587
+     },
+     "poll_request_ms": {
+      "n": 745,
+      "50": 0.4,
+      "95": 0.596,
+      "99": 0.85,
+      "100": 7.917
+     },
+     "publish_poll_ms": {
+      "n": 745,
+      "50": 10.964,
+      "95": 19.333,
+      "99": 20.148,
+      "100": 20.968
+     },
+     "cycle_to_output_ms": {
+      "n": 745,
+      "50": 10.053912000330456,
+      "95": 45.68473200015433,
+      "99": 75.95600300010119,
+      "100": 184.45904700001847
+     },
+     "output_to_nt_set_ms": {
+      "n": 745,
+      "50": 0.05358799990062835,
+      "95": 0.09951300035027089,
+      "99": 0.17179399947053753,
+      "100": 0.35685900002135895
+     },
+     "proposal_request_mps": {
+      "n": 126,
+      "50": 0.0,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_observed_mps": {
+      "n": 126,
+      "50": 0.1388379614365428,
+      "95": 0.3483688453801379,
+      "99": 0.36308680623370704,
+      "100": 0.5145132263223748
+     },
+     "proposal_request_radps": {
+      "n": 126,
+      "50": 0.02705483268263098,
+      "95": 0.12474949622945264,
+      "99": 0.22222067389644096,
+      "100": 0.9221123151938557
+     },
+     "request_observed_mps": {
+      "n": 1357,
+      "50": 0.1084824489933251,
+      "95": 0.22815592723545614,
+      "99": 0.28766099229091957,
+      "100": 0.5145132263223748
+     },
+     "veto": {
+      "n": 1357,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1357,
+      "50": 0.5333577352681835,
+      "95": 1.5625961835472677,
+      "99": 2.0825901240293296,
+      "100": 2.373368037713484
+     },
+     "path_request_mps": {
+      "n": 1357,
+      "50": 0.0,
+      "95": 0.3199156290324846,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "wheel_vector_error_mps": {
+      "n": 5428,
+      "50": 0.17058385186550581,
+      "95": 0.7499085570326727,
+      "99": 0.9609300148364839,
+      "100": 1.375154845744413
+     },
+     "wheel_target_abs": {
+      "n": 5428,
+      "50": 0.38939790858277795,
+      "95": 0.5143006515338403,
+      "99": 0.7027485339866832,
+      "100": 0.8038003655957514
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1356,
+      "50": 19.93899999979476,
+      "95": 20.935999999892374,
+      "99": 23.945000000821892,
+      "100": 2440.281000000141
+     },
+     "request_interval_ms": {
+      "n": 1356,
+      "50": 20.003,
+      "95": 20.296,
+      "99": 22.747,
+      "100": 2439.796
+     },
+     "replacement_dxy": {
+      "n": 5,
+      "50": 0.023123076035186246,
+      "95": 0.037549006028337474,
+      "99": 0.037549006028337474,
+      "100": 0.037549006028337474
+     },
+     "replacement_degrees": {
+      "n": 5,
+      "50": 4.328859024442082,
+      "95": 6.949242338051915,
+      "99": 6.949242338051915,
+      "100": 6.949242338051915
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.028028190125565233,
+    "contacts": 86,
+    "contact_s": 6.338982520996069,
+    "initiated_by_us": 13,
+    "rel_speed_mps": 2.4620704178821926,
+    "near_misses": 15,
+    "worst_t": 23.988466823000635,
+    "samples": 1481
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "3",
+   "repeat": 3,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-3/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-3/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "3",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 3,
+    "reset_seq": 1505605581459081,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4349.445256585,
+    "duration_clock": "physics",
+    "initial_ticks": 1048,
+    "end_ticks": 8548,
+    "end_host_s": 30.010670011000002,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 10.270311519619346,
+    "collected": 60,
+    "time_to_first_pickup_s": 0.48747262899996713,
+    "valid_fraction": 0.9547297297297297,
+    "physics_realtime_factor": 1.0003191103655977,
+    "clock_quality": {
+     "host_s": 29.990421210999557,
+     "physics_s": 29.98,
+     "ratio": 0.9996525153506102,
+     "min_one_second": 0.9611370137422472,
+     "max_one_second": 1.0449076691884391,
+     "window_stdev": 0.0108531751897035,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.119695000175852,
+    "goal_changes": 381,
+    "observed_goal_age_ms": {
+     "50": 27.17,
+     "95": 47.809,
+     "99": 57.432,
+     "100": 74.25
+    },
+    "pose_error_m": {
+     "50": 0.07696771914474362,
+     "95": 0.45614864947808614,
+     "99": 0.5886646051928842,
+     "100": 0.6172679414939444
+    },
+    "perception_latency_ms": {
+     "50": 69.37540299986722,
+     "95": 88.73304200005805,
+     "99": 101.3253569999506,
+     "100": 124.3965580006261
+    },
+    "sampled_accepted_age_ms": {
+     "50": 16.773,
+     "95": 33.655,
+     "99": 47.99,
+     "100": 70.386
+    },
+    "pieces_per_minute": 120.03829324387173,
+    "recorded_cycles": 893,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.990421210999557,
+     "physics_s": 29.98,
+     "ratio": 0.9996525153506102,
+     "min_one_second": 0.9611370137422472,
+     "max_one_second": 1.0449076691884391,
+     "window_stdev": 0.0108531751897035,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 3,
+    "architecture": "motion",
+    "collected": 60,
+    "last_pickup_s": 29.044,
+    "starts": 0,
+    "events": {
+     "6": 5
+    },
+    "vetoes": 62.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 20.119695000175852,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 842,
+      "50": 10.384,
+      "95": 19.643,
+      "99": 20.503,
+      "100": 25.4
+     },
+     "poll_request_ms": {
+      "n": 842,
+      "50": 0.414,
+      "95": 0.65,
+      "99": 0.829,
+      "100": 8.903
+     },
+     "publish_poll_ms": {
+      "n": 842,
+      "50": 9.89,
+      "95": 19.168,
+      "99": 19.96,
+      "100": 21.301
+     },
+     "cycle_to_output_ms": {
+      "n": 842,
+      "50": 9.15893599994888,
+      "95": 19.725748999917414,
+      "99": 32.60507399954804,
+      "100": 41.915976000382216
+     },
+     "output_to_nt_set_ms": {
+      "n": 842,
+      "50": 0.058015000831801444,
+      "95": 0.11373300003469922,
+      "99": 0.17717199989419896,
+      "100": 0.39863199981482467
+     },
+     "request_observed_mps": {
+      "n": 1428,
+      "50": 0.16752188080990826,
+      "95": 3.7269415043574816,
+      "99": 4.0380550655914345,
+      "100": 4.053990778648728
+     },
+     "veto": {
+      "n": 1428,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1428,
+      "50": 0.7677809231750667,
+      "95": 1.3634571881896265,
+      "99": 1.9370257505694521,
+      "100": 2.779748259312294
+     },
+     "path_request_mps": {
+      "n": 1428,
+      "50": 0.009248681237316744,
+      "95": 3.5,
+      "99": 3.5,
+      "100": 3.5
+     },
+     "wheel_vector_error_mps": {
+      "n": 5712,
+      "50": 0.3996419704541412,
+      "95": 3.8080203749725037,
+      "99": 4.233929091450526,
+      "100": 4.373631694723143
+     },
+     "wheel_target_abs": {
+      "n": 5712,
+      "50": 0.4366587779402297,
+      "95": 3.701957616219149,
+      "99": 3.918107349865921,
+      "100": 3.96512990488473
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1427,
+      "50": 19.967999999607855,
+      "95": 23.68300000034651,
+      "99": 24.39700000013545,
+      "100": 80.2400000002308
+     },
+     "request_interval_ms": {
+      "n": 1427,
+      "50": 20.001,
+      "95": 20.339,
+      "99": 22.979,
+      "100": 80.152
+     },
+     "replacement_dxy": {
+      "n": 5,
+      "50": 0.002996885702045856,
+      "95": 0.008368513806389585,
+      "99": 0.008368513806389585,
+      "100": 0.008368513806389585
+     },
+     "replacement_degrees": {
+      "n": 5,
+      "50": 0.25087970550201766,
+      "95": 1.0478764453224088,
+      "99": 1.0478764453224088,
+      "100": 1.0478764453224088
+     },
+     "proposal_request_mps": {
+      "n": 447,
+      "50": 0.018196679418614206,
+      "95": 0.8997967741856662,
+      "99": 1.960657776048347,
+      "100": 2.7872417333284094
+     },
+     "proposal_observed_mps": {
+      "n": 447,
+      "50": 2.6411394896757048,
+      "95": 3.9804035701913207,
+      "99": 4.046055492551325,
+      "100": 4.0533408309054
+     },
+     "proposal_request_radps": {
+      "n": 447,
+      "50": 0.03405806991984006,
+      "95": 0.11860444201353149,
+      "99": 0.2151909452899129,
+      "100": 1.0569561655828323
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.027854793618788065,
+    "contacts": 126,
+    "contact_s": 8.840970357996412,
+    "initiated_by_us": 4,
+    "rel_speed_mps": 9.532289983539709,
+    "near_misses": 28,
+    "worst_t": 29.584878194999874,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "3",
+   "repeat": 3,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-3/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-3/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "3",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 3,
+    "reset_seq": 619742318600426,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4386.683169661,
+    "duration_clock": "physics",
+    "initial_ticks": 1054,
+    "end_ticks": 8558,
+    "end_host_s": 30.019068665000304,
+    "elapsed_physics_s": 30.016000000000002,
+    "max_displacement_m": 2.218524683867348,
+    "collected": 23,
+    "time_to_first_pickup_s": 0.5281912710006509,
+    "valid_fraction": 0.9587837837837838,
+    "physics_realtime_factor": 1.0005729837393622,
+    "clock_quality": {
+     "host_s": 29.99880326999937,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9999065539390309,
+     "min_one_second": 0.9622483993905562,
+     "max_one_second": 1.0502433279051697,
+     "window_stdev": 0.011501082791841862,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.094783999411447,
+    "goal_changes": 827,
+    "observed_goal_age_ms": {
+     "50": 28.207,
+     "95": 47.831,
+     "99": 52.677,
+     "100": 61.471
+    },
+    "pose_error_m": {
+     "50": 0.05881281899384676,
+     "95": 0.584011455351662,
+     "99": 0.7142005445482015,
+     "100": 0.7406069420687779
+    },
+    "perception_latency_ms": {
+     "50": 69.78882000021258,
+     "95": 92.00189700004557,
+     "99": 105.74046600049769,
+     "100": 121.67884199971013
+    },
+    "sampled_accepted_age_ms": {
+     "50": 16.846,
+     "95": 33.28,
+     "99": 37.637,
+     "100": 49.235
+    },
+    "pieces_per_minute": 46.001822946439226,
+    "recorded_cycles": 892,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.99880326999937,
+     "physics_s": 29.996000000000002,
+     "ratio": 0.9999065539390309,
+     "min_one_second": 0.9622483993905562,
+     "max_one_second": 1.0502433279051697,
+     "window_stdev": 0.011501082791841862,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 3,
+    "architecture": "motion",
+    "collected": 23,
+    "last_pickup_s": 24.076,
+    "starts": 0,
+    "events": {
+     "6": 1
+    },
+    "vetoes": 1.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 20.094783999411447,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 858,
+      "50": 10.243,
+      "95": 19.823,
+      "99": 20.64,
+      "100": 21.639
+     },
+     "poll_request_ms": {
+      "n": 858,
+      "50": 0.43,
+      "95": 0.661,
+      "99": 0.901,
+      "100": 2.993
+     },
+     "publish_poll_ms": {
+      "n": 858,
+      "50": 9.819,
+      "95": 19.375,
+      "99": 20.122,
+      "100": 20.917
+     },
+     "cycle_to_output_ms": {
+      "n": 858,
+      "50": 8.668650000799971,
+      "95": 21.373898999627272,
+      "99": 31.243996999364754,
+      "100": 43.21712699947966
+     },
+     "output_to_nt_set_ms": {
+      "n": 858,
+      "50": 0.05432400030258577,
+      "95": 0.1321419995292672,
+      "99": 0.22179100051289424,
+      "100": 1.1621590001595905
+     },
+     "request_observed_mps": {
+      "n": 1437,
+      "50": 0.0543195910197425,
+      "95": 0.1889754753875064,
+      "99": 0.5361377499902599,
+      "100": 0.7193875857616631
+     },
+     "veto": {
+      "n": 1437,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1437,
+      "50": 0.6800503824276164,
+      "95": 1.1437811236922217,
+      "99": 1.2231199457103648,
+      "100": 1.4690373423135104
+     },
+     "path_request_mps": {
+      "n": 1437,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.8991768407789003,
+      "100": 1.9983309817613983
+     },
+     "wheel_vector_error_mps": {
+      "n": 5748,
+      "50": 0.3337603426943158,
+      "95": 0.5669814034871011,
+      "99": 0.7147806578425843,
+      "100": 1.480314983813346
+     },
+     "wheel_target_abs": {
+      "n": 5748,
+      "50": 0.40751734787237803,
+      "95": 0.4565958199788207,
+      "99": 1.8099294913447157,
+      "100": 2.2423408283118325
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1436,
+      "50": 19.929999999476422,
+      "95": 20.9420000001046,
+      "99": 23.964999999407155,
+      "100": 59.632999999848835
+     },
+     "request_interval_ms": {
+      "n": 1436,
+      "50": 19.995,
+      "95": 20.389,
+      "99": 22.284,
+      "100": 60.821
+     },
+     "replacement_dxy": {
+      "n": 1,
+      "50": 0.009043470785301577,
+      "95": 0.009043470785301577,
+      "99": 0.009043470785301577,
+      "100": 0.009043470785301577
+     },
+     "replacement_degrees": {
+      "n": 1,
+      "50": 1.4943497734177384,
+      "95": 1.4943497734177384,
+      "99": 1.4943497734177384,
+      "100": 1.4943497734177384
+     },
+     "proposal_request_mps": {
+      "n": 34,
+      "50": 0.12838245530002362,
+      "95": 0.21190180881680298,
+      "99": 0.24171564318326094,
+      "100": 0.24171564318326094
+     },
+     "proposal_observed_mps": {
+      "n": 34,
+      "50": 0.14487360239960625,
+      "95": 0.8670870452048168,
+      "99": 0.9125489136634272,
+      "100": 0.9125489136634272
+     },
+     "proposal_request_radps": {
+      "n": 34,
+      "50": 0.05683153813165198,
+      "95": 0.0850696753568343,
+      "99": 0.10190694687868884,
+      "100": 0.10190694687868884
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.034167577829642415,
+    "contacts": 176,
+    "contact_s": 16.121467470000425,
+    "initiated_by_us": 34,
+    "rel_speed_mps": 10.410453814748358,
+    "near_misses": 9,
+    "worst_t": 24.005770873000074,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "4",
+   "repeat": 4,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-4/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-4/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "4",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 4,
+    "reset_seq": 965552468617239,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4424.291534707,
+    "duration_clock": "physics",
+    "initial_ticks": 1101,
+    "end_ticks": 8605,
+    "end_host_s": 30.015412359999573,
+    "elapsed_physics_s": 30.016000000000002,
+    "max_displacement_m": 3.4316684823625416,
+    "collected": 33,
+    "time_to_first_pickup_s": 0.5082993790001638,
+    "valid_fraction": 0.9142471303173532,
+    "physics_realtime_factor": 1.000692617179702,
+    "clock_quality": {
+     "host_s": 29.995217536000382,
+     "physics_s": 29.996000000000002,
+     "ratio": 1.000026086291879,
+     "min_one_second": 0.9661044730196358,
+     "max_one_second": 1.031272425610296,
+     "window_stdev": 0.010171849146680031,
+     "qualified": true
+    },
+    "goal_changes": 648,
+    "observed_goal_age_ms": {
+     "50": 26.955,
+     "95": 46.683,
+     "99": 52.345,
+     "100": 64.082
+    },
+    "pose_error_m": {
+     "50": 0.1508959307046444,
+     "95": 0.8476666041866436,
+     "99": 0.9174160533736435,
+     "100": 0.9278658118503418
+    },
+    "perception_latency_ms": {
+     "50": 68.24802299979638,
+     "95": 92.29517499989015,
+     "99": 102.87016499933088,
+     "100": 123.99482899945724
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.395,
+     "95": 32.66,
+     "99": 38.849,
+     "100": 50.164
+    },
+    "pieces_per_minute": 66.01050713005762,
+    "recorded_cycles": 886,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.995217536000382,
+     "physics_s": 29.996000000000002,
+     "ratio": 1.000026086291879,
+     "min_one_second": 0.9661044730196358,
+     "max_one_second": 1.031272425610296,
+     "window_stdev": 0.010171849146680031,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 4,
+    "architecture": "motion",
+    "collected": 33,
+    "last_pickup_s": 24.616,
+    "starts": 0,
+    "events": {
+     "6": 8
+    },
+    "vetoes": 230.0,
+    "sampled_response_ms": {
+     "target": 20.466,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": null,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 815,
+      "50": 10.434,
+      "95": 19.639,
+      "99": 20.42,
+      "100": 25.212
+     },
+     "poll_request_ms": {
+      "n": 815,
+      "50": 0.366,
+      "95": 0.645,
+      "99": 0.838,
+      "100": 6.228
+     },
+     "publish_poll_ms": {
+      "n": 815,
+      "50": 10.034,
+      "95": 19.269,
+      "99": 20.04,
+      "100": 20.547
+     },
+     "cycle_to_output_ms": {
+      "n": 815,
+      "50": 9.487731000263011,
+      "95": 22.220877999643562,
+      "99": 35.944422999818926,
+      "100": 52.81680600000982
+     },
+     "output_to_nt_set_ms": {
+      "n": 815,
+      "50": 0.05027699990023393,
+      "95": 0.11357299990777392,
+      "99": 0.17018900052789832,
+      "100": 0.5244040003162809
+     },
+     "request_observed_mps": {
+      "n": 1367,
+      "50": 0.10710763092403149,
+      "95": 0.19278913695635344,
+      "99": 0.30920858784659633,
+      "100": 0.4811539115994443
+     },
+     "veto": {
+      "n": 1367,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1367,
+      "50": 0.6588867377239818,
+      "95": 2.148495524399433,
+      "99": 3.0654113256590936,
+      "100": 3.5858541583573573
+     },
+     "path_request_mps": {
+      "n": 1367,
+      "50": 0.0,
+      "95": 6.650742562467932e-08,
+      "99": 0.00020563351950645504,
+      "100": 0.27029571025334287
+     },
+     "wheel_vector_error_mps": {
+      "n": 5468,
+      "50": 0.15616050798620593,
+      "95": 0.9227880365711892,
+      "99": 1.3556182366076959,
+      "100": 1.8158475526254534
+     },
+     "wheel_target_abs": {
+      "n": 5468,
+      "50": 0.39444935162464123,
+      "95": 0.7780113144397941,
+      "99": 1.2631337624608785,
+      "100": 1.367292435961499
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1366,
+      "50": 19.949999999880674,
+      "95": 20.9420000001046,
+      "99": 23.999000000003434,
+      "100": 460.62800000072457
+     },
+     "request_interval_ms": {
+      "n": 1366,
+      "50": 19.998,
+      "95": 20.376,
+      "99": 21.9,
+      "100": 460.189
+     },
+     "replacement_dxy": {
+      "n": 7,
+      "50": 0.0058739900152636896,
+      "95": 0.03807758441579158,
+      "99": 0.03807758441579158,
+      "100": 0.03807758441579158
+     },
+     "replacement_degrees": {
+      "n": 7,
+      "50": 1.2191373193581447,
+      "95": 3.8806013944860522,
+      "99": 3.8806013944860522,
+      "100": 3.8806013944860522
+     },
+     "proposal_request_mps": {
+      "n": 181,
+      "50": 2.05,
+      "95": 2.473912922943041,
+      "99": 2.8,
+      "100": 2.8000000000000003
+     },
+     "proposal_observed_mps": {
+      "n": 181,
+      "50": 2.0056039988804537,
+      "95": 2.571189753789896,
+      "99": 2.9671933853197863,
+      "100": 2.998144355798085
+     },
+     "proposal_request_radps": {
+      "n": 181,
+      "50": 0.06278824753979428,
+      "95": 0.19346235897836017,
+      "99": 0.24909103460654336,
+      "100": 0.5106490084727342
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.0205998605416724,
+    "contacts": 193,
+    "contact_s": 2.6552444710032432,
+    "initiated_by_us": 13,
+    "rel_speed_mps": 6.675765679035233,
+    "near_misses": 9,
+    "worst_t": 9.304681662999428,
+    "samples": 1481
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "4",
+   "repeat": 4,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-4/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-4/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "4",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 4,
+    "reset_seq": 111951582459726,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4461.919629471,
+    "duration_clock": "physics",
+    "initial_ticks": 1086,
+    "end_ticks": 8587,
+    "end_host_s": 30.013674933999937,
+    "elapsed_physics_s": 30.004,
+    "max_displacement_m": 1.666138171808475,
+    "collected": 19,
+    "time_to_first_pickup_s": 0.40820008399987273,
+    "valid_fraction": 0.9094594594594595,
+    "physics_realtime_factor": 1.0003525683013914,
+    "clock_quality": {
+     "host_s": 29.993416371999956,
+     "physics_s": 29.98,
+     "ratio": 0.9995526894357897,
+     "min_one_second": 0.9768113787774192,
+     "max_one_second": 1.0406656344803038,
+     "window_stdev": 0.010058292114084625,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.22396199979994,
+    "goal_changes": 698,
+    "observed_goal_age_ms": {
+     "50": 28.558,
+     "95": 49.586,
+     "99": 58.545,
+     "100": 68.87
+    },
+    "pose_error_m": {
+     "50": 0.01153781063273039,
+     "95": 0.2542049419798036,
+     "99": 0.38500932704305935,
+     "100": 0.40892361787253084
+    },
+    "perception_latency_ms": {
+     "50": 74.22926600065693,
+     "95": 99.04514099980588,
+     "99": 116.26380500001687,
+     "100": 135.44115100012277
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.262,
+     "95": 34.31,
+     "99": 40.07,
+     "100": 56.026
+    },
+    "pieces_per_minute": 38.008329818143785,
+    "recorded_cycles": 889,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.993416371999956,
+     "physics_s": 29.98,
+     "ratio": 0.9995526894357897,
+     "min_one_second": 0.9768113787774192,
+     "max_one_second": 1.0406656344803038,
+     "window_stdev": 0.010058292114084625,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 4,
+    "architecture": "motion",
+    "collected": 19,
+    "last_pickup_s": 25.64,
+    "starts": 0,
+    "events": {
+     "6": 7
+    },
+    "vetoes": 46.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 40.22396199979994,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 800,
+      "50": 10.798,
+      "95": 19.718,
+      "99": 20.4,
+      "100": 38.809
+     },
+     "poll_request_ms": {
+      "n": 800,
+      "50": 0.398,
+      "95": 0.566,
+      "99": 0.739,
+      "100": 29.715
+     },
+     "publish_poll_ms": {
+      "n": 800,
+      "50": 10.307,
+      "95": 19.32,
+      "99": 19.979,
+      "100": 20.821
+     },
+     "cycle_to_output_ms": {
+      "n": 800,
+      "50": 15.162138000050618,
+      "95": 28.10078299989982,
+      "99": 43.37064700030169,
+      "100": 51.47439100073825
+     },
+     "output_to_nt_set_ms": {
+      "n": 800,
+      "50": 0.0520350004080683,
+      "95": 0.10944499990728218,
+      "99": 0.19608299953688402,
+      "100": 0.6767630002286751
+     },
+     "proposal_request_mps": {
+      "n": 22,
+      "50": 0.34167719692585546,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_observed_mps": {
+      "n": 22,
+      "50": 0.3499934972914631,
+      "95": 0.9762947366563524,
+      "99": 1.0213038410194821,
+      "100": 1.0213038410194821
+     },
+     "proposal_request_radps": {
+      "n": 22,
+      "50": 0.008067770070802305,
+      "95": 0.042090916324240446,
+      "99": 0.07033749046233417,
+      "100": 0.07033749046233417
+     },
+     "request_observed_mps": {
+      "n": 1350,
+      "50": 0.0021940851322042503,
+      "95": 0.2581503916123451,
+      "99": 0.43810894966658415,
+      "100": 0.9662893725168583
+     },
+     "veto": {
+      "n": 1350,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1350,
+      "50": 0.18387418601247363,
+      "95": 0.9396677658379806,
+      "99": 1.5525933685786784,
+      "100": 2.194789406200811
+     },
+     "path_request_mps": {
+      "n": 1350,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.30754270026017644,
+      "100": 1.4587136493722568
+     },
+     "wheel_vector_error_mps": {
+      "n": 5400,
+      "50": 0.06256253688339791,
+      "95": 0.6364098499879459,
+      "99": 0.8591085664304621,
+      "100": 1.4815141279356938
+     },
+     "wheel_target_abs": {
+      "n": 5400,
+      "50": 0.3688925123734378,
+      "95": 0.43930608826191453,
+      "99": 0.7763397916663886,
+      "100": 1.5922996832088188
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1349,
+      "50": 19.994999999653373,
+      "95": 20.948000000316824,
+      "99": 24.257000000034168,
+      "100": 2699.6549999994386
+     },
+     "request_interval_ms": {
+      "n": 1349,
+      "50": 19.996,
+      "95": 20.34,
+      "99": 22.818,
+      "100": 2699.625
+     },
+     "replacement_dxy": {
+      "n": 7,
+      "50": 2.3273802277391675e-05,
+      "95": 0.020647470344386295,
+      "99": 0.020647470344386295,
+      "100": 0.020647470344386295
+     },
+     "replacement_degrees": {
+      "n": 7,
+      "50": 3.0350988633193765,
+      "95": 5.735697468784659,
+      "99": 5.735697468784659,
+      "100": 5.735697468784659
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.02752562977681272,
+    "contacts": 80,
+    "contact_s": 3.9356386139997994,
+    "initiated_by_us": 4,
+    "rel_speed_mps": 4.54696258271518,
+    "near_misses": 12,
+    "worst_t": 21.879432878999978,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "5",
+   "repeat": 5,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-5/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-5/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "5",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 5,
+    "reset_seq": 1275029732557426,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4499.525580522,
+    "duration_clock": "physics",
+    "initial_ticks": 1038,
+    "end_ticks": 8538,
+    "end_host_s": 29.992497149999508,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 3.4400879628453156,
+    "collected": 39,
+    "time_to_first_pickup_s": 0.3850369839992709,
+    "valid_fraction": 0.9628378378378378,
+    "physics_realtime_factor": 1.000925542002559,
+    "clock_quality": {
+     "host_s": 29.972253480999825,
+     "physics_s": 29.984,
+     "ratio": 1.0003919131074888,
+     "min_one_second": 0.9655150549161988,
+     "max_one_second": 1.0323919358030678,
+     "window_stdev": 0.012992501657515228,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.28141099934146,
+    "goal_changes": 455,
+    "observed_goal_age_ms": {
+     "50": 27.401,
+     "95": 47.558,
+     "99": 57.012,
+     "100": 102.214
+    },
+    "pose_error_m": {
+     "50": 0.037963914518671794,
+     "95": 0.32914414801424746,
+     "99": 0.39565530616711053,
+     "100": 0.4128537262981346
+    },
+    "perception_latency_ms": {
+     "50": 71.29675099986343,
+     "95": 91.83393500006787,
+     "99": 108.99816599976475,
+     "100": 137.51412599958712
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.36,
+     "95": 34.128,
+     "99": 42.333,
+     "100": 79.805
+    },
+    "pieces_per_minute": 78.0721922761996,
+    "recorded_cycles": 887,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.972253480999825,
+     "physics_s": 29.984,
+     "ratio": 1.0003919131074888,
+     "min_one_second": 0.9655150549161988,
+     "max_one_second": 1.0323919358030678,
+     "window_stdev": 0.012992501657515228,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 5,
+    "architecture": "motion",
+    "collected": 39,
+    "last_pickup_s": 29.54,
+    "starts": 0,
+    "events": {
+     "6": 3
+    },
+    "vetoes": 516.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 59.993
+    },
+    "release": 40.28141099934146,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 853,
+      "50": 10.842,
+      "95": 19.468,
+      "99": 20.515,
+      "100": 27.618
+     },
+     "poll_request_ms": {
+      "n": 853,
+      "50": 0.34,
+      "95": 0.668,
+      "99": 1.324,
+      "100": 10.241
+     },
+     "publish_poll_ms": {
+      "n": 853,
+      "50": 10.435,
+      "95": 19.083,
+      "99": 19.946,
+      "100": 23.795
+     },
+     "cycle_to_output_ms": {
+      "n": 853,
+      "50": 11.632749999989755,
+      "95": 20.433998000044085,
+      "99": 29.51508299975103,
+      "100": 72.00662299965188
+     },
+     "output_to_nt_set_ms": {
+      "n": 853,
+      "50": 0.0486960007037851,
+      "95": 0.09885799954645336,
+      "99": 0.1852689993029344,
+      "100": 0.37582599998131627
+     },
+     "request_observed_mps": {
+      "n": 1438,
+      "50": 0.0005984734005088419,
+      "95": 0.30332510402530477,
+      "99": 0.6175849034992417,
+      "100": 0.8611617794458295
+     },
+     "veto": {
+      "n": 1438,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1438,
+      "50": 0.0718486065788666,
+      "95": 0.8012473250141656,
+      "99": 1.244357653488636,
+      "100": 1.5218737693616802
+     },
+     "path_request_mps": {
+      "n": 1438,
+      "50": 0.0,
+      "95": 1.353262904164407,
+      "99": 2.6565549284826986,
+      "100": 2.771568965647752
+     },
+     "wheel_vector_error_mps": {
+      "n": 5752,
+      "50": 0.02690662078290211,
+      "95": 0.5310291960140925,
+      "99": 0.7676460450092992,
+      "100": 1.2120124990412988
+     },
+     "wheel_target_abs": {
+      "n": 5752,
+      "50": 0.3731565127941891,
+      "95": 1.520615922870891,
+      "99": 2.6663477217320684,
+      "100": 2.8509998626794015
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1437,
+      "50": 19.972999999481544,
+      "95": 20.98200000000361,
+      "99": 24.391999999352265,
+      "100": 67.30400000014924
+     },
+     "request_interval_ms": {
+      "n": 1437,
+      "50": 19.996,
+      "95": 20.366,
+      "99": 22.312,
+      "100": 60.466
+     },
+     "replacement_dxy": {
+      "n": 3,
+      "50": 0.0013075426283304871,
+      "95": 0.005747255619091946,
+      "99": 0.005747255619091946,
+      "100": 0.005747255619091946
+     },
+     "replacement_degrees": {
+      "n": 3,
+      "50": 1.030486613284916,
+      "95": 4.010003295782597,
+      "99": 4.010003295782597,
+      "100": 4.010003295782597
+     },
+     "proposal_request_mps": {
+      "n": 390,
+      "50": 2.05,
+      "95": 2.0500000000000003,
+      "99": 2.7999999999999994,
+      "100": 2.8
+     },
+     "proposal_observed_mps": {
+      "n": 390,
+      "50": 2.05,
+      "95": 2.0546459049551276,
+      "99": 2.8,
+      "100": 2.80003148227619
+     },
+     "proposal_request_radps": {
+      "n": 390,
+      "50": 0.002093788545991515,
+      "95": 0.18159395923291122,
+      "99": 0.3151368335561493,
+      "100": 0.7722839559813123
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.02024036227148862,
+    "contacts": 76,
+    "contact_s": 1.5606353610037331,
+    "initiated_by_us": 1,
+    "rel_speed_mps": 8.13303636487419,
+    "near_misses": 7,
+    "worst_t": 10.206875388999833,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "5",
+   "repeat": 5,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-5/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-5/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "5",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 5,
+    "reset_seq": 1751491034065807,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4537.178684065,
+    "duration_clock": "physics",
+    "initial_ticks": 1050,
+    "end_ticks": 8550,
+    "end_host_s": 30.004254321999724,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 3.4882659028935534,
+    "collected": 20,
+    "time_to_first_pickup_s": 0.4053911559994958,
+    "valid_fraction": 0.8919648885887913,
+    "physics_realtime_factor": 1.0005339707726382,
+    "clock_quality": {
+     "host_s": 29.983978438999657,
+     "physics_s": 29.98,
+     "ratio": 0.9998673145057201,
+     "min_one_second": 0.9652933437285923,
+     "max_one_second": 1.0315706149441743,
+     "window_stdev": 0.010372170898681927,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.110509999540227,
+    "goal_changes": 493,
+    "observed_goal_age_ms": {
+     "50": 28.873,
+     "95": 88.299,
+     "99": 213.403,
+     "100": 343.945
+    },
+    "pose_error_m": {
+     "50": 0.12791562949598193,
+     "95": 0.4603754076532424,
+     "99": 0.46621437301831625,
+     "100": 0.4664759962922596
+    },
+    "perception_latency_ms": {
+     "50": 74.99404400005005,
+     "95": 159.83726700051193,
+     "99": 370.0032309998278,
+     "100": 373.7630689993239
+    },
+    "sampled_accepted_age_ms": {
+     "50": 19.919,
+     "95": 75.823,
+     "99": 153.431,
+     "100": 197.77
+    },
+    "pieces_per_minute": 40.02135883090553,
+    "recorded_cycles": 775,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.983978438999657,
+     "physics_s": 29.98,
+     "ratio": 0.9998673145057201,
+     "min_one_second": 0.9652933437285923,
+     "max_one_second": 1.0315706149441743,
+     "window_stdev": 0.010372170898681927,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 5,
+    "architecture": "motion",
+    "collected": 20,
+    "last_pickup_s": 19.024,
+    "starts": 0,
+    "events": {
+     "6": 7
+    },
+    "vetoes": 285.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 60.536
+    },
+    "release": 20.110509999540227,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 677,
+      "50": 10.999,
+      "95": 20.017,
+      "99": 20.849,
+      "100": 23.985
+     },
+     "poll_request_ms": {
+      "n": 677,
+      "50": 0.416,
+      "95": 0.732,
+      "99": 0.98,
+      "100": 11.849
+     },
+     "publish_poll_ms": {
+      "n": 677,
+      "50": 10.537,
+      "95": 19.582,
+      "99": 20.381,
+      "100": 23.348
+     },
+     "cycle_to_output_ms": {
+      "n": 677,
+      "50": 10.78903200050263,
+      "95": 69.67500199971255,
+      "99": 103.35080200002267,
+      "100": 316.3641450000796
+     },
+     "output_to_nt_set_ms": {
+      "n": 677,
+      "50": 0.05234199943515705,
+      "95": 0.1219060004586936,
+      "99": 0.19727500057342695,
+      "100": 0.8869009998306865
+     },
+     "proposal_request_mps": {
+      "n": 218,
+      "50": 0.35,
+      "95": 1.7508053718492094,
+      "99": 3.0049912835457824,
+      "100": 3.4103375082884577
+     },
+     "proposal_observed_mps": {
+      "n": 218,
+      "50": 0.26021052868808175,
+      "95": 2.555263275957977,
+      "99": 3.3766061482993956,
+      "100": 3.536786730746326
+     },
+     "proposal_request_radps": {
+      "n": 218,
+      "50": 0.02806171270691049,
+      "95": 0.5466012631176353,
+      "99": 1.5024605416841588,
+      "100": 2.132853299588128
+     },
+     "request_observed_mps": {
+      "n": 1322,
+      "50": 0.07980878607905076,
+      "95": 0.3922009109706053,
+      "99": 1.085148280151162,
+      "100": 1.6434873623270292
+     },
+     "veto": {
+      "n": 1322,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1322,
+      "50": 0.4198249915009642,
+      "95": 1.0888242687853158,
+      "99": 1.4678610984552487,
+      "100": 2.529404523063265
+     },
+     "path_request_mps": {
+      "n": 1322,
+      "50": 0.0,
+      "95": 1.2270678680805085,
+      "99": 1.8060907344630301,
+      "100": 2.0930935805565314
+     },
+     "wheel_vector_error_mps": {
+      "n": 5288,
+      "50": 0.1670171720479319,
+      "95": 0.5807968599323299,
+      "99": 1.2503461135323446,
+      "100": 1.8763421630245
+     },
+     "wheel_target_abs": {
+      "n": 5288,
+      "50": 0.38493341674971354,
+      "95": 1.1969841675456256,
+      "99": 1.856406137268157,
+      "100": 2.2145150880952706
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1321,
+      "50": 19.960000000537548,
+      "95": 24.038000000473403,
+      "99": 24.685000000317814,
+      "100": 2564.351999999417
+     },
+     "request_interval_ms": {
+      "n": 1321,
+      "50": 20.001,
+      "95": 20.517,
+      "99": 23.578,
+      "100": 2559.844
+     },
+     "replacement_dxy": {
+      "n": 7,
+      "50": 0.008567558666724377,
+      "95": 0.01653530689844128,
+      "99": 0.01653530689844128,
+      "100": 0.01653530689844128
+     },
+     "replacement_degrees": {
+      "n": 7,
+      "50": 2.7713366796876167,
+      "95": 9.259003859395326,
+      "99": 9.259003859395326,
+      "100": 9.259003859395326
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.03634707993396358,
+    "contacts": 77,
+    "contact_s": 4.110498874002587,
+    "initiated_by_us": 2,
+    "rel_speed_mps": 2.1530969965964015,
+    "near_misses": 19,
+    "worst_t": 29.093090549999943,
+    "samples": 1481
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "6",
+   "repeat": 6,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-6/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-6/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "6",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 6,
+    "reset_seq": 2064435696331476,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4574.296076957,
+    "duration_clock": "physics",
+    "initial_ticks": 1022,
+    "end_ticks": 8522,
+    "end_host_s": 29.976645114999883,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 1.1563793803651115,
+    "collected": 21,
+    "time_to_first_pickup_s": 0.5518034930000795,
+    "valid_fraction": 0.9133964817320703,
+    "physics_realtime_factor": 1.0014556935301342,
+    "clock_quality": {
+     "host_s": 29.95638308499929,
+     "physics_s": 29.98,
+     "ratio": 1.0007883767187014,
+     "min_one_second": 0.9666549618892007,
+     "max_one_second": 1.0276739440898313,
+     "window_stdev": 0.01169105913902483,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.07241499995871,
+    "goal_changes": 713,
+    "observed_goal_age_ms": {
+     "50": 27.33,
+     "95": 50.733,
+     "99": 110.343,
+     "100": 175.356
+    },
+    "pose_error_m": {
+     "50": 0.0590745904921908,
+     "95": 0.48610468736721923,
+     "99": 0.6542053879592671,
+     "100": 0.6994048410119397
+    },
+    "perception_latency_ms": {
+     "50": 71.87334999980521,
+     "95": 102.36443100075121,
+     "99": 210.46999400005006,
+     "100": 212.88058899972384
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.96,
+     "95": 35.282,
+     "99": 103.359,
+     "100": 165.09
+    },
+    "pieces_per_minute": 42.06113912826564,
+    "recorded_cycles": 867,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.95638308499929,
+     "physics_s": 29.98,
+     "ratio": 1.0007883767187014,
+     "min_one_second": 0.9666549618892007,
+     "max_one_second": 1.0276739440898313,
+     "window_stdev": 0.01169105913902483,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 6,
+    "architecture": "motion",
+    "collected": 21,
+    "last_pickup_s": 19.38,
+    "starts": 0,
+    "events": {
+     "6": 2
+    },
+    "vetoes": 165.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 20.07241499995871,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 787,
+      "50": 10.832,
+      "95": 19.863,
+      "99": 20.461,
+      "100": 21.185
+     },
+     "poll_request_ms": {
+      "n": 787,
+      "50": 0.431,
+      "95": 0.624,
+      "99": 1.086,
+      "100": 10.103
+     },
+     "publish_poll_ms": {
+      "n": 787,
+      "50": 10.399,
+      "95": 19.301,
+      "99": 19.957,
+      "100": 20.512
+     },
+     "cycle_to_output_ms": {
+      "n": 787,
+      "50": 10.525410999434825,
+      "95": 25.236825000320096,
+      "99": 47.410201000275265,
+      "100": 178.86083699977462
+     },
+     "output_to_nt_set_ms": {
+      "n": 787,
+      "50": 0.059410000176285394,
+      "95": 0.12412399973982247,
+      "99": 0.2179909997721552,
+      "100": 0.5443009995360626
+     },
+     "proposal_request_mps": {
+      "n": 98,
+      "50": 0.0,
+      "95": 0.35,
+      "99": 0.5928950921217476,
+      "100": 0.784752699670643
+     },
+     "proposal_observed_mps": {
+      "n": 98,
+      "50": 0.1536230447340323,
+      "95": 0.3500844789533527,
+      "99": 0.42286562164484964,
+      "100": 0.6847276610442851
+     },
+     "proposal_request_radps": {
+      "n": 98,
+      "50": 0.027116789691135956,
+      "95": 0.24461035108971818,
+      "99": 0.4956990023352288,
+      "100": 0.9951745351441629
+     },
+     "request_observed_mps": {
+      "n": 1366,
+      "50": 0.13512918709359312,
+      "95": 0.18838122704368815,
+      "99": 0.3575860535042474,
+      "100": 0.5276263282373906
+     },
+     "veto": {
+      "n": 1366,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1366,
+      "50": 0.5773312983937839,
+      "95": 1.0872916664138068,
+      "99": 1.6424951926546725,
+      "100": 2.1920404765724903
+     },
+     "path_request_mps": {
+      "n": 1366,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.25480206953873985,
+      "100": 0.8798693753931667
+     },
+     "wheel_vector_error_mps": {
+      "n": 5464,
+      "50": 0.21044855969230625,
+      "95": 0.5834696347345826,
+      "99": 0.8070015634101386,
+      "100": 1.421727022016211
+     },
+     "wheel_target_abs": {
+      "n": 5464,
+      "50": 0.3969710389824285,
+      "95": 0.4429475792778258,
+      "99": 0.4902070138178211,
+      "100": 1.2727012041589745
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1365,
+      "50": 19.992999999885797,
+      "95": 20.891999999548716,
+      "99": 24.116000000503846,
+      "100": 2500.7180000002336
+     },
+     "request_interval_ms": {
+      "n": 1365,
+      "50": 19.997,
+      "95": 20.399,
+      "99": 21.24,
+      "100": 2500.263
+     },
+     "replacement_dxy": {
+      "n": 2,
+      "50": 9.831622827208227e-05,
+      "95": 0.009525048873205589,
+      "99": 0.009525048873205589,
+      "100": 0.009525048873205589
+     },
+     "replacement_degrees": {
+      "n": 2,
+      "50": 0.03020419921877839,
+      "95": 0.08650931901277259,
+      "99": 0.08650931901277259,
+      "100": 0.08650931901277259
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.03533815184650635,
+    "contacts": 168,
+    "contact_s": 5.153329402999589,
+    "initiated_by_us": 2,
+    "rel_speed_mps": 6.4762512397265475,
+    "near_misses": 5,
+    "worst_t": 19.775532261999615,
+    "samples": 1478
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "6",
+   "repeat": 6,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-6/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-6/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "6",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 6,
+    "reset_seq": 1074653409165895,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4612.063069864,
+    "duration_clock": "physics",
+    "initial_ticks": 1085,
+    "end_ticks": 8588,
+    "end_host_s": 30.023149833999923,
+    "elapsed_physics_s": 30.012,
+    "max_displacement_m": 2.0315818792429234,
+    "collected": 22,
+    "time_to_first_pickup_s": 0.5673966680005833,
+    "valid_fraction": 0.9723346828609987,
+    "physics_realtime_factor": 1.000301501178086,
+    "clock_quality": {
+     "host_s": 30.002947013000266,
+     "physics_s": 29.992,
+     "ratio": 0.999635135408681,
+     "min_one_second": 0.9608395032671597,
+     "max_one_second": 1.0317761038025384,
+     "window_stdev": 0.011149138358435368,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.2125700002216,
+    "goal_changes": 774,
+    "observed_goal_age_ms": {
+     "50": 27.828,
+     "95": 47.978,
+     "99": 59.712,
+     "100": 100.605
+    },
+    "pose_error_m": {
+     "50": 0.14268644966494265,
+     "95": 0.6807346271851088,
+     "99": 0.741027297808698,
+     "100": 0.7657417073842778
+    },
+    "perception_latency_ms": {
+     "50": 66.83769099981873,
+     "95": 99.96654199949262,
+     "99": 125.00824400012789,
+     "100": 161.7536530002326
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.512,
+     "95": 33.975,
+     "99": 54.513,
+     "100": 103.003
+    },
+    "pieces_per_minute": 43.995667784721896,
+    "recorded_cycles": 875,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 30.002947013000266,
+     "physics_s": 29.992,
+     "ratio": 0.999635135408681,
+     "min_one_second": 0.9608395032671597,
+     "max_one_second": 1.0317761038025384,
+     "window_stdev": 0.011149138358435368,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 6,
+    "architecture": "motion",
+    "collected": 22,
+    "last_pickup_s": 29.652,
+    "starts": 0,
+    "events": {
+     "6": 3
+    },
+    "vetoes": 102.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 40.2125700002216,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 852,
+      "50": 10.763,
+      "95": 19.877,
+      "99": 20.495,
+      "100": 29.679
+     },
+     "poll_request_ms": {
+      "n": 852,
+      "50": 0.406,
+      "95": 0.635,
+      "99": 1.085,
+      "100": 11.49
+     },
+     "publish_poll_ms": {
+      "n": 852,
+      "50": 10.311,
+      "95": 19.363,
+      "99": 20.025,
+      "100": 20.3
+     },
+     "cycle_to_output_ms": {
+      "n": 852,
+      "50": 8.590227000240702,
+      "95": 21.22333100032847,
+      "99": 61.7978199998106,
+      "100": 85.63596299973142
+     },
+     "output_to_nt_set_ms": {
+      "n": 852,
+      "50": 0.05421700006991159,
+      "95": 0.12130100003560074,
+      "99": 0.21625099998345831,
+      "100": 0.3897019996657036
+     },
+     "request_observed_mps": {
+      "n": 1458,
+      "50": 0.15387029481531617,
+      "95": 0.7907294279191154,
+      "99": 1.549313874783234,
+      "100": 1.9839864627711787
+     },
+     "veto": {
+      "n": 1458,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1458,
+      "50": 0.6423812755777694,
+      "95": 1.3860472782203856,
+      "99": 2.0175266631326,
+      "100": 2.2586024325954384
+     },
+     "path_request_mps": {
+      "n": 1458,
+      "50": 0.0,
+      "95": 1.0788715797431665,
+      "99": 1.976777933886262,
+      "100": 2.3165244033351358
+     },
+     "wheel_vector_error_mps": {
+      "n": 5832,
+      "50": 0.2283842506921784,
+      "95": 0.771736498719759,
+      "99": 1.7583079823565175,
+      "100": 2.6756977518921374
+     },
+     "wheel_target_abs": {
+      "n": 5832,
+      "50": 0.4020388912442483,
+      "95": 0.9954044392986733,
+      "99": 2.2120362452761,
+      "100": 3.1253216573246703
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1457,
+      "50": 19.982000000709377,
+      "95": 23.898999999801163,
+      "99": 24.44000000014057,
+      "100": 84.39499999985856
+     },
+     "request_interval_ms": {
+      "n": 1457,
+      "50": 19.997,
+      "95": 20.335,
+      "99": 21.518,
+      "100": 81.018
+     },
+     "replacement_dxy": {
+      "n": 3,
+      "50": 0.0026777581916804516,
+      "95": 0.005658615006065152,
+      "99": 0.005658615006065152,
+      "100": 0.005658615006065152
+     },
+     "replacement_degrees": {
+      "n": 3,
+      "50": 3.5532263789424343,
+      "95": 5.758185303542573,
+      "99": 5.758185303542573,
+      "100": 5.758185303542573
+     },
+     "proposal_request_mps": {
+      "n": 79,
+      "50": 0.34952587539693114,
+      "95": 3.5,
+      "99": 3.5000000000000004,
+      "100": 3.5000000000000004
+     },
+     "proposal_observed_mps": {
+      "n": 79,
+      "50": 1.688186326827348,
+      "95": 3.553759202210878,
+      "99": 3.5973765263770594,
+      "100": 3.598829845913432
+     },
+     "proposal_request_radps": {
+      "n": 79,
+      "50": 0.07288914544079805,
+      "95": 2.005664756839547,
+      "99": 3.230989821369829,
+      "100": 3.5322517179217803
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.019647882385227966,
+    "contacts": 224,
+    "contact_s": 3.3007790129995556,
+    "initiated_by_us": 25,
+    "rel_speed_mps": 8.105781432554371,
+    "near_misses": 7,
+    "worst_t": 29.88171876600063,
+    "samples": 1482
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "7",
+   "repeat": 7,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-7/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-7/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "7",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 7,
+    "reset_seq": 1703027283195734,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4649.609646654,
+    "duration_clock": "physics",
+    "initial_ticks": 1069,
+    "end_ticks": 8575,
+    "end_host_s": 30.000701512999512,
+    "elapsed_physics_s": 30.024,
+    "max_displacement_m": 1.805028823970592,
+    "collected": 19,
+    "time_to_first_pickup_s": 0.4886513749997903,
+    "valid_fraction": 0.9298718813216453,
+    "physics_realtime_factor": 1.0014499853045455,
+    "clock_quality": {
+     "host_s": 29.980518322000535,
+     "physics_s": 29.984,
+     "ratio": 1.0001161313477662,
+     "min_one_second": 0.9693659074766007,
+     "max_one_second": 1.0515086193537106,
+     "window_stdev": 0.009998260073237371,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.20904600020003,
+    "goal_changes": 471,
+    "observed_goal_age_ms": {
+     "50": 30.275,
+     "95": 79.803,
+     "99": 198.525,
+     "100": 243.054
+    },
+    "pose_error_m": {
+     "50": 0.04315742770215248,
+     "95": 0.20980337815951605,
+     "99": 0.2927003963748192,
+     "100": 0.307952113609776
+    },
+    "perception_latency_ms": {
+     "50": 71.66376700024557,
+     "95": 250.56668700017326,
+     "99": 286.6603410002426,
+     "100": 294.20778500025335
+    },
+    "sampled_accepted_age_ms": {
+     "50": 18.491,
+     "95": 61.081,
+     "99": 166.842,
+     "100": 199.26
+    },
+    "pieces_per_minute": 38.02467969781448,
+    "recorded_cycles": 824,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.980518322000535,
+     "physics_s": 29.984,
+     "ratio": 1.0001161313477662,
+     "min_one_second": 0.9693659074766007,
+     "max_one_second": 1.0515086193537106,
+     "window_stdev": 0.009998260073237371,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 7,
+    "architecture": "motion",
+    "collected": 19,
+    "last_pickup_s": 21.224,
+    "starts": 0,
+    "events": {
+     "6": 10
+    },
+    "vetoes": 238.0,
+    "sampled_response_ms": {
+     "target": 11.869,
+     "wheel": 110.73,
+     "chassis": 131.195
+    },
+    "release": 40.20904600020003,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 754,
+      "50": 10.668,
+      "95": 19.724,
+      "99": 20.472,
+      "100": 40.694
+     },
+     "poll_request_ms": {
+      "n": 754,
+      "50": 0.395,
+      "95": 0.588,
+      "99": 0.966,
+      "100": 28.497
+     },
+     "publish_poll_ms": {
+      "n": 754,
+      "50": 10.239,
+      "95": 19.314,
+      "99": 20.004,
+      "100": 20.434
+     },
+     "cycle_to_output_ms": {
+      "n": 754,
+      "50": 8.858686999701604,
+      "95": 41.21709399987594,
+      "99": 63.67422399944189,
+      "100": 236.25140999956784
+     },
+     "output_to_nt_set_ms": {
+      "n": 754,
+      "50": 0.042548999772407115,
+      "95": 0.08554400028515374,
+      "99": 0.19466599951556418,
+      "100": 0.4023410001536831
+     },
+     "proposal_request_mps": {
+      "n": 287,
+      "50": 0.05793164418452717,
+      "95": 0.35000000000000003,
+      "99": 0.35000000000000003,
+      "100": 0.38874849880566265
+     },
+     "proposal_observed_mps": {
+      "n": 287,
+      "50": 0.34755851717357455,
+      "95": 0.40394228947700017,
+      "99": 1.8112428612108462,
+      "100": 1.9066896991421596
+     },
+     "proposal_request_radps": {
+      "n": 287,
+      "50": 0.06577742668477704,
+      "95": 1.770223011457956,
+      "99": 2.434889090893775,
+      "100": 2.5221336294294243
+     },
+     "request_observed_mps": {
+      "n": 1380,
+      "50": 0.028719928888444463,
+      "95": 0.3688308079207972,
+      "99": 1.7566518183988638,
+      "100": 2.0115014002844656
+     },
+     "veto": {
+      "n": 1380,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1380,
+      "50": 1.067472270588578,
+      "95": 2.4725891406603644,
+      "99": 2.7837728445688725,
+      "100": 3.8400058015319325
+     },
+     "path_request_mps": {
+      "n": 1380,
+      "50": 0.0,
+      "95": 0.35,
+      "99": 2.0448083875334877,
+      "100": 2.2311143203983987
+     },
+     "wheel_vector_error_mps": {
+      "n": 5520,
+      "50": 0.42352365172955125,
+      "95": 1.1215871430929467,
+      "99": 1.7359511337709683,
+      "100": 2.4815451979382774
+     },
+     "wheel_target_abs": {
+      "n": 5520,
+      "50": 0.4259343484104109,
+      "95": 1.109678690385054,
+      "99": 1.889131864306414,
+      "100": 2.7121532927880465
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1379,
+      "50": 19.949999999880674,
+      "95": 20.931000000018685,
+      "99": 24.028000000726024,
+      "100": 2120.3370000002906
+     },
+     "request_interval_ms": {
+      "n": 1379,
+      "50": 19.998,
+      "95": 20.321,
+      "99": 22.963,
+      "100": 2120.039
+     },
+     "replacement_dxy": {
+      "n": 10,
+      "50": 0.009049037172743617,
+      "95": 0.052449142052832354,
+      "99": 0.052449142052832354,
+      "100": 0.052449142052832354
+     },
+     "replacement_degrees": {
+      "n": 10,
+      "50": 0.12657337326636406,
+      "95": 2.464646681078687,
+      "99": 2.464646681078687,
+      "100": 2.464646681078687
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.019522114001820245,
+    "contacts": 161,
+    "contact_s": 12.280477200004498,
+    "initiated_by_us": 22,
+    "rel_speed_mps": 3.505265598613394,
+    "near_misses": 26,
+    "worst_t": 19.272751472999516,
+    "samples": 1483
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "7",
+   "repeat": 7,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-7/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-7/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "7",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 7,
+    "reset_seq": 1075516225848577,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4686.684253263,
+    "duration_clock": "physics",
+    "initial_ticks": 1035,
+    "end_ticks": 8535,
+    "end_host_s": 29.998838915000306,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 1.5584554470263847,
+    "collected": 21,
+    "time_to_first_pickup_s": 0.5477898700000878,
+    "valid_fraction": 0.8777027027027027,
+    "physics_realtime_factor": 1.00071318523736,
+    "clock_quality": {
+     "host_s": 29.978609499999948,
+     "physics_s": 29.984,
+     "ratio": 1.0001798115419613,
+     "min_one_second": 0.9660735674541685,
+     "max_one_second": 1.0307544629405283,
+     "window_stdev": 0.00972386250247587,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.217826000116474,
+    "goal_changes": 594,
+    "observed_goal_age_ms": {
+     "50": 27.317,
+     "95": 50.65,
+     "99": 82.152,
+     "100": 113.694
+    },
+    "pose_error_m": {
+     "50": 0.00951136209869987,
+     "95": 0.2862629912849283,
+     "99": 0.2937817989425018,
+     "100": 0.30116451711186876
+    },
+    "perception_latency_ms": {
+     "50": 70.31600999926013,
+     "95": 96.58002600008331,
+     "99": 114.45347500011849,
+     "100": 160.46061999986705
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.478,
+     "95": 37.45,
+     "99": 73.179,
+     "100": 109.085
+    },
+    "pieces_per_minute": 42.02995377996912,
+    "recorded_cycles": 872,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.978609499999948,
+     "physics_s": 29.984,
+     "ratio": 1.0001798115419613,
+     "min_one_second": 0.9660735674541685,
+     "max_one_second": 1.0307544629405283,
+     "window_stdev": 0.00972386250247587,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 7,
+    "architecture": "motion",
+    "collected": 21,
+    "last_pickup_s": 23.72,
+    "starts": 0,
+    "events": {
+     "6": 4
+    },
+    "vetoes": 229.0,
+    "sampled_response_ms": {
+     "target": 12.6,
+     "wheel": 92.718,
+     "chassis": 133.167
+    },
+    "release": 40.217826000116474,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 757,
+      "50": 10.757,
+      "95": 19.771,
+      "99": 20.665,
+      "100": 32.444
+     },
+     "poll_request_ms": {
+      "n": 757,
+      "50": 0.428,
+      "95": 0.672,
+      "99": 0.849,
+      "100": 26.418
+     },
+     "publish_poll_ms": {
+      "n": 757,
+      "50": 10.235,
+      "95": 19.274,
+      "99": 20.199,
+      "100": 28.325
+     },
+     "cycle_to_output_ms": {
+      "n": 757,
+      "50": 8.819757999845024,
+      "95": 30.555233999621123,
+      "99": 56.06341899965628,
+      "100": 96.58801600016886
+     },
+     "output_to_nt_set_ms": {
+      "n": 757,
+      "50": 0.054579999414272606,
+      "95": 0.12935700033267494,
+      "99": 0.21966199983580736,
+      "100": 0.4881249997197301
+     },
+     "proposal_request_mps": {
+      "n": 167,
+      "50": 0.35,
+      "95": 2.8664980167734395,
+      "99": 2.880247873723408,
+      "100": 3.0598720611681913
+     },
+     "proposal_observed_mps": {
+      "n": 167,
+      "50": 0.3519557986162394,
+      "95": 3.499394463413941,
+      "99": 3.5211917337501526,
+      "100": 3.5842996810614287
+     },
+     "proposal_request_radps": {
+      "n": 167,
+      "50": 0.06887404549400006,
+      "95": 0.38622153755929034,
+      "99": 0.7938970209226794,
+      "100": 0.9955012393200594
+     },
+     "request_observed_mps": {
+      "n": 1314,
+      "50": 0.038824099750339694,
+      "95": 0.36059378139688825,
+      "99": 1.717590746028345,
+      "100": 2.886923410692528
+     },
+     "veto": {
+      "n": 1314,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1314,
+      "50": 0.27682327850622335,
+      "95": 2.643740304642648,
+      "99": 3.3984032548311327,
+      "100": 3.892295152538285
+     },
+     "path_request_mps": {
+      "n": 1314,
+      "50": 0.0,
+      "95": 0.35,
+      "99": 1.6989833474016343,
+      "100": 2.865283613534803
+     },
+     "wheel_vector_error_mps": {
+      "n": 5256,
+      "50": 0.10264704290720833,
+      "95": 1.254839579755911,
+      "99": 1.8449840425015318,
+      "100": 3.309205613921442
+     },
+     "wheel_target_abs": {
+      "n": 5256,
+      "50": 0.3868528842592707,
+      "95": 0.7477769220645958,
+      "99": 1.725160346984349,
+      "100": 3.2673126363416216
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1313,
+      "50": 19.97800000026473,
+      "95": 24.168999999346852,
+      "99": 24.70199999970646,
+      "100": 2520.0480000003154
+     },
+     "request_interval_ms": {
+      "n": 1313,
+      "50": 19.998,
+      "95": 20.409,
+      "99": 21.58,
+      "100": 2520.198
+     },
+     "replacement_dxy": {
+      "n": 4,
+      "50": 0.011353131236666257,
+      "95": 0.04816629666513868,
+      "99": 0.04816629666513868,
+      "100": 0.04816629666513868
+     },
+     "replacement_degrees": {
+      "n": 4,
+      "50": 3.5346667694546183,
+      "95": 4.29267092577094,
+      "99": 4.29267092577094,
+      "100": 4.29267092577094
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.035908869009490196,
+    "contacts": 36,
+    "contact_s": 7.7800233080024555,
+    "initiated_by_us": 1,
+    "rel_speed_mps": 8.943702232898257,
+    "near_misses": 13,
+    "worst_t": 25.089006738000535,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "8",
+   "repeat": 8,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-8/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-8/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "8",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 8,
+    "reset_seq": 1418380872872839,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4723.986464089,
+    "duration_clock": "physics",
+    "initial_ticks": 1019,
+    "end_ticks": 8519,
+    "end_host_s": 29.997535057999812,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 1.8908994053352108,
+    "collected": 25,
+    "time_to_first_pickup_s": 0.5272410859997763,
+    "valid_fraction": 0.9149223497636731,
+    "physics_realtime_factor": 1.0007571194294844,
+    "clock_quality": {
+     "host_s": 29.977294199000426,
+     "physics_s": 29.98,
+     "ratio": 1.0000902616821121,
+     "min_one_second": 0.9640472686159436,
+     "max_one_second": 1.0475292336107043,
+     "window_stdev": 0.013584653981274251,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.120320999922114,
+    "goal_changes": 665,
+    "observed_goal_age_ms": {
+     "50": 27.153,
+     "95": 47.213,
+     "99": 54.386,
+     "100": 71.954
+    },
+    "pose_error_m": {
+     "50": 0.09918574479287015,
+     "95": 0.5233408877901629,
+     "99": 0.6442952659404181,
+     "100": 0.6745600722451814
+    },
+    "perception_latency_ms": {
+     "50": 70.87149100061652,
+     "95": 96.09445499972935,
+     "99": 115.46082400036539,
+     "100": 151.02131599996937
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.75,
+     "95": 34.247,
+     "99": 42.116,
+     "100": 65.781
+    },
+    "pieces_per_minute": 50.03785597147422,
+    "recorded_cycles": 883,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.977294199000426,
+     "physics_s": 29.98,
+     "ratio": 1.0000902616821121,
+     "min_one_second": 0.9640472686159436,
+     "max_one_second": 1.0475292336107043,
+     "window_stdev": 0.013584653981274251,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 8,
+    "architecture": "motion",
+    "collected": 25,
+    "last_pickup_s": 21.7,
+    "starts": 0,
+    "events": {
+     "6": 4
+    },
+    "vetoes": 182.0,
+    "sampled_response_ms": {},
+    "release": 20.120320999922114,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 802,
+      "50": 10.989,
+      "95": 19.802,
+      "99": 20.446,
+      "100": 22.726
+     },
+     "poll_request_ms": {
+      "n": 802,
+      "50": 0.41,
+      "95": 0.617,
+      "99": 0.724,
+      "100": 2.614
+     },
+     "publish_poll_ms": {
+      "n": 802,
+      "50": 10.563,
+      "95": 19.371,
+      "99": 20.079,
+      "100": 21.764
+     },
+     "cycle_to_output_ms": {
+      "n": 802,
+      "50": 10.313018000488228,
+      "95": 20.526988000710844,
+      "99": 60.1911879994077,
+      "100": 74.08404199941288
+     },
+     "output_to_nt_set_ms": {
+      "n": 802,
+      "50": 0.05211300049268175,
+      "95": 0.12549700022645993,
+      "99": 0.23429599968949333,
+      "100": 0.38125599985505687
+     },
+     "proposal_request_mps": {
+      "n": 104,
+      "50": 2.05,
+      "95": 2.05,
+      "99": 2.0500000000000003,
+      "100": 2.0500000000000003
+     },
+     "proposal_observed_mps": {
+      "n": 104,
+      "50": 1.9024526335306011,
+      "95": 1.9197554339445508,
+      "99": 1.9226473155248862,
+      "100": 1.9226532592370125
+     },
+     "proposal_request_radps": {
+      "n": 104,
+      "50": 0.0623786379323743,
+      "95": 0.14762802522231944,
+      "99": 0.1736884967167338,
+      "100": 0.21829687145567256
+     },
+     "request_observed_mps": {
+      "n": 1362,
+      "50": 0.10952605745892535,
+      "95": 0.18357272946699268,
+      "99": 0.21510332445324434,
+      "100": 0.5974546310543593
+     },
+     "veto": {
+      "n": 1362,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1362,
+      "50": 0.6256730539255059,
+      "95": 1.5970429462440494,
+      "99": 2.439887591011278,
+      "100": 2.870741837779342
+     },
+     "path_request_mps": {
+      "n": 1362,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.0,
+      "100": 0.0
+     },
+     "wheel_vector_error_mps": {
+      "n": 5448,
+      "50": 0.2770617786727565,
+      "95": 0.6786191047304686,
+      "99": 1.1423316295079256,
+      "100": 1.4282651687597354
+     },
+     "wheel_target_abs": {
+      "n": 5448,
+      "50": 0.4010620707019411,
+      "95": 0.5877596490074234,
+      "99": 0.9246628105120845,
+      "100": 1.0480356440860885
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1361,
+      "50": 19.98100000037084,
+      "95": 20.916999999826658,
+      "99": 24.046999999882246,
+      "100": 2559.39699999999
+     },
+     "request_interval_ms": {
+      "n": 1361,
+      "50": 20.0,
+      "95": 20.314,
+      "99": 20.923,
+      "100": 2559.967
+     },
+     "replacement_dxy": {
+      "n": 4,
+      "50": 0.009258092121946124,
+      "95": 0.012933534186864994,
+      "99": 0.012933534186864994,
+      "100": 0.012933534186864994
+     },
+     "replacement_degrees": {
+      "n": 4,
+      "50": 1.2544270468794776,
+      "95": 1.3335834023691493,
+      "99": 1.3335834023691493,
+      "100": 1.3335834023691493
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.024789940108885133,
+    "contacts": 120,
+    "contact_s": 8.897794519001764,
+    "initiated_by_us": 2,
+    "rel_speed_mps": 6.0620143511654,
+    "near_misses": 3,
+    "worst_t": 12.166771430999688,
+    "samples": 1481
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "8",
+   "repeat": 8,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-8/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-8/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "8",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 8,
+    "reset_seq": 1834481899479880,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4761.444232224,
+    "duration_clock": "physics",
+    "initial_ticks": 1045,
+    "end_ticks": 8550,
+    "end_host_s": 30.008875130999513,
+    "elapsed_physics_s": 30.02,
+    "max_displacement_m": 3.7045367409100978,
+    "collected": 28,
+    "time_to_first_pickup_s": 0.5888042309998127,
+    "valid_fraction": 0.9108710330857529,
+    "physics_realtime_factor": 1.0010500271166463,
+    "clock_quality": {
+     "host_s": 29.988503439999477,
+     "physics_s": 29.976,
+     "ratio": 0.9995830588870667,
+     "min_one_second": 0.9625501738028845,
+     "max_one_second": 1.0316632216050037,
+     "window_stdev": 0.012755724242615465,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.25657400052296,
+    "goal_changes": 543,
+    "observed_goal_age_ms": {
+     "50": 26.664,
+     "95": 47.752,
+     "99": 58.636,
+     "100": 80.872
+    },
+    "pose_error_m": {
+     "50": 0.01861069422066001,
+     "95": 0.2901205031602819,
+     "99": 0.30051081871471735,
+     "100": 0.3085179390510476
+    },
+    "perception_latency_ms": {
+     "50": 72.42106300054729,
+     "95": 96.25637299996015,
+     "99": 122.33268999989377,
+     "100": 142.33170400075323
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.207,
+     "95": 34.69,
+     "99": 46.267,
+     "100": 81.469
+    },
+    "pieces_per_minute": 56.02145388261045,
+    "recorded_cycles": 883,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.988503439999477,
+     "physics_s": 29.976,
+     "ratio": 0.9995830588870667,
+     "min_one_second": 0.9625501738028845,
+     "max_one_second": 1.0316632216050037,
+     "window_stdev": 0.012755724242615465,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 8,
+    "architecture": "motion",
+    "collected": 28,
+    "last_pickup_s": 24.32,
+    "starts": 0,
+    "events": {
+     "6": 7
+    },
+    "vetoes": 282.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 40.25657400052296,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 801,
+      "50": 10.345,
+      "95": 19.571,
+      "99": 20.443,
+      "100": 29.392
+     },
+     "poll_request_ms": {
+      "n": 801,
+      "50": 0.403,
+      "95": 0.679,
+      "99": 0.988,
+      "100": 11.019
+     },
+     "publish_poll_ms": {
+      "n": 801,
+      "50": 9.984,
+      "95": 19.052,
+      "99": 19.95,
+      "100": 27.252
+     },
+     "cycle_to_output_ms": {
+      "n": 801,
+      "50": 11.405330000343383,
+      "95": 28.249322999727156,
+      "99": 43.11428799974237,
+      "100": 82.09452600021905
+     },
+     "output_to_nt_set_ms": {
+      "n": 801,
+      "50": 0.04700800036516739,
+      "95": 0.10249100068904227,
+      "99": 0.20915000004606554,
+      "100": 0.5251980001048651
+     },
+     "request_observed_mps": {
+      "n": 1359,
+      "50": 0.020408487587988574,
+      "95": 0.5238226400860361,
+      "99": 0.8863314333110183,
+      "100": 1.7013111619268806
+     },
+     "veto": {
+      "n": 1359,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1359,
+      "50": 0.24533700785040602,
+      "95": 2.5655433601684883,
+      "99": 2.8588735879415665,
+      "100": 3.21520980491243
+     },
+     "path_request_mps": {
+      "n": 1359,
+      "50": 0.0,
+      "95": 1.3276734353812338,
+      "99": 2.4206948467429616,
+      "100": 2.616902904364402
+     },
+     "wheel_vector_error_mps": {
+      "n": 5436,
+      "50": 0.1346567598492538,
+      "95": 1.044773401280379,
+      "99": 1.3773043332453885,
+      "100": 2.2384589948061877
+     },
+     "wheel_target_abs": {
+      "n": 5436,
+      "50": 0.3864864152611259,
+      "95": 1.4445507645873015,
+      "99": 2.479812681078099,
+      "100": 2.932732001417305
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1358,
+      "50": 19.993999999314838,
+      "95": 24.17700000023615,
+      "99": 24.76699999988341,
+      "100": 660.4029999998602
+     },
+     "request_interval_ms": {
+      "n": 1358,
+      "50": 19.999,
+      "95": 20.509,
+      "99": 23.962,
+      "100": 660.033
+     },
+     "replacement_dxy": {
+      "n": 7,
+      "50": 0.008132639153857715,
+      "95": 0.07265877571240086,
+      "99": 0.07265877571240086,
+      "100": 0.07265877571240086
+     },
+     "replacement_degrees": {
+      "n": 7,
+      "50": 4.611744683600371,
+      "95": 15.328916945562579,
+      "99": 15.328916945562579,
+      "100": 15.328916945562579
+     },
+     "proposal_request_mps": {
+      "n": 295,
+      "50": 0.24515253092667982,
+      "95": 0.35000000000000003,
+      "99": 1.1765346188848895,
+      "100": 1.6267882198239931
+     },
+     "proposal_observed_mps": {
+      "n": 295,
+      "50": 0.36231347300439676,
+      "95": 0.8772773154655005,
+      "99": 1.4694811154250442,
+      "100": 1.7152393115061009
+     },
+     "proposal_request_radps": {
+      "n": 295,
+      "50": 0.09246464264511678,
+      "95": 0.22636510793316633,
+      "99": 0.31042344850357395,
+      "100": 0.4841068783937654
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.02116036518110498,
+    "contacts": 83,
+    "contact_s": 5.549499330999424,
+    "initiated_by_us": 1,
+    "rel_speed_mps": 6.624557614425825,
+    "near_misses": 17,
+    "worst_t": 24.884144648000074,
+    "samples": 1481
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "9",
+   "repeat": 9,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-9/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-9/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "9",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 9,
+    "reset_seq": 520650536500671,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4798.936945294,
+    "duration_clock": "physics",
+    "initial_ticks": 1045,
+    "end_ticks": 8545,
+    "end_host_s": 30.006414014000256,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 5.268051870886725,
+    "collected": 21,
+    "time_to_first_pickup_s": 0.730863718999899,
+    "valid_fraction": 0.9817813765182186,
+    "physics_realtime_factor": 1.0004604467135947,
+    "clock_quality": {
+     "host_s": 29.986186672000258,
+     "physics_s": 29.98,
+     "ratio": 0.9997936826023286,
+     "min_one_second": 0.9652780896401576,
+     "max_one_second": 1.044251467145439,
+     "window_stdev": 0.010889273091212986,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.100400999581325,
+    "goal_changes": 612,
+    "observed_goal_age_ms": {
+     "50": 28.131,
+     "95": 47.858,
+     "99": 52.837,
+     "100": 69.352
+    },
+    "pose_error_m": {
+     "50": 0.43076944675377143,
+     "95": 0.9569425618158832,
+     "99": 1.0128094922400286,
+     "100": 1.0249839400680514
+    },
+    "perception_latency_ms": {
+     "50": 68.97015200047463,
+     "95": 95.02578200044809,
+     "99": 102.77345499980584,
+     "100": 112.14417199971649
+    },
+    "sampled_accepted_age_ms": {
+     "50": 16.687,
+     "95": 32.365,
+     "99": 36.563,
+     "100": 46.633
+    },
+    "pieces_per_minute": 42.01933876197097,
+    "recorded_cycles": 893,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.986186672000258,
+     "physics_s": 29.98,
+     "ratio": 0.9997936826023286,
+     "min_one_second": 0.9652780896401576,
+     "max_one_second": 1.044251467145439,
+     "window_stdev": 0.010889273091212986,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 9,
+    "architecture": "motion",
+    "collected": 21,
+    "last_pickup_s": 21.356,
+    "starts": 0,
+    "events": {
+     "6": 3
+    },
+    "vetoes": 329.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 400.008
+    },
+    "release": 20.100400999581325,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 876,
+      "50": 10.444,
+      "95": 19.454,
+      "99": 20.206,
+      "100": 28.313
+     },
+     "poll_request_ms": {
+      "n": 876,
+      "50": 0.368,
+      "95": 0.585,
+      "99": 0.893,
+      "100": 14.812
+     },
+     "publish_poll_ms": {
+      "n": 876,
+      "50": 10.094,
+      "95": 19.017,
+      "99": 19.854,
+      "100": 27.863
+     },
+     "cycle_to_output_ms": {
+      "n": 876,
+      "50": 8.17954599915538,
+      "95": 26.39091799937887,
+      "99": 31.604222000169102,
+      "100": 36.62646100019629
+     },
+     "output_to_nt_set_ms": {
+      "n": 876,
+      "50": 0.04852799975196831,
+      "95": 0.09916800081555266,
+      "99": 0.14581100003852043,
+      "100": 0.17513000057078898
+     },
+     "request_observed_mps": {
+      "n": 1468,
+      "50": 0.10436867388415676,
+      "95": 0.3726436674510508,
+      "99": 1.527711898372531,
+      "100": 1.8715390996127395
+     },
+     "veto": {
+      "n": 1468,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1468,
+      "50": 0.7872296239524675,
+      "95": 1.578840194561523,
+      "99": 2.854836367684105,
+      "100": 3.3034277870563025
+     },
+     "path_request_mps": {
+      "n": 1468,
+      "50": 0.0,
+      "95": 0.720313897486209,
+      "99": 2.60292715680711,
+      "100": 2.8451099735705188
+     },
+     "wheel_vector_error_mps": {
+      "n": 5872,
+      "50": 0.30943254157505773,
+      "95": 0.8138462704504131,
+      "99": 1.70005384943858,
+      "100": 2.501571504977066
+     },
+     "wheel_target_abs": {
+      "n": 5872,
+      "50": 0.40856201348302623,
+      "95": 1.2717944038738196,
+      "99": 2.7641730308027745,
+      "100": 3.8645324716705596
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1467,
+      "50": 19.964999999501742,
+      "95": 23.420000000442087,
+      "99": 24.13700000033714,
+      "100": 440.6880000005913
+     },
+     "request_interval_ms": {
+      "n": 1467,
+      "50": 19.995,
+      "95": 20.316,
+      "99": 22.065,
+      "100": 440.102
+     },
+     "replacement_dxy": {
+      "n": 3,
+      "50": 0.002933978006618665,
+      "95": 0.006724582755709927,
+      "99": 0.006724582755709927,
+      "100": 0.006724582755709927
+     },
+     "replacement_degrees": {
+      "n": 3,
+      "50": 1.4888213750168653,
+      "95": 2.935741582067631,
+      "99": 2.935741582067631,
+      "100": 2.935741582067631
+     },
+     "proposal_request_mps": {
+      "n": 288,
+      "50": 0.3499999999999999,
+      "95": 2.1065281834954264,
+      "99": 2.8026304409178575,
+      "100": 2.802630440917858
+     },
+     "proposal_observed_mps": {
+      "n": 288,
+      "50": 0.4203105929140134,
+      "95": 2.1757178189553397,
+      "99": 2.8719591447829114,
+      "100": 2.872197414588771
+     },
+     "proposal_request_radps": {
+      "n": 288,
+      "50": 0.0422107114764958,
+      "95": 0.16479066783842367,
+      "99": 0.2520827737111091,
+      "100": 0.9284822282307582
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.0650566602646645,
+    "contacts": 282,
+    "contact_s": 4.996642655997675,
+    "initiated_by_us": 81,
+    "rel_speed_mps": 8.387194404047174,
+    "near_misses": 16,
+    "worst_t": 21.966585379999742,
+    "samples": 1482
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "9",
+   "repeat": 9,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-9/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-9/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "9",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 9,
+    "reset_seq": 309248205896724,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4836.39435283,
+    "duration_clock": "physics",
+    "initial_ticks": 1043,
+    "end_ticks": 8543,
+    "end_host_s": 29.984449135999967,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 1.2221564925356738,
+    "collected": 13,
+    "time_to_first_pickup_s": 0.4062703859999601,
+    "valid_fraction": 0.9135135135135135,
+    "physics_realtime_factor": 1.0011943739607037,
+    "clock_quality": {
+     "host_s": 29.964203366999755,
+     "physics_s": 29.98,
+     "ratio": 1.0005271834797933,
+     "min_one_second": 0.9630179763299287,
+     "max_one_second": 1.0255072080755758,
+     "window_stdev": 0.010014142394865333,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 20.153141999799118,
+    "goal_changes": 375,
+    "observed_goal_age_ms": {
+     "50": 33.844,
+     "95": 118.921,
+     "99": 178.419,
+     "100": 227.655
+    },
+    "pose_error_m": {
+     "50": 0.008074894502555644,
+     "95": 0.10558630311182016,
+     "99": 0.14831995380584262,
+     "100": 0.16956851784647578
+    },
+    "perception_latency_ms": {
+     "50": 97.21071800049685,
+     "95": 243.9142120001634,
+     "99": 258.1170990006285,
+     "100": 265.63055899987376
+    },
+    "sampled_accepted_age_ms": {
+     "50": 25.399,
+     "95": 112.459,
+     "99": 166.262,
+     "100": 197.046
+    },
+    "pieces_per_minute": 26.031053722978296,
+    "recorded_cycles": 641,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.964203366999755,
+     "physics_s": 29.98,
+     "ratio": 1.0005271834797933,
+     "min_one_second": 0.9630179763299287,
+     "max_one_second": 1.0255072080755758,
+     "window_stdev": 0.010014142394865333,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 9,
+    "architecture": "motion",
+    "collected": 13,
+    "last_pickup_s": 22.32,
+    "starts": 0,
+    "events": {
+     "6": 4
+    },
+    "vetoes": 57.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 2720.152,
+     "chassis": null
+    },
+    "release": 20.153141999799118,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 561,
+      "50": 11.113,
+      "95": 19.971,
+      "99": 20.694,
+      "100": 40.357
+     },
+     "poll_request_ms": {
+      "n": 561,
+      "50": 0.428,
+      "95": 0.615,
+      "99": 1.087,
+      "100": 35.392
+     },
+     "publish_poll_ms": {
+      "n": 561,
+      "50": 10.673,
+      "95": 19.476,
+      "99": 20.138,
+      "100": 24.36
+     },
+     "cycle_to_output_ms": {
+      "n": 561,
+      "50": 12.68223399983981,
+      "95": 68.1742540000414,
+      "99": 177.79694900036702,
+      "100": 199.84715099963068
+     },
+     "output_to_nt_set_ms": {
+      "n": 561,
+      "50": 0.05314700047165388,
+      "95": 0.09822599986364366,
+      "99": 0.16263500037894119,
+      "100": 0.3293429999757791
+     },
+     "proposal_request_mps": {
+      "n": 188,
+      "50": 0.004911824126458346,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.686066952223218
+     },
+     "proposal_observed_mps": {
+      "n": 188,
+      "50": 0.3474192163921081,
+      "95": 0.350643256747726,
+      "99": 0.354182634599852,
+      "100": 0.686066952223218
+     },
+     "proposal_request_radps": {
+      "n": 188,
+      "50": 0.052284978668944326,
+      "95": 0.7484715257829868,
+      "99": 0.750720906122957,
+      "100": 0.9922638723893937
+     },
+     "request_observed_mps": {
+      "n": 1366,
+      "50": 0.1064559636712548,
+      "95": 0.3497807083875879,
+      "99": 0.35059294028587606,
+      "100": 0.564034196881988
+     },
+     "veto": {
+      "n": 1366,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1366,
+      "50": 1.023795842940541,
+      "95": 1.3746786071650157,
+      "99": 1.675079884765123,
+      "100": 2.14512218161303
+     },
+     "path_request_mps": {
+      "n": 1366,
+      "50": 0.0,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35000000000000003
+     },
+     "wheel_vector_error_mps": {
+      "n": 5464,
+      "50": 0.3650885485860609,
+      "95": 0.8185320675376596,
+      "99": 0.9365994704261043,
+      "100": 1.4365872946069753
+     },
+     "wheel_target_abs": {
+      "n": 5464,
+      "50": 0.41225058620794147,
+      "95": 0.8001497289295441,
+      "99": 0.8531283694403996,
+      "100": 0.9892048579112868
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1365,
+      "50": 19.932000000153494,
+      "95": 20.99700000053417,
+      "99": 24.54600000055507,
+      "100": 2479.844999999841
+     },
+     "request_interval_ms": {
+      "n": 1365,
+      "50": 20.0,
+      "95": 20.309,
+      "99": 21.13,
+      "100": 2480.095
+     },
+     "replacement_dxy": {
+      "n": 4,
+      "50": 0.005783734266375182,
+      "95": 0.008434188946040932,
+      "99": 0.008434188946040932,
+      "100": 0.008434188946040932
+     },
+     "replacement_degrees": {
+      "n": 4,
+      "50": 0.1945346237401589,
+      "95": 3.126516781241833,
+      "99": 3.126516781241833,
+      "100": 3.126516781241833
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.01305553458915476,
+    "contacts": 26,
+    "contact_s": 7.142902072999277,
+    "initiated_by_us": 1,
+    "rel_speed_mps": 4.377166554230745,
+    "near_misses": 11,
+    "worst_t": 17.282608332000564,
+    "samples": 1480
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a0",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0"
+   },
+   "seed": "10",
+   "repeat": 10,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-10/motion-a0",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-10/motion-a0",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "10",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 10,
+    "reset_seq": 1032602399274681,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4873.205810256,
+    "duration_clock": "physics",
+    "initial_ticks": 1027,
+    "end_ticks": 8527,
+    "end_host_s": 29.98662479199993,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 2.125578176478519,
+    "collected": 23,
+    "time_to_first_pickup_s": 0.5532697099997677,
+    "valid_fraction": 0.9174560216508796,
+    "physics_realtime_factor": 1.0011232120899487,
+    "clock_quality": {
+     "host_s": 29.966335068999797,
+     "physics_s": 29.96,
+     "ratio": 0.9997885938008365,
+     "min_one_second": 0.9620811733632166,
+     "max_one_second": 1.0350581406276538,
+     "window_stdev": 0.01415026214771037,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.26088599948707,
+    "goal_changes": 750,
+    "observed_goal_age_ms": {
+     "50": 26.766,
+     "95": 46.491,
+     "99": 52.887,
+     "100": 68.908
+    },
+    "pose_error_m": {
+     "50": 0.06279936661958045,
+     "95": 1.195267758562858,
+     "99": 1.30458113981596,
+     "100": 1.328633798100545
+    },
+    "perception_latency_ms": {
+     "50": 68.50815699999657,
+     "95": 93.52272799969796,
+     "99": 108.54069200013328,
+     "100": 124.8120749996815
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.571,
+     "95": 33.196,
+     "99": 37.704,
+     "100": 51.848
+    },
+    "pieces_per_minute": 46.05166775613764,
+    "recorded_cycles": 889,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.966335068999797,
+     "physics_s": 29.96,
+     "ratio": 0.9997885938008365,
+     "min_one_second": 0.9620811733632166,
+     "max_one_second": 1.0350581406276538,
+     "window_stdev": 0.01415026214771037,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 10,
+    "architecture": "motion",
+    "collected": 23,
+    "last_pickup_s": 18.5,
+    "starts": 0,
+    "events": {
+     "6": 3
+    },
+    "vetoes": 35.0,
+    "sampled_response_ms": {},
+    "release": 40.26088599948707,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 812,
+      "50": 10.838,
+      "95": 19.868,
+      "99": 20.62,
+      "100": 24.895
+     },
+     "poll_request_ms": {
+      "n": 812,
+      "50": 0.412,
+      "95": 0.633,
+      "99": 0.826,
+      "100": 8.487
+     },
+     "publish_poll_ms": {
+      "n": 812,
+      "50": 10.357,
+      "95": 19.416,
+      "99": 20.135,
+      "100": 24.441
+     },
+     "cycle_to_output_ms": {
+      "n": 812,
+      "50": 8.447895000244898,
+      "95": 23.25777299938636,
+      "99": 40.94122599963157,
+      "100": 62.29998299932049
+     },
+     "output_to_nt_set_ms": {
+      "n": 812,
+      "50": 0.05939499988016905,
+      "95": 0.12797499948646873,
+      "99": 0.19205599983251886,
+      "100": 0.6596929997613188
+     },
+     "proposal_request_mps": {
+      "n": 16,
+      "50": 0.35,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_observed_mps": {
+      "n": 16,
+      "50": 0.34980871595222474,
+      "95": 0.35,
+      "99": 0.35,
+      "100": 0.35
+     },
+     "proposal_request_radps": {
+      "n": 16,
+      "50": 0.003981667689587365,
+      "95": 0.013806602355732396,
+      "99": 0.017718582566246432,
+      "100": 0.017718582566246432
+     },
+     "request_observed_mps": {
+      "n": 1370,
+      "50": 0.14492797319610912,
+      "95": 0.18720596004007456,
+      "99": 0.24028871833518517,
+      "100": 0.46977962688303254
+     },
+     "veto": {
+      "n": 1370,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1370,
+      "50": 0.7676934012576706,
+      "95": 0.9039795482463556,
+      "99": 1.4829484314187664,
+      "100": 2.267519663434048
+     },
+     "path_request_mps": {
+      "n": 1370,
+      "50": 0.0,
+      "95": 0.0,
+      "99": 0.0,
+      "100": 0.0
+     },
+     "wheel_vector_error_mps": {
+      "n": 5480,
+      "50": 0.151216962495233,
+      "95": 0.5923696241125731,
+      "99": 0.7691493349864139,
+      "100": 1.2184852024260115
+     },
+     "wheel_target_abs": {
+      "n": 5480,
+      "50": 0.3997955549139766,
+      "95": 0.431962167895805,
+      "99": 0.44944195003372034,
+      "100": 0.5224308808390701
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1369,
+      "50": 19.98399999956746,
+      "95": 24.34499999981199,
+      "99": 24.75700000013603,
+      "100": 2399.924000000283
+     },
+     "request_interval_ms": {
+      "n": 1369,
+      "50": 20.002,
+      "95": 20.397,
+      "99": 21.721,
+      "100": 2399.905
+     },
+     "replacement_dxy": {
+      "n": 3,
+      "50": 0.00812915590604792,
+      "95": 0.011593654994997432,
+      "99": 0.011593654994997432,
+      "100": 0.011593654994997432
+     },
+     "replacement_degrees": {
+      "n": 3,
+      "50": 0.9179881132782561,
+      "95": 3.2635890624765835,
+      "99": 3.2635890624765835,
+      "100": 3.2635890624765835
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.01372621729295087,
+    "contacts": 169,
+    "contact_s": 4.177126683004644,
+    "initiated_by_us": 10,
+    "rel_speed_mps": 8.385053087474306,
+    "near_misses": 12,
+    "worst_t": 18.003447586999755,
+    "samples": 1478
+   }
+  },
+  {
+   "case": "crowd",
+   "arm": "motion",
+   "variant": "a03",
+   "env": {
+    "FRC_SIM_ROBOT_CENTER": "footprint",
+    "FRC_SIM_OBSTACLE_ACCEL": "0.3"
+   },
+   "seed": "10",
+   "repeat": 10,
+   "status": "completed",
+   "exit_status": 0,
+   "dir": "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-10/motion-a03",
+   "argv": [
+    "/tmp/claude-0/s/125681690132/scratchpad/nt312/bin/python",
+    "/home/user/p2frozen/scripts/run_full_sim.py",
+    "--team-repo",
+    "/home/user/team-p2",
+    "--execution",
+    "motion",
+    "--out",
+    "/tmp/claude-0/s/125681690132/scratchpad/p2/crowd_sweep/live-crowd-10/motion-a03",
+    "--limited-jit",
+    "--trace-execution",
+    "--nt",
+    "direct",
+    "--fixture",
+    "standard",
+    "--actors",
+    "[{\"role\": \"partner\", \"behavior\": \"loop\", \"start\": [3, 2, 0], \"waypoints\": [[3, 2], [8, 2]]}, {\"role\": \"partner\", \"behavior\": \"chaser\", \"start\": [4, 6, 0]}, {\"role\": \"opponent\", \"behavior\": \"defender\", \"start\": [9, 4, 3]}, {\"role\": \"opponent\", \"behavior\": \"loop\", \"start\": [10, 1, 3], \"waypoints\": [[10, 7], [10, 1]]}, {\"role\": \"opponent\", \"behavior\": \"chaser\", \"start\": [13, 6, 3]}]",
+    "--coverage",
+    "--sample-20ms",
+    "--settle",
+    "--physics-duration",
+    "--seed",
+    "10",
+    "--seconds",
+    "30.0"
+   ],
+   "metrics": {
+    "architecture": "motion",
+    "stimulus": "",
+    "refine": false,
+    "swerve": false,
+    "rear": false,
+    "stable": false,
+    "coverage": true,
+    "continuity": true,
+    "sample_20ms": true,
+    "driver": "assist",
+    "sensor": "normal",
+    "trajectory": true,
+    "adaptive": true,
+    "sweeps": true,
+    "camera_seed": 0,
+    "start": [
+     6.0,
+     3.8,
+     0.0
+    ],
+    "station": "Blue1",
+    "actors": [
+     {
+      "role": "partner",
+      "behavior": "loop",
+      "start": [
+       3,
+       2,
+       0
+      ],
+      "waypoints": [
+       [
+        3,
+        2
+       ],
+       [
+        8,
+        2
+       ]
+      ]
+     },
+     {
+      "role": "partner",
+      "behavior": "chaser",
+      "start": [
+       4,
+       6,
+       0
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "defender",
+      "start": [
+       9,
+       4,
+       3
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "loop",
+      "start": [
+       10,
+       1,
+       3
+      ],
+      "waypoints": [
+       [
+        10,
+        7
+       ],
+       [
+        10,
+        1
+       ]
+      ]
+     },
+     {
+      "role": "opponent",
+      "behavior": "chaser",
+      "start": [
+       13,
+       6,
+       3
+      ]
+     }
+    ],
+    "seconds": 30.0,
+    "fixture": "standard",
+    "seed": 10,
+    "reset_seq": 48668041725787,
+    "passed": true,
+    "sync_reset": false,
+    "start_monotonic_s": 4910.822378601,
+    "duration_clock": "physics",
+    "initial_ticks": 1042,
+    "end_ticks": 8542,
+    "end_host_s": 30.016856455999914,
+    "elapsed_physics_s": 30.0,
+    "max_displacement_m": 4.009430586013147,
+    "collected": 31,
+    "time_to_first_pickup_s": 0.5093760709996786,
+    "valid_fraction": 0.9109311740890689,
+    "physics_realtime_factor": 1.0001103146346682,
+    "clock_quality": {
+     "host_s": 29.99668090599971,
+     "physics_s": 29.984,
+     "ratio": 0.9995772563624806,
+     "min_one_second": 0.965555585827101,
+     "max_one_second": 1.0371294737389696,
+     "window_stdev": 0.010753448767631077,
+     "qualified": true
+    },
+    "release_to_observed_idle_ms": 40.20228999979736,
+    "goal_changes": 515,
+    "observed_goal_age_ms": {
+     "50": 28.315,
+     "95": 48.675,
+     "99": 64.25,
+     "100": 211.015
+    },
+    "pose_error_m": {
+     "50": 0.11017613284167722,
+     "95": 0.6456036361586889,
+     "99": 0.6639325844324951,
+     "100": 0.6762308127391347
+    },
+    "perception_latency_ms": {
+     "50": 68.02613099989685,
+     "95": 92.37145099996269,
+     "99": 117.27638699994714,
+     "100": 145.3747730001851
+    },
+    "sampled_accepted_age_ms": {
+     "50": 17.351,
+     "95": 33.495,
+     "99": 50.559,
+     "100": 186.555
+    },
+    "pieces_per_minute": 62.006839507349426,
+    "recorded_cycles": 879,
+    "cycle_gaps": 0
+   },
+   "bench_metrics": {
+    "passed": true,
+    "clock": {
+     "host_s": 29.99668090599971,
+     "physics_s": 29.984,
+     "ratio": 0.9995772563624806,
+     "min_one_second": 0.965555585827101,
+     "max_one_second": 1.0371294737389696,
+     "window_stdev": 0.010753448767631077,
+     "qualified": true
+    },
+    "case": "standard",
+    "seed": 10,
+    "architecture": "motion",
+    "collected": 31,
+    "last_pickup_s": 22.264,
+    "starts": 0,
+    "events": {
+     "6": 4
+    },
+    "vetoes": 361.0,
+    "sampled_response_ms": {
+     "target": 0.0,
+     "wheel": 0.0,
+     "chassis": 0.0
+    },
+    "release": 40.20228999979736,
+    "stick": null,
+    "cut": null,
+    "stats": {
+     "publish_request_ms": {
+      "n": 796,
+      "50": 10.43,
+      "95": 19.518,
+      "99": 20.571,
+      "100": 22.465
+     },
+     "poll_request_ms": {
+      "n": 796,
+      "50": 0.396,
+      "95": 0.609,
+      "99": 1.591,
+      "100": 10.335
+     },
+     "publish_poll_ms": {
+      "n": 796,
+      "50": 9.905,
+      "95": 19.106,
+      "99": 20.068,
+      "100": 20.41
+     },
+     "cycle_to_output_ms": {
+      "n": 796,
+      "50": 8.336629000041285,
+      "95": 21.348869000576087,
+      "99": 53.67240799932915,
+      "100": 74.31105600062438
+     },
+     "output_to_nt_set_ms": {
+      "n": 796,
+      "50": 0.05168899951968342,
+      "95": 0.11285700020380318,
+      "99": 0.19491500006552087,
+      "100": 0.36161399930279003
+     },
+     "proposal_request_mps": {
+      "n": 270,
+      "50": 2.7999999999999994,
+      "95": 2.851991244274773,
+      "99": 2.8561029434489225,
+      "100": 2.8566686721806662
+     },
+     "proposal_observed_mps": {
+      "n": 270,
+      "50": 2.784727417553104,
+      "95": 2.95745456725522,
+      "99": 2.9765873768652837,
+      "100": 2.980488061370432
+     },
+     "proposal_request_radps": {
+      "n": 270,
+      "50": 0.04725606584836051,
+      "95": 0.29639224369136496,
+      "99": 2.8261974520513533,
+      "100": 4.083487964759216
+     },
+     "request_observed_mps": {
+      "n": 1362,
+      "50": 0.1558366766803771,
+      "95": 0.4923339036291789,
+      "99": 0.9677434182029954,
+      "100": 2.1413700609265147
+     },
+     "veto": {
+      "n": 1362,
+      "50": 0.0,
+      "95": 1.0,
+      "99": 1.0,
+      "100": 1.0
+     },
+     "request_observed_radps": {
+      "n": 1362,
+      "50": 0.6068543064112115,
+      "95": 3.1379754753709044,
+      "99": 3.3278351168732088,
+      "100": 3.4176477038479627
+     },
+     "path_request_mps": {
+      "n": 1362,
+      "50": 0.0,
+      "95": 1.0384560717786873,
+      "99": 2.2651879598417555,
+      "100": 2.508154352978913
+     },
+     "wheel_vector_error_mps": {
+      "n": 5448,
+      "50": 0.27969388149004815,
+      "95": 1.3472518123366004,
+      "99": 1.643409026895,
+      "100": 3.060193987935281
+     },
+     "wheel_target_abs": {
+      "n": 5448,
+      "50": 0.4036578614748383,
+      "95": 1.3467354779348626,
+      "99": 2.43828256653984,
+      "100": 3.5758927931431996
+     },
+     "ctre_sample_interval_ms": {
+      "n": 1361,
+      "50": 19.95000000079017,
+      "95": 21.070000000690925,
+      "99": 24.321999999301624,
+      "100": 2559.309000000212
+     },
+     "request_interval_ms": {
+      "n": 1361,
+      "50": 19.995,
+      "95": 20.252,
+      "99": 23.222,
+      "100": 2560.235
+     },
+     "replacement_dxy": {
+      "n": 4,
+      "50": 0.02692722759069434,
+      "95": 0.404856870498072,
+      "99": 0.404856870498072,
+      "100": 0.404856870498072
+     },
+     "replacement_degrees": {
+      "n": 4,
+      "50": 4.089492097607841,
+      "95": 26.795335147995026,
+      "99": 26.795335147995026,
+      "100": 26.795335147995026
+     }
+    }
+   },
+   "contacts": {
+    "min_clearance_m": -0.020772966577500718,
+    "contacts": 181,
+    "contact_s": 3.261268726999333,
+    "initiated_by_us": 0,
+    "rel_speed_mps": 8.16180160381143,
+    "near_misses": 9,
+    "worst_t": 12.179657750999468,
+    "samples": 1482
+   }
+  }
+ ]
+}
