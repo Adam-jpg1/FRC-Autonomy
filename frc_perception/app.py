@@ -778,13 +778,14 @@ class PerceptionApp:
             if not auth["authorized"]:
                 blocked = f"not authorized: {auth['why']}"
         radius = max(self.cfg.jetson_outputs.default_robot_radius_m, robot_obstacle_radius(self.cfg))
-        robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius)
-                  for t in self.world.collision_robots(now)]
+        colliders = self.world.collision_robots(now)
+        robots = [(t.x, t.y, getattr(t, "radius_m", None) or radius) for t in colliders]
+        tracks = robot_track_rows(colliders, now, self.cfg, radius) if cfg.publish_robot_tracks else ()
         req = GoalRequest(
             pose_valid=bool(pose_estimate.valid), robot=pose_estimate.pose, target=target,
             approach_from=approach, kind=kind, final_heading=heading,
             reason=motion.reason,
-            robots=robots, blocked_reason=blocked, search_direction=direction,
+            robots=robots, tracks=tracks, blocked_reason=blocked, search_direction=direction,
             target_key=getattr(active.target, "key", "") if active and not rotating else "")
         out = self._goal_builder.update(req, now)
         self.goal_output = out
@@ -1521,6 +1522,24 @@ def other_robot_half_side(cfg) -> float:
     if half is None:
         half = cfg.navigation.opponent_radius_m / math.sqrt(2.0)
     return float(half)
+
+
+def robot_track_rows(tracks, now: float, cfg, default_radius: float):
+    """Jetson/RobotTracks rows: last observed centre, velocity, age at ``now``
+    and the prediction uncertainty at that age (prediction.py)."""
+    from .goal_output import RobotTrackRow
+    from .prediction import prediction_radius
+
+    rows = []
+    for t in tracks:
+        age = max(0.0, now - t.last_seen)
+        sigma = getattr(t, "velocity_sigma", math.inf) if t.velocity_valid else math.inf
+        rows.append(RobotTrackRow(
+            track_id=int(t.track_id), x=t.x, y=t.y, vx=t.vx, vy=t.vy,
+            radius_m=getattr(t, "radius_m", None) or default_radius, age_s=age,
+            sigma_m=prediction_radius(age, sigma, cfg.prediction),
+            velocity_valid=bool(t.velocity_valid), partial=bool(getattr(t, "partial", False))))
+    return rows
 
 
 def robot_obstacle_radius(cfg) -> float:

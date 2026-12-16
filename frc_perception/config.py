@@ -691,6 +691,15 @@ class WorldModelConfig:
     #: track in space a camera can see but that matches no detection is still
     #: cleared after clear_in_view_after_s.  TUNE on real footage.
     expire_timeout_robot_s: float = 4.0
+    #: A CONFIRMED robot last seen PARKED (valid velocity at most
+    #: ``view_clear_moving_mps``) is kept as an obstacle for up to this long
+    #: out of view (s), instead of ``expire_timeout_robot_s``: time out of view
+    #: is no evidence that it left.  It is still deleted as soon as a camera
+    #: sees its spot empty (``clear_in_view_after_s``).  Phase 2 parked
+    #: benchmark seed 5: a 4 s expiry during a search turn let the planner
+    #: route through a parked robot at 1.7 m/s.  0 disables.  TUNE on footage
+    #: (how long robots really stay parked; ghost obstacles block routes).
+    hold_parked_robot_s: float = 30.0
     #: "Seen empty": a ROBOT track whose predicted position is clearly inside
     #: a camera's view (bearing at least ``view_clear_edge_margin_deg`` inside
     #: the edge, range below ``view_clear_range_m``) and that camera produced
@@ -1284,6 +1293,12 @@ class JetsonOutputConfig:
     topic_goal_reason: str = "Jetson/GoalReason"  # string
     topic_heartbeat: str = "Jetson/Heartbeat"  # integer, +1 every perception cycle
     topic_robots: str = "Jetson/Robots"        # double[] [x0, y0, r0, x1, y1, r1, ...]
+    #: Phase 2E: versioned per-robot rows with id, velocity, age and
+    #: prediction uncertainty (layout in goal_output.py and
+    #: docs/COLLISION_INTERFACE.md), stamped with the heartbeat like every
+    #: other output.  Jetson/Robots stays published unchanged for older readers.
+    publish_robot_tracks: bool = True
+    topic_robot_tracks: str = "Jetson/RobotTracks"
     #: K11: Autopilot switches to a precise short-range align within 0.75 m
     #: and stops within 5 cm, so a fuel goal is placed this far PAST the
     #: pocket along the approach: the intake keeps moving through the fuel.

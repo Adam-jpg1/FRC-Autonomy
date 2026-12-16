@@ -29,6 +29,65 @@ def _wrap(angle: float) -> float:
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
+#: Jetson/RobotTracks layout (docs/COLLISION_INTERFACE.md):
+#:   [version, stride, count, then count rows of
+#:    id, x, y, vx, vy, radius, age_s, sigma_m, flags]
+#: x, y: field-frame centre (blue origin, m) at the LAST observation.
+#: vx, vy: field-frame velocity (m/s), 0 when flags lacks VELOCITY_VALID.
+#: radius: physical occupancy radius around the centre (m).
+#: age_s: seconds from the last observation to this publication (Jetson
+#:   clock); the reader adds its own age of the message.
+#: sigma_m: prediction uncertainty radius at age_s (not the robot size).
+ROBOT_TRACKS_VERSION = 1
+ROBOT_TRACKS_STRIDE = 9
+ROBOT_TRACK_VELOCITY_VALID = 1
+ROBOT_TRACK_PARTIAL = 2
+
+
+@dataclass(frozen=True)
+class RobotTrackRow:
+    track_id: int
+    x: float
+    y: float
+    vx: float
+    vy: float
+    radius_m: float
+    age_s: float
+    sigma_m: float
+    velocity_valid: bool
+    partial: bool = False
+
+
+def encode_robot_tracks(rows: Sequence[RobotTrackRow]) -> List[float]:
+    out: List[float] = []
+    count = 0
+    for r in rows:
+        vx, vy = (r.vx, r.vy) if r.velocity_valid else (0.0, 0.0)
+        vals = (float(r.track_id), r.x, r.y, vx, vy, r.radius_m, max(0.0, r.age_s), max(0.0, r.sigma_m))
+        if not all(math.isfinite(v) for v in vals) or r.radius_m <= 0:
+            continue
+        flags = (ROBOT_TRACK_VELOCITY_VALID if r.velocity_valid else 0) | (ROBOT_TRACK_PARTIAL if r.partial else 0)
+        out.extend((*(float(v) for v in vals), float(flags)))
+        count += 1
+    return [float(ROBOT_TRACKS_VERSION), float(ROBOT_TRACKS_STRIDE), float(count), *out]
+
+
+def decode_robot_tracks(flat: Sequence[float]) -> Optional[List[RobotTrackRow]]:
+    """Inverse of encode_robot_tracks; None if the header or length is wrong."""
+    if len(flat) < 3 or flat[0] != ROBOT_TRACKS_VERSION or flat[1] != ROBOT_TRACKS_STRIDE:
+        return None
+    n = int(flat[2])
+    if n < 0 or len(flat) != 3 + n * ROBOT_TRACKS_STRIDE:
+        return None
+    rows = []
+    for i in range(n):
+        v = flat[3 + i * ROBOT_TRACKS_STRIDE: 3 + (i + 1) * ROBOT_TRACKS_STRIDE]
+        flags = int(v[8])
+        rows.append(RobotTrackRow(int(v[0]), v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+                                  bool(flags & ROBOT_TRACK_VELOCITY_VALID), bool(flags & ROBOT_TRACK_PARTIAL)))
+    return rows
+
+
 @dataclass
 class GoalRequest:
     """What the navigator wants this cycle."""
@@ -52,6 +111,8 @@ class GoalRequest:
     #: search_turn: +1 turn left (counter-clockwise), -1 turn right.
     search_direction: int = 0
     target_key: str = ""
+    #: Versioned per-robot rows for Jetson/RobotTracks (see RobotTrackRow).
+    tracks: Sequence["RobotTrackRow"] = ()
 
 
 @dataclass
@@ -70,6 +131,8 @@ class GoalOutput:
     drive_through_m: float = 0.0
     #: Which kind of request produced it ("fuel_pocket", "search_turn", ...).
     kind: str = ""
+    #: Jetson/RobotTracks payload (encode_robot_tracks layout).
+    robot_tracks: List[float] = field(default_factory=lambda: encode_robot_tracks(()))
 
     def as_payload(self) -> Dict[str, Any]:
         g = self.goal or Pose2d(math.nan, math.nan, math.nan)
@@ -80,6 +143,7 @@ class GoalOutput:
             "goal_reason": self.reason,
             "heartbeat": int(self.heartbeat),
             "robots": list(self.robots),
+            "robot_tracks": list(self.robot_tracks),
             "changed": bool(self.changed),
         }
 
@@ -219,7 +283,8 @@ class GoalOutputBuilder:
             drive = self.last.drive_through_m  # the held goal's offset
         out = GoalOutput(out_goal, valid, reason, self.heartbeat, robots, changed,
                          target=req.target if valid else None, drive_through_m=drive if valid else 0.0,
-                         kind=req.kind if valid else "")
+                         kind=req.kind if valid else "",
+                         robot_tracks=encode_robot_tracks(req.tracks))
         self.last = out
         return out
 

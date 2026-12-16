@@ -551,6 +551,10 @@ class WorldModel:
         """Classify how much this track can still be trusted."""
         staleness = track.staleness(now)
         fresh_limit, expire_limit = self._timeouts(track.role)
+        if (track.kind == "robot" and self.cfg.hold_parked_robot_s > expire_limit
+                and track.velocity_valid and track.hit_count >= self.cfg.min_hits_to_confirm
+                and math.hypot(track.vx, track.vy) <= self.cfg.view_clear_moving_mps):
+            expire_limit = self.cfg.hold_parked_robot_s
         if staleness <= fresh_limit:
             return TrackFreshness.RECENT
         if staleness <= expire_limit:

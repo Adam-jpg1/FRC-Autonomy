@@ -124,8 +124,11 @@ def test_robot_out_of_view_stays_a_collision_obstacle_until_its_track_expires():
     whose *reporting* confidence decayed; a robot that left the camera's
     view vanished from collision avoidance ~1 s before its track expired and
     the demo routed straight through where it had last been seen."""
+    # Phase 2: a robot last seen PARKED is held out of view until seen empty
+    # (test_parked_robot_hold.py); this test keeps checking plain time expiry.
     cfg = WorldModelConfig(min_hits_to_confirm=2, min_report_confidence=0.15,
-                           fresh_timeout_robot_s=0.5, expire_timeout_robot_s=1.5)
+                           fresh_timeout_robot_s=0.5, expire_timeout_robot_s=1.5,
+                           hold_parked_robot_s=0.0)
     w = WorldModel(cfg)
     w.set_alliance(Alliance.BLUE)
     for i in range(3):
