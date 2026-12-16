@@ -12,7 +12,10 @@ Updated at each verified milestone. Read this first after an interruption.
   c2ba38a reproduce the tested Java tree (6375cb5…). Java tests: 159 run,
   only the 3 known baseline failures (FieldTargetsTest, RobustShotModelTest,
   ShotEvaluatorFixtureParityTest).
-- Tests at da8e49a: pytest 1019 passed, 2 skipped; `test_decisions.py` 27/27.
+- Tests at the Phase 2 checkpoint (2d153b1 and later doc commits): Java 159
+  (156 passed, the 3 known baseline failures); pytest
+  1023 passed, 2 skipped; `test_decisions.py` 27/27; real-ntcore tests 3
+  passed; bridge smoke check OK.
 
 ## Phase 2 status
 
@@ -58,15 +61,23 @@ Done and measured (simulation):
   robots were seen, and for clipped-only tracks on the measured visible
   point. pytest 1019 passed / 2 skipped, decisions 27/27.
 
-Queue (`scratchpad/runner.sh` reading `scratchpad/jobs.txt`, log
-`scratchpad/runner.log`; frozen worktrees `/home/user/wt/<sha>` from
-`scratchpad/wt.sh`): p2 crowd_guard (7dde639); p2 parked_v9, cross_v9,
-crowd_v9 (da8e49a); p2 cross_preclose (adf6f02); p3 parked/cross/crowd_v9
-(6eb012f = Phase 3 + the same fixes).
+**Phase 2 checkpoint (final build da8e49a, evidence 2d153b1):**
+- Matched seeds against Phase 1 (report 6c): crowd 177 vs 181 fuel,
+  contacts we started 29 vs 383; crossing 48 vs 50 fuel, started 17 vs
+  44; 60 s crowd seed 2: 4 contacts (0 started) vs 211 (118).
+- **Open regression, not promoted:** the parked fixture's stay-put check
+  fails 10/10 at da8e49a (93e3df5 passed 10/10). The rover slides along the
+  robot to 0.024 m. Causes: the circumscribing-circle model with the
+  escape rule "do not get worse", and false velocity from footprint
+  centre drift while we rotate (report 6b). Escape-ratio arm passes 9/10
+  but breaks one unseen-guard unit test and has no crossing/crowd runs.
+  First Phase 3 item.
+- Recordings, portable replays, screenshots and the browser check:
+  `evidence/phase2/` and `evidence/phase2_evidence.tar` in the p1
+  worktree (untracked, not durable; regenerate with report section 13).
 
-Still to do for Phase 2: judge da8e49a on parked/cross/crowd, update
-report 6b with clean numbers only, recordings and the 60 s crowd demo
-(after the benches), browser checks, readiness, push.
+Held bench jobs (`scratchpad/jobs.hold`): p3 cross_v9, crowd_v9 at
+6eb012f. Wanted next: escape-arm crossing and crowd at d51b737.
 
 ## Phase 3 status (local branch `phase3-intelligent-collection`, not pushed)
 
@@ -106,10 +117,10 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Summarize the queue as it completes (`scripts/sim/crowd_seeds.py`,
-   crowd_summary.py, parked_summary.py, veto_classify.py); archive to
-   docs/bench_metrics.
-2. Decide the Phase 2 crowd configuration; finish recordings, browser
-   checks, report; push.
-3. Rebase Phase 3 onto the final Phase 2 commit; decide d9c95c7 from
-   crowd/cross/parked; push the Phase 3 branch.
+1. Phase 3 branch: rebase onto the Phase 2 checkpoint; first item is the
+   parked regression (oriented footprint, escape must leave the margin,
+   no velocity from centre drift while rotating). Bench parked, crossing
+   and crowd for each candidate, with the escape arm as one candidate.
+2. Then the Phase 3 decision problem: goal_blocked (fuel inside robot
+   margins, 29% of crowd cycles at da8e49a), no route (23%) and no
+   candidates (10%).
