@@ -101,7 +101,7 @@ def _field_estimates(cfg, pose, robots):
         hit = _range_one(d, cam, cfg.ranging, None, cfg.sim_camera.bumper_bottom_m)
         if not hit.valid:
             continue
-        fp = robot_footprint_from_range(d, hit, cam, H)
+        fp = robot_footprint_from_range(d, hit, cam, H, cfg.ranging, cfg.sim_camera.bumper_bottom_m)
         f = footprint_fields(fp)
         cx, cy = robot_to_field(f["x_robot_m"], f["y_robot_m"], *pose)
         vx, vy = robot_to_field(fp.visible_x_m, fp.visible_y_m, *pose)
@@ -234,3 +234,42 @@ def test_track_extent_published_and_used_by_planner():
     assert robot_radius(t, cfg) == pytest.approx(cfg.opponent_radius_m)
     t.radius_m = 0.1  # never smaller than the configured radius
     assert robot_radius(t, cfg) == pytest.approx(cfg.opponent_radius_m)
+
+
+@pytest.mark.parametrize("heading", [0.0, 0.3, math.pi / 4, math.pi / 2])
+def test_clipped_robot_centre_uses_its_visible_edge(heading):
+    """A box cut by the image edge still has one true silhouette edge.
+
+    Placing the centre at the clipped box's bottom-centre put it 0.5-0.7 m off
+    (and flipping between clipped and unclipped frames corrupted velocity).
+    """
+    cfg = _cfg()
+    pose = (4.5, 3.8, 0.0)
+    errors = []
+    for side in (1, -1):
+        for bearing in np.linspace(0.40, 0.80, 21):
+            robot = (pose[0] + 2.4 * math.cos(bearing), pose[1] + side * 2.4 * math.sin(bearing), heading)
+            for est in _field_estimates(cfg, pose, [robot + (False,)]):
+                if est[5]:
+                    errors.append(math.hypot(est[0] - robot[0], est[1] - robot[1]))
+                    assert _covers(est, robot)
+    assert errors, "no clipped detection produced"
+    # Before: 0.5-0.7 m and the robot was not always covered.  The residual
+    # grows as more of the robot leaves the frame (the box bottom is then no
+    # longer its nearest contact point); the tracker down-weights these.
+    assert max(errors) < 0.45, f"clipped centre errors {sorted(errors)[-3:]}"
+    assert sorted(errors)[len(errors) // 2] < 0.35
+
+
+def test_box_a_few_pixels_inside_the_edge_counts_as_clipped():
+    """Box noise moves a clipped edge inward; that box is still clipped."""
+    from frc_perception.app import robot_footprint_from_range
+    from frc_perception.types import Detection
+    cfg = _cfg()
+    cam = cfg.cameras[0]
+    from frc_perception.app import _range_one
+    det = Detection("robot", 0.9, cam.width - 260.0, 300.0, cam.width - 3.0, 420.0, cam.name, 1, 0.0)
+    hit = _range_one(det, cam, cfg.ranging, None, cfg.sim_camera.bumper_bottom_m)
+    assert hit.valid
+    fp = robot_footprint_from_range(det, hit, cam, H, cfg.ranging, cfg.sim_camera.bumper_bottom_m)
+    assert fp.partial

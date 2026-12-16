@@ -110,6 +110,36 @@ def estimate_center(visible_x_m: float, visible_y_m: float, camera_x_m: float,
         enclosing_radius(half_side_m), 0.5 * (hi - lo), False)
 
 
+def estimate_center_from_edge(edge_x_m: float, edge_y_m: float, camera_x_m: float,
+                              camera_y_m: float, half_side_m: float,
+                              toward_left: bool) -> FootprintEstimate:
+    """Centre of a robot whose box is cut by the image edge.
+
+    ``edge_*`` is the ground point (at the box's lower-edge height) under the
+    box's UNCLIPPED side: a true silhouette edge of the robot.  The rest of
+    the robot lies beyond it, toward the clipped side (``toward_left`` = the
+    robot continues to the left of the ray as seen from the lens) and behind
+    it along the ray.  For a square of half side h the centre is between h
+    (face-on) and h*sqrt(2) (corner-on) both sideways and deeper; the
+    midpoint is used and the spread goes into the uncertainty.  The occupied
+    radius stays the wide partial value: only part of the robot was seen.
+    """
+    if half_side_m <= 0.0:
+        raise ValueError("half_side_m must be positive")
+    dx, dy = edge_x_m - camera_x_m, edge_y_m - camera_y_m
+    norm = math.hypot(dx, dy)
+    if norm < 1e-6:
+        return estimate_center(edge_x_m, edge_y_m, camera_x_m, camera_y_m, half_side_m, partial=True)
+    ux, uy = dx / norm, dy / norm
+    nx, ny = (-uy, ux) if toward_left else (uy, -ux)
+    lo, hi = half_side_m, half_side_m * SQRT2
+    k = 0.5 * (lo + hi)
+    cx = edge_x_m + (nx + ux) * k
+    cy = edge_y_m + (ny + uy) * k
+    return FootprintEstimate(cx, cy, edge_x_m, edge_y_m, partial_enclosing_radius(half_side_m),
+                             (hi - lo) * SQRT2 / 2.0, True)
+
+
 def square_corners(cx: float, cy: float, heading: float, half_side_m: float):
     """Corners of a square footprint (evaluation and tests)."""
     c, s = math.cos(heading), math.sin(heading)

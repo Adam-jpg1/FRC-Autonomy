@@ -583,7 +583,8 @@ class PerceptionApp:
             footprint = None
             if class_name != CLASS_FUEL and self.cfg.ranging.robot_center_model == "footprint":
                 footprint = robot_footprint_from_range(detection, estimate, cam,
-                                                       other_robot_half_side(self.cfg))
+                                                       other_robot_half_side(self.cfg),
+                                                       self.cfg.ranging, contact)
             fields = dict(
                 camera_id=detection.camera_id,
                 timestamp=detection.capture_timestamp,
@@ -1531,13 +1532,29 @@ def robot_obstacle_radius(cfg) -> float:
     return cfg.navigation.opponent_radius_m
 
 
-def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float):
-    """Centre + occupancy of a robot from its ranged VISIBLE point (audit M8)."""
-    from .robot_footprint import estimate_center
+def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
+                               ranging=None, contact_height=None):
+    """Centre + occupancy of a robot from its ranged VISIBLE point (audit M8).
 
-    clipped = detection.x1 <= 1 or detection.x2 >= cam.width - 1
+    A box cut by the image edge is anchored on its unclipped side, which is a
+    true edge of the robot (needs ``ranging`` for the ray; without it the
+    visible point is kept with the wide partial extent).
+    """
+    from .robot_footprint import estimate_center, estimate_center_from_edge
+
+    margin = 1.0 if ranging is None else max(1.0, float(ranging.robot_clip_margin_px))
+    left_cut = detection.x1 <= margin
+    right_cut = detection.x2 >= cam.width - margin
+    if left_cut != right_cut and ranging is not None:
+        from .geometry import ground_intersection
+        plane = ranging.ground_plane_z_m if contact_height is None else contact_height
+        edge_px = detection.x2 if left_cut else detection.x1
+        edge = ground_intersection(edge_px, detection.y2, cam, plane, ranging.min_ray_descent)
+        if edge is not None:
+            return estimate_center_from_edge(float(edge[0]), float(edge[1]), cam.mount_x_m,
+                                             cam.mount_y_m, half_side, toward_left=left_cut)
     return estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
-                           half_side, partial=clipped)
+                           half_side, partial=left_cut or right_cut)
 
 
 def footprint_fields(fp) -> dict:
@@ -1554,7 +1571,8 @@ def footprint_fields(fp) -> dict:
 def visible_field_fields(observation, pose) -> dict:
     """FieldObservation keyword additions: visible point and extent."""
     vx, vy = getattr(observation, "visible_x_robot_m", None), getattr(observation, "visible_y_robot_m", None)
-    out = {"extent_radius_m": getattr(observation, "extent_radius_m", None)}
+    out = {"extent_radius_m": getattr(observation, "extent_radius_m", None),
+           "partial": bool(getattr(observation, "partial", False))}
     if vx is not None and vy is not None:
         out["visible_x_field_m"], out["visible_y_field_m"] = robot_to_field(vx, vy, pose.x, pose.y, pose.theta)
     return out

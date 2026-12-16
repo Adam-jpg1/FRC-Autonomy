@@ -387,6 +387,10 @@ class RangingConfig:
     #:     plus robot_face_to_center_m when set).  Kept only for paired
     #:     benchmarks; it under-covers the far half of the robot.
     robot_center_model: str = "footprint"
+    #: A robot box within this many pixels of the left/right image edge is
+    #: treated as cut by the edge.  Box noise moves a truly clipped edge a few
+    #: pixels inward; set to ~4x the measured box-edge noise.  Sim assumption.
+    robot_clip_margin_px: float = 8.0
     #: ASSUMED half side of another robot's bumpered footprint, metres.  The
     #: camera cannot measure it.  None == derive from
     #: navigation.opponent_radius_m / sqrt(2) (same assumption, one source).
@@ -633,8 +637,25 @@ class WorldModelConfig:
     #: window -- never by differencing the smoothed position, which lags and
     #: biases the estimate low.
     velocity_window_s: float = 0.60
+    #: A clipped (partial) robot box within this long of a full view keeps the
+    #: track alive and refreshes its extent, but does not move it or enter the
+    #: velocity fit: its centre is biased (up to ~0.4 m in simulation).
+    partial_trust_window_s: float = 0.5
+    #: ... but only while the clipped centre lies within this of the track's
+    #: prediction (the clipped-centre error bound measured in simulation,
+    #: ~0.4 m); farther means the robot maneuvered, and it is used.
+    partial_consistency_m: float = 0.45
     velocity_min_samples: int = 3
     velocity_min_span_s: float = 0.15
+    #: A robot's last valid velocity is kept for up to this long when the fit
+    #: window holds too few samples (a gap in usable views), instead of being
+    #: reset to "unknown" by one isolated detection.
+    velocity_hold_s: float = 1.0
+    #: Robot turn rate (rate of change of the velocity direction) is the
+    #: direction change between valid velocity fits this far apart, used only
+    #: while both speeds exceed turn_rate_min_speed_mps.
+    turn_rate_window_s: float = 0.3
+    turn_rate_min_speed_mps: float = 0.5
     max_speed_game_piece_mps: float = 6.0
     max_speed_robot_mps: float = 6.0
     #: "adaptive" (default): a straight-line fit over the window UNLESS a
@@ -664,7 +685,12 @@ class WorldModelConfig:
     fresh_timeout_robot_s: float = 0.5
     #: Track is deleted above this staleness.
     expire_timeout_game_piece_s: float = 2.0
-    expire_timeout_robot_s: float = 1.5
+    #: 4 s (was 1.5): a robot we turned away from is still an obstacle.  In
+    #: the Phase 2 parked-blocker benchmark a 1.5 s memory let the planner
+    #: forget a parked robot behind us and strafe into it at 2.8 m/s.  A
+    #: track in space a camera can see but that matches no detection is still
+    #: cleared after clear_in_view_after_s.  TUNE on real footage.
+    expire_timeout_robot_s: float = 4.0
     #: "Seen empty": a ROBOT track whose predicted position is clearly inside
     #: a camera's view (bearing at least ``view_clear_edge_margin_deg`` inside
     #: the edge, range below ``view_clear_range_m``) and that camera produced
@@ -688,6 +714,15 @@ class WorldModelConfig:
     field_margin_m: float = 0.5
     #: Cap on how far a stale track is extrapolated for collision checks.
     max_prediction_horizon_s: float = 1.0
+    #: Identity memory for a robot that left every view (e.g. the blind wedge
+    #: between a front and a rear camera): after expiry it is no longer
+    #: reported, but for this long (since last seen) a new observation close
+    #: to where its own motion predicts it revives the SAME track.  0 disables.
+    reacquire_window_s: float = 6.0
+    #: The re-association gate grows by this much per second unseen
+    #: (on top of gate_robot_m), up to reacquire_max_gate_m.
+    reacquire_gate_growth_mps: float = 0.5
+    reacquire_max_gate_m: float = 2.0
     #: When the alliance is unknown or stale, a detected robot cannot be
     #: classified. True (the conservative default) treats it as an obstacle;
     #: it is then reported in the opponent list, because "a robot we cannot
@@ -1318,6 +1353,33 @@ class SimCameraConfig:
 
 
 @dataclass
+class PredictionConfig:
+    """Short-horizon motion prediction of other robots (frc_perception/prediction.py).
+
+    Every default is a SIMULATION assumption until measured on real footage
+    (scripts/sim/tracking_bench.py prints the calibration).
+    """
+
+    #: "cv" constant velocity, or "ctrv" constant speed and turn rate.
+    model: str = "cv"
+    #: 1-sigma centre error of a fresh robot track, metres.
+    position_sigma_m: float = 0.12
+    #: Floor on the 1-sigma velocity error, m/s (the tracker's own sigma is
+    #: used when larger).
+    velocity_sigma_floor_mps: float = 0.20
+    #: Unmodelled acceleration covered by the radius, m/s^2: braking,
+    #: speeding up and turning that the model does not predict.  Larger
+    #: covers more maneuvers and blocks more space.
+    accel_mps2: float = 1.0
+    #: Radius = k * sqrt(sigma_p^2 + (sigma_v t)^2) + accel/2 t^2.
+    sigma_k: float = 1.5
+    #: Turn rates beyond this are clamped, rad/s.
+    max_turn_rate_rps: float = 2.5
+    #: Predictions are not extended past this horizon, seconds.
+    max_horizon_s: float = 2.0
+
+
+@dataclass
 class VisibilityConfig:
     """Phase 2C: unseen space is not empty (frc_perception/visibility.py)."""
 
@@ -1409,6 +1471,7 @@ class AppConfig:
     mechanism: MechanismConfig = field(default_factory=MechanismConfig)
     sim_camera: SimCameraConfig = field(default_factory=SimCameraConfig)
     visibility: VisibilityConfig = field(default_factory=VisibilityConfig)
+    prediction: PredictionConfig = field(default_factory=PredictionConfig)
     #: Which profile built this config (reported in logs and snapshots).
     profile: str = "custom"
 

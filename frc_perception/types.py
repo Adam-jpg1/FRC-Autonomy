@@ -356,6 +356,8 @@ class FieldObservation:
     visible_y_field_m: Optional[float] = None
     #: Robots: physical occupancy radius around the centre (see RobotObservation).
     extent_radius_m: Optional[float] = None
+    #: Robots: the box was cut by the image edge, so the centre is less certain.
+    partial: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +531,9 @@ class Track:
     #: Last measured visible surface point of a robot (field frame).
     visible_x: Optional[float] = None
     visible_y: Optional[float] = None
+    #: Rate of change of the velocity's DIRECTION, rad/s (0 = straight or
+    #: unknown).  Estimated only while the robot moves fast enough.
+    turn_rate: float = 0.0
 
     def staleness(self, now: float) -> float:
         return now - self.last_seen

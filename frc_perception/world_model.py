@@ -162,7 +162,10 @@ def _combine(group: List[FieldObservation]) -> FieldObservation:
     if len(group) == 1:
         return group[0]
     hints = {_hint(o) for o in group} - {"unknown"}
-    weights = [max(o.confidence * o.quality, 1e-6) for o in group]
+    any_full = any(not o.partial for o in group)
+    # A clipped view's centre is biased: a full view of the same robot wins.
+    weights = [max(o.confidence * o.quality, 1e-6) * (0.05 if (o.partial and any_full) else 1.0)
+               for o in group]
     total = sum(weights)
     x = sum(o.x_field_m * w for o, w in zip(group, weights)) / total
     y = sum(o.y_field_m * w for o, w in zip(group, weights)) / total
@@ -185,6 +188,7 @@ def _combine(group: List[FieldObservation]) -> FieldObservation:
         visible_x_field_m=best.visible_x_field_m,
         visible_y_field_m=best.visible_y_field_m,
         extent_radius_m=_merged_extent(group, x, y),
+        partial=not any_full,
     )
 
 
@@ -420,7 +424,7 @@ def fit_velocity_adaptive(
 class _TrackState:
     """A track plus the private history used to fit its velocity."""
 
-    __slots__ = ("track", "samples", "created", "extents")
+    __slots__ = ("track", "samples", "created", "extents", "last_full", "last_valid_fit", "velocities")
 
     def __init__(self, track: Track, created: float) -> None:
         self.track = track
@@ -428,6 +432,12 @@ class _TrackState:
         self.samples: Deque[Tuple[float, float, float]] = deque()
         #: (time, occupancy radius) of recent robot measurements.
         self.extents: List[Tuple[float, float]] = []
+        #: Time of the newest unclipped observation (None: never).
+        self.last_full: Optional[float] = None
+        #: Time of the newest observation that produced a valid velocity fit.
+        self.last_valid_fit: Optional[float] = None
+        #: (time, vx, vy) of recent valid robot velocity fits (turn rate).
+        self.velocities: Deque[Tuple[float, float, float]] = deque()
 
 
 class WorldModel:
@@ -437,6 +447,10 @@ class WorldModel:
         self.cfg = cfg
         self.field_map = field_map
         self._states: Dict[int, _TrackState] = {}
+        #: Expired robot tracks kept only for re-identification (never
+        #: reported): see WorldModelConfig.reacquire_window_s.
+        self._dormant: Dict[int, _TrackState] = {}
+        self.reacquired = 0
         #: Online estimate of per-axis observation noise VARIANCE for robots,
         #: from the residuals of the best-fitting motion model.  Only ever
         #: RAISES the noise used by the maneuver test above the configured
@@ -567,6 +581,7 @@ class WorldModel:
             self.cfg.merge_distance_robot_same_camera_m,
         )
         assignments, unmatched = self._associate(merged, now)
+        unmatched = self._reacquire(unmatched, assignments)
 
         for track_id, observation in assignments.items():
             self._update_track(self._states[track_id], observation, now)
@@ -725,6 +740,8 @@ class WorldModel:
             last_frame=(observation.camera_id, observation.frame_sequence),
         )
         state = _TrackState(track, created=now)
+        if not observation.partial:
+            state.last_full = observation.timestamp
         self._add_vote(track, observation)
         self._resolve_role(track, observation)
         self._update_extent(state, observation)
@@ -734,6 +751,34 @@ class WorldModel:
 
     def _update_track(self, state: _TrackState, observation: FieldObservation, now: float) -> None:
         track = state.track
+        coast = (observation.partial and state.last_full is not None
+                 and observation.timestamp - state.last_full <= self.cfg.partial_trust_window_s)
+        if coast:
+            px, py = track.predict(observation.timestamp, self.cfg.max_prediction_horizon_s)
+            # Disagreement beyond the clipped-centre error bound means the
+            # robot changed its motion: use the measurement after all.
+            coast = math.hypot(observation.x_field_m - px,
+                               observation.y_field_m - py) <= self.cfg.partial_consistency_m
+        if coast:
+            # Keep alive, refresh extent and colour; position follows the
+            # track's own motion, not the biased clipped centre.
+            if track.velocity_valid:
+                lead = max(0.0, observation.timestamp - track.last_seen)
+                track.x += track.vx * lead
+                track.y += track.vy * lead
+            decayed = self._decayed_confidence(track, observation.timestamp)
+            track.last_seen = observation.timestamp
+            track.hit_count += 1
+            track.misses = 0
+            track.confidence_at_last_seen = max(decayed, observation.confidence * observation.quality)
+            track.confidence = track.confidence_at_last_seen
+            track.last_frame = (observation.camera_id, observation.frame_sequence)
+            self._add_vote(track, observation)
+            self._update_extent(state, observation)
+            self._resolve_role(track, observation)
+            return
+        if not observation.partial:
+            state.last_full = observation.timestamp
         alpha = self.cfg.position_alpha
         track.x += alpha * (observation.x_field_m - track.x)
         track.y += alpha * (observation.y_field_m - track.y)
@@ -775,7 +820,19 @@ class WorldModel:
             list(state.samples), cfg.velocity_min_samples, cfg.velocity_min_span_s,
             self._max_speed(track.role), noise, cfg.maneuver_threshold,
         )
+        sparse = (len(state.samples) < cfg.velocity_min_samples
+                  or state.samples[-1][0] - state.samples[0][0] < cfg.velocity_min_span_s)
+        if (not fit.valid and sparse and track.velocity_valid and track.kind == "robot"
+                and state.last_valid_fit is not None
+                and observation.timestamp - state.last_valid_fit <= cfg.velocity_hold_s):
+            # Too few samples (a data gap: clipped views, occlusion, a lone
+            # detection) is missing evidence, not evidence of a stop: keep the
+            # last valid velocity until the window refills or the hold ends.
+            return
+        if fit.valid:
+            state.last_valid_fit = observation.timestamp
         track.vx, track.vy, track.velocity_valid = fit.vx, fit.vy, fit.valid
+        self._update_turn_rate(state, observation.timestamp, fit.valid and not fit.maneuver)
         track.velocity_span_s, track.maneuver = fit.span_s, fit.maneuver
         track.velocity_sigma = fit.sigma_v if fit.valid else math.inf
         if track.kind == "robot" and fit.residual_var is not None:
@@ -791,6 +848,34 @@ class WorldModel:
             # it has no smoothing lag, so predictions start from where the
             # robot IS, not where the EMA thinks it was.
             track.x, track.y = fit.x, fit.y
+
+    def _update_turn_rate(self, state: "_TrackState", now: float, usable: bool) -> None:
+        """Rate of change of a robot's velocity DIRECTION (0 when unknown).
+
+        Measured between valid fits ``turn_rate_window_s`` apart while both
+        speeds are above ``turn_rate_min_speed_mps``; a maneuver (brake,
+        reversal) resets it -- a reversal is not a turn.
+        """
+        track, cfg = state.track, self.cfg
+        if track.kind != "robot":
+            return
+        hist = state.velocities
+        if not usable:
+            hist.clear()
+            track.turn_rate = 0.0
+            return
+        hist.append((now, track.vx, track.vy))
+        while len(hist) > 1 and now - hist[1][0] >= cfg.turn_rate_window_s:
+            hist.popleft()
+        t0, vx0, vy0 = hist[0]
+        dt = now - t0
+        floor = cfg.turn_rate_min_speed_mps
+        if (dt < 0.5 * cfg.turn_rate_window_s or math.hypot(vx0, vy0) < floor
+                or math.hypot(track.vx, track.vy) < floor):
+            track.turn_rate = 0.0
+            return
+        d = math.atan2(vx0 * track.vy - vy0 * track.vx, vx0 * track.vx + vy0 * track.vy)
+        track.turn_rate = d / dt
 
     def _add_vote(self, track: Track, observation: FieldObservation) -> None:
         if track.kind != "robot":
@@ -878,8 +963,57 @@ class WorldModel:
             for track_id, state in self._states.items()
             if self.freshness(state.track, now) is TrackFreshness.EXPIRED
         ]
+        window = self.cfg.reacquire_window_s
         for track_id in expired:
-            del self._states[track_id]
+            state = self._states.pop(track_id)
+            if window > 0 and state.track.kind == "robot":
+                self._dormant[track_id] = state
+        for track_id in [i for i, s in self._dormant.items() if now - s.track.last_seen > window]:
+            del self._dormant[track_id]
+
+    def _reacquire(self, unmatched: List[FieldObservation],
+                   assignments: Dict[int, FieldObservation]) -> List[FieldObservation]:
+        """Revive a dormant robot track for an unmatched robot observation.
+
+        Only an observation within a gate around the dormant track's OWN
+        predicted position qualifies (the gate grows slowly with time unseen);
+        the nearest pair wins and each track and observation is used once.
+        """
+        if not self._dormant or not unmatched:
+            return unmatched
+        cfg = self.cfg
+        pairs = []
+        for oi, obs in enumerate(unmatched):
+            if _kind(obs) != "robot":
+                continue
+            for tid, state in self._dormant.items():
+                track = state.track
+                unseen = max(0.0, obs.timestamp - track.last_seen)
+                if unseen > cfg.reacquire_window_s:
+                    continue
+                px, py = track.predict(obs.timestamp, cfg.reacquire_window_s)
+                gate = min(cfg.reacquire_max_gate_m, cfg.gate_robot_m + cfg.reacquire_gate_growth_mps * unseen)
+                d = math.hypot(obs.x_field_m - px, obs.y_field_m - py)
+                if d <= gate:
+                    pairs.append((d, tid, oi))
+        used_obs = set()
+        for _d, tid, oi in sorted(pairs):
+            if tid not in self._dormant or oi in used_obs:
+                continue
+            state = self._dormant.pop(tid)
+            obs = unmatched[oi]
+            track = state.track
+            # Restart the motion history: samples from before the gap would
+            # fit a velocity across it.
+            px, py = track.predict(obs.timestamp, cfg.reacquire_window_s)
+            track.x, track.y = px, py
+            state.samples.clear()
+            state.extents.clear()
+            self._states[tid] = state
+            assignments[tid] = obs
+            used_obs.add(oi)
+            self.reacquired += 1
+        return [o for i, o in enumerate(unmatched) if i not in used_obs]
 
     def reproject(self, delta: Tuple[float, float, float], since: Optional[float]) -> Dict[str, int]:
         """Move tracks observed with a pose that turned out to be wrong.
@@ -917,6 +1051,8 @@ class WorldModel:
             track.velocity_valid = False
             track.velocity_span_s = 0.0
             track.velocity_sigma = math.inf
+        # Identity memory relies on the track's motion in the old frame.
+        self._dormant.clear()
         if moved:
             logger.warning("world model: %d track(s) reprojected after a pose reset (%d untouched)",
                            moved, kept)
@@ -931,6 +1067,7 @@ class WorldModel:
         if self._states:
             logger.info("world model: cleared %d tracks", len(self._states))
         self._states.clear()
+        self._dormant.clear()
 
 
 __all__ = ["VelocityFit", "WorldModel", "fit_velocity", "fit_velocity_adaptive", "merge_observations"]
