@@ -656,6 +656,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         search = os.environ.get("FRC_SIM_SEARCH")
         if search in ("scan", "spin"):
             cfg.navigation.search_moving_mode = search
+        # Phase 3 arm: FRC_SIM_STAGE=<metres> enables staging near blocked fuel.
+        stage = os.environ.get("FRC_SIM_STAGE")
+        if stage:
+            cfg.navigation.stage_near_blocked_fuel_m = float(stage)
         # Synthetic robots are solid bodies this tall; the sim detector labels
         # them whenever their bumper band is in frame.
         cfg.visibility.obstacle_height_m = cfg.sim_camera.bumper_top_m

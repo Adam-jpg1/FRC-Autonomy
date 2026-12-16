@@ -951,6 +951,14 @@ class NavigationConfig:
     wall_margin_extra_m: float = 0.10
     #: Number of future samples a moving robot is inflated along.
     prediction_steps: int = 3
+    #: Staging (off at 0): when the best fuel target is rejected because a
+    #: robot covers it (goal_blocked), drive to the nearest point that keeps
+    #: the full clearance within this distance (m) of that fuel, facing it,
+    #: instead of holding.  Only if that gets us stage_min_progress_m closer.
+    #: Crowd bench: 66-80% of goal_blocked fuel really had a robot within
+    #: the clearance (simulation truth), so the clearance is not relaxed.
+    stage_near_blocked_fuel_m: float = 0.0
+    stage_min_progress_m: float = 0.3
     #: An unseen robot's obstacle grows this fast (m/s), bounded below.
     stale_robot_growth_mps: float = 1.0
     max_stale_growth_m: float = 0.6

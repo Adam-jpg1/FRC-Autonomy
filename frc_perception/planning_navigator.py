@@ -1450,6 +1450,60 @@ class PlanningNavigator:
 
     # -- no target -----------------------------------------------------------
 
+    def _stage_motion(self, pose, candidates, obstacles, now) -> Optional[DesiredMotion]:
+        """Drive to a clear point near the best fuel a robot blocks, or None.
+
+        The staging point is the planner's own nearest free cell within
+        ``stage_near_blocked_fuel_m`` of the fuel (full clearance, same
+        follower); the heading faces the fuel so the camera keeps watching
+        the robot that blocks it.  None when staging is off, nothing is
+        goal_blocked, no such point exists, or it is not at least
+        ``stage_min_progress_m`` closer to the fuel than we are.
+        """
+        cfg = self.cfg
+        reach = cfg.stage_near_blocked_fuel_m
+        if reach <= 0.0 or self.goal is not None:
+            return None
+        blocked = [c for c in candidates
+                   if c.kind == "fuel_pocket" and c.rejected.endswith("goal_blocked")]
+        if not blocked:
+            return None
+        fuel = max(blocked, key=lambda c: c.desirability)
+        here = math.hypot(fuel.x - pose.x, fuel.y - pose.y)
+        started = self.clock()
+        result = self._grid_plan((pose.x, pose.y), (fuel.x, fuel.y), obstacles, kind="search_point",
+                                 goal_tolerance_m=reach, max_expansions=cfg.max_expansions,
+                                 deadline_s=cfg.max_plan_time_s)
+        decision = self.last_decision
+        decision["planning_ms"] = decision.get("planning_ms", 0.0) + (self.clock() - started) * 1000.0
+        if not result.ok or not result.path:
+            return None
+        end = result.path[-1]
+        if math.hypot(fuel.x - end[0], fuel.y - end[1]) > here - cfg.stage_min_progress_m:
+            return None
+        stage = Candidate(f"stage:{fuel.key}", "search_point", end[0], end[1],
+                          final_heading=math.atan2(fuel.y - end[1], fuel.x - end[0]),
+                          tolerance_m=cfg.arrive_tolerance_m)
+        stage.selected = True
+        if self.active is None or self.active.target.key != stage.key:
+            self._target_since = now
+        self.active = ActivePlan(self._next_plan_id, stage, list(result.path), now, result)
+        self._next_plan_id += 1
+        self._last_plan_time = now
+        decision.setdefault("candidates", []).append(stage.as_dict())
+        decision["selected"] = stage.key
+        decision["plan"] = self._plan_dict(self.active)
+        follow = self.follower.command(pose, self.active.path, stage.tolerance_m, stage.final_heading)
+        decision["follower"] = _follow_dict(follow)
+        vx, vy, omega = self._limit(follow, pose, obstacles, 0.0)
+        if vx is None:
+            return DesiredMotion.stopped("staging move blocked inside stopping distance", "imminent_collision")
+        return DesiredMotion(vx, vy, omega,
+                             reason=f"staging near blocked fuel {fuel.key} "
+                                    f"({math.hypot(fuel.x - end[0], fuel.y - end[1]):.1f} m from it)",
+                             target=(fuel.x, fuel.y), confidence=0.0, field_relative=follow.field_relative,
+                             stamp=now, plan_id=self.active.plan_id, drive_profile=self.drive_profile)
+
     def _no_target(self, pose, candidates, obstacles, now) -> DesiredMotion:
         cfg = self.cfg
         moving_omega, stationary_omega = search_rotation(cfg)
@@ -1461,6 +1515,10 @@ class PlanningNavigator:
             if vp is not None:
                 return vp
             return DesiredMotion.stopped(f"no route to goal {self.goal.name}: {why}", "no_route")
+
+        staged = self._stage_motion(pose, candidates, obstacles, now)
+        if staged is not None:
+            return staged
 
         point = cfg.search_point_field
         if point is not None and math.hypot(point[0] - pose.x, point[1] - pose.y) > cfg.arrive_tolerance_m:
