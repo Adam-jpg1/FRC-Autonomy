@@ -581,7 +581,7 @@ class PerceptionApp:
                     self._count_rejection(estimate.rejection)
                 continue
             footprint = None
-            if class_name != CLASS_FUEL and self.cfg.ranging.robot_center_model == "footprint":
+            if class_name != CLASS_FUEL and self.cfg.ranging.robot_center_model in FOOTPRINT_MODELS:
                 footprint = robot_footprint_from_range(detection, estimate, cam,
                                                        other_robot_half_side(self.cfg),
                                                        self.cfg.ranging, contact)
@@ -1531,6 +1531,11 @@ def fuel_in_robot_box(fuel: Detection, robots: Sequence[Detection], margin_px: f
     return False
 
 
+#: Robot-centre models that place the centre behind the visible surface and
+#: size the obstacle for every orientation.
+FOOTPRINT_MODELS = ("footprint", "box_fit")
+
+
 def other_robot_half_side(cfg) -> float:
     """The ASSUMED half side of other robots (one source of truth)."""
     half = cfg.ranging.other_robot_half_side_m
@@ -1561,7 +1566,7 @@ def robot_obstacle_radius(cfg) -> float:
     """Occupancy radius of a robot track whose extent is unknown."""
     from .robot_footprint import enclosing_radius
 
-    if cfg.ranging.robot_center_model == "footprint":
+    if cfg.ranging.robot_center_model in FOOTPRINT_MODELS:
         return max(cfg.navigation.opponent_radius_m, enclosing_radius(other_robot_half_side(cfg)))
     return cfg.navigation.opponent_radius_m
 
@@ -1587,8 +1592,22 @@ def robot_footprint_from_range(detection: Detection, hit, cam, half_side: float,
         if edge is not None:
             return estimate_center_from_edge(float(edge[0]), float(edge[1]), cam.mount_x_m,
                                              cam.mount_y_m, half_side, toward_left=left_cut)
-    return estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
-                           half_side, partial=left_cut or right_cut)
+    estimate = estimate_center(hit.x_robot_m, hit.y_robot_m, cam.mount_x_m, cam.mount_y_m,
+                               half_side, partial=left_cut or right_cut)
+    if (ranging is not None and ranging.robot_center_model == "box_fit" and not estimate.partial):
+        from dataclasses import replace as _replace
+        from .robot_box_fit import fit_robot_center
+
+        bottom = ranging.ground_plane_z_m if contact_height is None else contact_height
+        fit = fit_robot_center((detection.x1, detection.y1, detection.x2, detection.y2), cam,
+                               half_side, bottom, ranging.robot_bumper_top_m,
+                               (estimate.center_x_m, estimate.center_y_m),
+                               max_rms_px=ranging.robot_box_fit_max_rms_px,
+                               max_shift_m=ranging.robot_box_fit_max_shift_m)
+        if fit is not None:
+            # Centre only: the occupancy radius still covers every orientation.
+            estimate = _replace(estimate, center_x_m=fit[0], center_y_m=fit[1])
+    return estimate
 
 
 def footprint_fields(fp) -> dict:

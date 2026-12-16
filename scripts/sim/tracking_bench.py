@@ -155,8 +155,9 @@ def make_config(center: str, layout: str):
     _apply_overrides(cfg)
     cfg.ranging.robot_center_model = center
     sc = cfg.sim_camera
-    if center == "footprint":
+    if center in ("footprint", "box_fit"):
         cfg.ranging.other_robot_half_side_m = sc.robot_bumper_size_m / 2
+        cfg.ranging.robot_bumper_top_m = sc.bumper_top_m
         for key in ("robot", "bumper_blue", "bumper_red"):
             cfg.ranging.class_contact_height_m[key] = sc.bumper_bottom_m
     front = next(c for c in cfg.cameras if c.enabled and c.use_for_objects)
@@ -315,7 +316,8 @@ def run(name: str, center: str, layout: str, seed: int) -> dict:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--scenarios", nargs="+", default=list(scenarios()))
-    p.add_argument("--centers", nargs="+", default=["near_face", "footprint"])
+    p.add_argument("--centers", nargs="+", default=["near_face", "footprint"],
+                   help="near_face, footprint, box_fit")
     p.add_argument("--layouts", nargs="+", default=["front"],
                    help="front, rear, front:120, rear:150 (camera set : HFOV deg)")
     p.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])

@@ -383,6 +383,11 @@ class RangingConfig:
     #:     centre is placed behind it along the view ray for an unknown
     #:     orientation and the occupancy radius covers every orientation
     #:     (frc_perception/robot_footprint.py).
+    #:   "box_fit": as "footprint", but the centre is fitted to all four box
+    #:     edges with a square bumper band (frc_perception/robot_box_fit.py).
+    #:     Removes the image-position bias of the bottom-centre pixel.  Needs
+    #:     robot_bumper_top_m; falls back to "footprint" for clipped boxes,
+    #:     poor fits or when the top height is unknown.
     #:   "near_face": Phase 1 behaviour (visible point used as the centre,
     #:     plus robot_face_to_center_m when set).  Kept only for paired
     #:     benchmarks; it under-covers the far half of the robot.
@@ -391,6 +396,16 @@ class RangingConfig:
     #: treated as cut by the edge.  Box noise moves a truly clipped edge a few
     #: pixels inward; set to ~4x the measured box-edge noise.  Sim assumption.
     robot_clip_margin_px: float = 8.0
+    #: Height of the TOP edge of other robots' bumper boxes above the floor,
+    #: metres (the box_fit model).  None == unknown: box_fit falls back to
+    #: the footprint estimate.  MUST INPUT for real robots: measure it on the
+    #: labels your detector was trained with.
+    robot_bumper_top_m: Optional[float] = None
+    #: box_fit gates: largest RMS box-edge residual accepted (pixels, ~3x the
+    #: box-edge noise) and largest move from the footprint estimate (metres).
+    #: Sim assumptions.
+    robot_box_fit_max_rms_px: float = 6.0
+    robot_box_fit_max_shift_m: float = 0.5
     #: ASSUMED half side of another robot's bumpered footprint, metres.  The
     #: camera cannot measure it.  None == derive from
     #: navigation.opponent_radius_m / sqrt(2) (same assumption, one source).
@@ -1910,6 +1925,10 @@ def validate_config(cfg: AppConfig) -> List[ConfigIssue]:
         robot_classes = [c for c in det.class_names if c in ROBOT_CLASSES]
         if any(cfg.ranging.class_contact_height_m.get(c) is None for c in robot_classes):
             must("ranging.class_contact_height_m", "measure the bumper-bottom height; robot boxes are ranged at the floor until then, which OVER-estimates their distance")
+        if robot_classes and cfg.ranging.robot_center_model == "box_fit" and cfg.ranging.robot_bumper_top_m is None:
+            must("ranging.robot_bumper_top_m", "measure the top edge of labelled bumper boxes; box_fit uses the footprint estimate until then")
+    if cfg.ranging.robot_center_model not in ("footprint", "box_fit", "near_face"):
+        fail("ranging.robot_center_model", f"must be footprint, box_fit or near_face; got {cfg.ranging.robot_center_model!r}")
 
     # -- Localization -------------------------------------------------------
     loc = cfg.localization

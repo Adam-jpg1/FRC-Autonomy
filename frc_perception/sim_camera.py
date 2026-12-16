@@ -153,12 +153,7 @@ _SPHERE_DIRS /= np.linalg.norm(_SPHERE_DIRS, axis=1, keepdims=True)
 
 def _distort(x: np.ndarray, y: np.ndarray, dist: Sequence[float]) -> Tuple[np.ndarray, np.ndarray]:
     """Forward OpenCV radial-tangential model; inverse of geometry.undistort_pixel."""
-    k1, k2, p1, p2, k3 = (list(dist) + [0.0] * 5)[:5]
-    r2 = x * x + y * y
-    radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
-    xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
-    yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
-    return xd, yd
+    return geometry.distort_normalized(x, y, dist)
 
 
 class _Projector:

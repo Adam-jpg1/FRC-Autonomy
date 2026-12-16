@@ -187,6 +187,20 @@ def undistort_pixel(
     return x, y
 
 
+def distort_normalized(x, y, dist: Sequence[float]):
+    """Forward OpenCV radial-tangential model (k1, k2, p1, p2, k3).
+
+    Inverse of :func:`undistort_pixel`.  Works on floats or numpy arrays of
+    ideal normalized coordinates; returns distorted normalized coordinates.
+    """
+    k1, k2, p1, p2, k3 = (list(dist) + [0.0] * 5)[:5]
+    r2 = x * x + y * y
+    radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+    xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+    yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+    return xd, yd
+
+
 def pixel_to_camera_ray(px: float, py: float, cam: CameraConfig) -> np.ndarray:
     """Unit ray through a pixel, in the camera (OpenCV) frame."""
     fx, fy, cx, cy = cam.effective_intrinsics()
