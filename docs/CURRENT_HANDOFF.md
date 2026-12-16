@@ -12,8 +12,8 @@ Updated at each verified milestone. Read this first after an interruption.
   c2ba38a reproduce the tested Java tree (6375cb5…). Java tests: 159 run,
   only the 3 known baseline failures (FieldTargetsTest, RobustShotModelTest,
   ShotEvaluatorFixtureParityTest).
-- Tests at b6a1d43: pytest 987 passed, 2 skipped; `test_decisions.py`
-  27/27 passed.
+- Tests at 6063641: pytest 995 passed, 2 skipped. `test_decisions.py`
+  27/27 at b6a1d43 (re-run at the checkpoint).
 
 ## Phase 2 status
 
@@ -23,10 +23,16 @@ Done and measured (simulation):
   `Jetson/RobotTracks`, time-indexed Java veto (patch 0017).
 - Hold-guard escape fix (93e3df5) and stationary search-turn guard
   (b6a1d43).
-- Turn guard result, crowd (10 seeds): contacts we started 178 → 47;
-  median fuel 16 → 16.5. Crossing: contacts we started 22 → 14; total
-  contact episodes 72 → 164 (scripted robots brushing a stopped rover).
-  **Kept.**
+- Turn guard, crowd, two 10-seed repeats each side: all contacts
+  2334 → 304, contacts we started 298 → 80, fuel 439 → 344 (−22%).
+  Crossing: contacts we started 22 → 14. **Kept.** With the guard the rover
+  spends ~95% of crowd time making room or holding (a Phase 3 problem).
+- Missed vetoes (deduplicated): mostly pushing against robots no camera has
+  seen (453 of 486 in the crowd). Needs coverage or a Java stall detector.
+- box_fit robot centres (6063641, opt-in): offline centre p50 3–4x better,
+  parked-while-turning velocity 0.28 → 0.06 m/s, 0.5 s prediction 0.23 →
+  0.11 m. Live paired runs queued (`scratchpad/p2/batch3.sh`, worktree
+  `/home/user/p2boxfit`: crowd, parked, cross with box_fit).
 
 In progress:
 - Batch 2 (`scratchpad/p2/batch2.sh`):
@@ -35,8 +41,7 @@ In progress:
      (`crowd_fix_r2`, worktree `/home/user/p2preguard` at 93e3df5).
   3. Uncrowded live collection (`live_p2`).
   4. Faults and takeover (`faults_p2`).
-- Missed-veto investigation: 902–1006 requests that truth says conflicted
-  were not vetoed.
+- Batch 3 (`scratchpad/p2/batch3.sh`, starts after batch 2): box_fit live.
 - Recordings, the 60 s crowd demo and browser checks, all to run after the
   benches finish (not alongside them).
 - Final `docs/PHASE2_REPORT.md` (currently a draft).
@@ -75,8 +80,8 @@ python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 
 ## Next
 
-1. Summarize batch 2 and decide whether the guard stays (paired repeats).
-2. Missed-veto classification.
+1. Summarize live_p2 and faults_p2; archive to docs/bench_metrics/phase2.
+2. Summarize batch 3; decide box_fit default.
 3. Recordings and browser checks.
 4. Final Phase 2 report; push.
 5. Create `phase3-intelligent-collection` from that checkpoint.
