@@ -209,3 +209,28 @@ def test_an_escape_never_goes_deeper_into_a_wall_we_already_touch():
             assert not o["feasible"], o
     if m.stop_reason == "making_room":
         assert m.vy_mps <= 1e-6, m
+
+
+def test_search_rotation_is_not_started_with_a_robot_inside_turning_reach():
+    # Crowd bench: most contacts we started while stopped came from rotating
+    # in place to search -- a turning rectangle swings its corners outward
+    # into a robot parked alongside.  No search turn while a robot's
+    # footprint is within our turning reach; hold the heading instead.
+    n, cfg = nav(goal=(9.0, 4.5), obstacles=[{"type": "polygon", "points": [[5.5, 0.0], [6.0, 0.0], [6.0, 5.0], [5.5, 5.0]]}])
+    cfg.opponent_radius_m = 0.6
+    n.set_goal(None)                             # collecting, no fuel known: search
+    beside = [robot(1, 3.0, 3.15, 0.0)]          # parked 0.95 m beside us, not moving
+    m = n.plan(est(3.0, 2.2, 0.0, 0.0), [], beside, 0.0)
+    assert abs(m.omega_radps) < 1e-9, m.reason
+    assert m.vx_mps == 0.0 and m.vy_mps == 0.0
+    assert "turning reach" in m.reason
+
+
+def test_search_rotation_still_runs_with_robots_out_of_reach():
+    n, cfg = nav(goal=(9.0, 4.5), obstacles=[{"type": "polygon", "points": [[5.5, 0.0], [6.0, 0.0], [6.0, 5.0], [5.5, 5.0]]}])
+    cfg.opponent_radius_m = 0.6
+    n.set_goal(None)
+    far = [robot(1, 3.0, 4.6, 0.0)]
+    m = n.plan(est(3.0, 2.2, 0.0, 0.0), [], far, 0.0)
+    assert "turning reach" not in m.reason
+    assert abs(m.omega_radps) > 0.0, m.reason

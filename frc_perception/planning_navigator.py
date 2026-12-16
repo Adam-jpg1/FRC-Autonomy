@@ -1431,6 +1431,13 @@ class PlanningNavigator:
         stationary_omega, toward = self._search_direction(pose, stationary_omega, now)
         if toward:
             detail += f" (turning toward lost robot #{toward})"
+        if stationary_omega:
+            close = self._robot_in_turning_reach(pose)
+            if close is not None:
+                return DesiredMotion.stopped(
+                    f"holding heading: robot #{close[0]} {close[1]:.2f} m away is within turning reach{detail}",
+                    "no_route" if any(r.startswith("no_route") or r.startswith("search_point") for r in reasons)
+                    else "idle_no_target")
         if any(r.startswith("no_route") or r.startswith("search_point") for r in reasons):
             # There WAS something to go for and no way to reach it.
             if stationary_omega:
@@ -1610,6 +1617,21 @@ class PlanningNavigator:
                              target=(x, y), confidence=0.0, field_relative=follow.field_relative,
                              stamp=now, plan_id=self.active.plan_id, drive_profile=self.drive_profile,
                              stop_reason="viewpoint")
+
+    def _robot_in_turning_reach(self, pose) -> Optional[Tuple[int, float]]:
+        """(track id, centre distance) of the nearest robot a turn in place
+        could swing our corners into, or None."""
+        ctx = getattr(self, "_hold_ctx", None)
+        if ctx is None:
+            return None
+        cfg = self.cfg
+        best = None
+        for t in ctx[1]:
+            d = math.hypot(t.x - pose.x, t.y - pose.y)
+            if d < cfg.own_robot_radius_m + robot_radius(t, cfg) + cfg.search_turn_reach_margin_m:
+                if best is None or d < best[1]:
+                    best = (t.track_id, d)
+        return best
 
     def _search_direction(self, pose, omega: float, now: float) -> Tuple[float, Optional[int]]:
         """Spin toward a robot we are looking for, never away from it.

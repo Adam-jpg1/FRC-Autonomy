@@ -831,6 +831,12 @@ class NavigationConfig:
     #: The robot's free top speed (informational; caps are max_speed_mps).
     robot_top_speed_mps: Optional[float] = None
     safety_margin_m: float = 0.35
+    #: A stationary search turn is not started while any robot's footprint
+    #: circle is within own_robot_radius_m + its radius + this margin: a
+    #: turning rectangle swings its corners outward into a robot alongside
+    #: (crowd bench: most contacts we started while stopped).  Simulation-
+    #: tuned; check against the real bumper shape.
+    search_turn_reach_margin_m: float = 0.05
     #: Opponent tracks are extrapolated this far ahead when checking paths.
     prediction_horizon_s: float = 0.75
     #: Strength of the sideways push away from a threatening opponent.
