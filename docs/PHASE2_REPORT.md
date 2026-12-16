@@ -1,0 +1,265 @@
+# Phase 2 report: predictive robot tracking and dynamic navigation
+
+> **Draft.** The crowd and crossing results for the latest commit (b6a1d43, turn guard), the recordings and the browser checks are still to come.
+
+Branch `phase2-predictive-navigation`, built on the Phase 1 checkpoint
+`phase1-execution-dev` 11b152d (preserved; `phase-1-execution` e910728 and
+`main` are untouched).
+
+**Every result here is from simulation** (MapleSim physics running the
+team's robot code, a synthetic colour camera, scripted robots). No physical
+robot, camera or Jetson was used. Desktop timing comes from a 4-core
+2.3 GHz Xeon that was also running the Java simulation. It says nothing
+about Jetson timing.
+
+## 1. Summary
+
+| Question | Answer (simulation) |
+|---|---|
+| Is the bumper-to-centre defect (M8) resolved? | **Yes.** Robot centres now come from the footprint behind the visible bumper face, including clipped boxes. The median centre error is 8.5–17.6 cm, down from the 0.6 m face-as-centre error. |
+| Where are surrounding robots located? | Centre error p50 8.5–17.6 cm, p95 14–30 cm across 11 tracking scenarios (target: p50 < 10 cm, p95 < 25 cm; p50 **met in 2 of 11 scenarios**, p95 met in 8 of 11). |
+| How accurate is their velocity? | Median error 0.02–0.20 m/s in 6 of 11 scenarios (target < 0.25 m/s). Crossing, reversing, arcs and cases where our own robot turns are 0.28–0.50 m/s (**not met**). |
+| How accurate is a 0.5 s prediction? | Median 0.20 m for constant-velocity motion (target < 0.20 m: **borderline, not met**). After abrupt manoeuvres it is 0.45 m. The published uncertainty radius contains the true position 95% of the time at 0.5 s (legacy: 34%). |
+| Does a second (rear) camera help? | It cuts the bearing blind zone from 290° to 219°. In the crowd it changes contact counts but **does not improve throughput** in our runs (see §6). |
+| Avoidable parked-robot collisions? | **0/10** (Phase 1: 4/10, impacts at 1.5–2.5 m/s). |
+| Unnecessary vetoes? | Crossing scenario, tracks veto: 108, down from 351 in Phase 1 (−69%; the target was −80%). In the crowd the target is **not met** (§6). |
+| Crowded-field collection recovered? | **No.** It is still below the endpoint architecture (median 35). See §6. |
+| Is motion-reference execution still more accurate? | Yes. Execution code is unchanged from Phase 1. |
+| Ready for internal promotion? | Promote the **perception and tracking** work (M8, partial-aware tracking, reacquisition, calibrated prediction, the versioned robot-track message). Do **not** treat crowd navigation as solved. |
+| Is Phase 3 ready to start? | Only on uncrowded collection. Crowded navigation is still the limiting factor. |
+
+## 2. Root causes of the Phase 1 collisions (verified)
+
+1. **Bumper face reported as robot centre (M8).** The ground-plane hit of
+   the box's bottom edge is the near bumper face. Everything downstream (the
+   planner, the Java veto) treated it as the centre, so the robot sat about
+   0.43 m (half a bumper) plus projection error closer than reported. With
+   clipped boxes it was off by about 0.6 m. Fix: footprint model
+   (`frc_perception/robot_footprint.py`). Centre = face + half depth along
+   the view ray; boxes clipped at the image edge use the visible edge as an
+   anchor and are marked `partial`.
+2. **The parked robot was forgotten.** A search turn lasted longer than the
+   4 s expiry, so the planner dropped the robot and routed through it
+   (parked_v3 seeds 4–7). Fix: confirmed robots with a valid velocity at or
+   below 0.5 m/s are held for 30 s (`hold_parked_robot_s`,
+   `hold_parked_max_speed_mps`).
+3. **"Seen empty" cleared partly visible robots.** The old test checked
+   only the centre bearing. Fix: the whole robot (centre ± half width) must
+   be inside the field of view before an empty view clears it.
+4. **Driving into space we have not observed.** The robot approached about
+   3 m/s while nearly backwards. Fix: visibility speed cap. Speed is limited
+   by how far along the direction of travel the cameras have actually
+   observed (`navigation.visibility`).
+5. **Java received a stationary-only obstacle list with face-as-centre
+   positions.** Fix: the versioned `Jetson/RobotTracks` message (centre,
+   velocity, radius, age, sigma, flags) and a time-indexed veto in Java
+   (patch 0017; see `docs/COLLISION_INTERFACE.md`).
+6. **Found during Phase 2 benchmarking:**
+   - **Second track ID after a blind gap shorter than expiry** (60f291a). A
+     live but stale track was compared with a prediction capped at 1 s, so a
+     robot driving front camera → blind side → rear camera got a new ID.
+     Affected scenarios: handoff+rear, five+rear and occlusion, all now 1 ID
+     per robot.
+   - **Hold guard rejected every escape** (93e3df5). Cross seed 4: a stale
+     duplicate track put our own position inside its "static" margin, so
+     every escape, including straight away, was judged infeasible and we
+     held while a robot drove into us.
+   - **Search turns next to a robot** (b6a1d43). Turning a rectangle in
+     place swings its corners about 0.18 m outward. In the crowd most
+     contacts we started while stopped came from this.
+
+## 3. Tracking and prediction (offline bench, 5 seeds, footprint centres)
+
+`scripts/sim/tracking_bench.py`, at the current commit:
+
+| scenario | cameras | centre p50 m | centre p95 m | velocity p50 m/s | IDs per robot |
+|---|---|---|---|---|---|
+| approach | front | 0.128 | 0.202 | 0.07 | 1 |
+| arc | front | 0.113 | 0.172 | 0.47 | 1 |
+| brake | front | 0.141 | 0.242 | 0.12 | 1 |
+| close pair | front | 0.123 | 0.281 | 0.17 | 1 |
+| close parked, we turn | front | 0.106 | 0.179 | 0.50 | 1 |
+| cross | front | 0.136 | 0.304 | 0.30 | 1 |
+| five robots | front | 0.109 | 0.259 | 0.20 | 1 |
+| camera handoff | front + rear | 0.130 | 0.216 | 0.15 | 1 (was 2) |
+| occlusion | front | 0.092 | 0.157 | 0.02 | 1 (was 2) |
+| parked, we turn | front | 0.085 | 0.146 | 0.28 | 1 |
+| reverse | front | 0.144 | 0.221 | 0.29 | 1 |
+
+The footprint model beats face-as-centre in every scenario.
+
+Prediction error by horizon (footprint centres, constant-velocity model):
+
+| horizon | p50 steady motion | p50 after abrupt change | uncertainty coverage | legacy coverage |
+|---|---|---|---|---|
+| 0.25 s | 0.17 m | 0.19 m | 93.8% | 28.5% |
+| 0.5 s | 0.20 m | 0.45 m | 95.0% | 34% |
+| 1.0 s | 0.36 m | 0.90 m | 97.6% | 26% |
+| 1.5 s | 0.54 m | 1.65 m | 98.8% | 23% |
+
+A constant-turn-rate model (ctrv) was tested and is worse beyond 0.5 s, so
+constant velocity stays the default. Uncertainty radius
+`r(t) = 1.5·sqrt(σp² + (σv·t)²) + ½·a·t²` (σp 0.12 m, σv ≥ 0.2 m/s,
+a 1.0 m/s²), capped at 2 s.
+
+How fast predictions adapt: the "after abrupt change" column measures it.
+At 0.5 s the error after a brake or reversal is 0.45 m against 0.20 m for
+steady motion, so for roughly half a second after a manoeuvre the
+prediction should be treated as only as good as its (wider) uncertainty
+circle.
+
+Blind zones (bearing only; there is also about 0.4–0.6 m of near-range
+blind zone below the camera):
+
+| cameras | total blind | largest gap |
+|---|---|---|
+| front 70° | 290° | 290° |
+| front 70° + rear 70° | 219° | 110° |
+| front 70° + rear 120° | 169° | 84° |
+| front 120° + rear 120° | 119° | 60° |
+| front 150° + rear 150° | 59° | 30° |
+
+## 4. Parked robot (the original Phase 1 collision)
+
+Ten seeds, motion-reference execution:
+
+| run | code | trials with contact | worst clearance |
+|---|---|---|---|
+| Phase 1 motion | 11b152d | 4/10 (1.5–2.5 m/s impacts) | −0.112 m |
+| parked_v5 | before turn guard | 0/10 | 0.004 m (escape graze) |
+| parked_v6 | 7a3fc35 + Java accel 0.3 | 0/10 | 0.161 m |
+| parked_v7 | 93e3df5 | 0/10 | 0.264 m |
+
+Fuel in this fixture is unreachable by design, so collected = 0 is expected.
+The rover now backs out of the parked robot's margin while searching. It is
+limited to 0.35 m/s because it moves sideways into space it has not
+observed.
+
+## 5. Robot crossing ahead (10 seeds, 15 s)
+
+| arm | fuel total | contacts | contacts we started | worst overlap | unnecessary / necessary / missed vetoes |
+|---|---|---|---|---|---|
+| Phase 1 motion (11b152d) | 50 | 219 | 44 | −0.107 m | 351 / 13 / 620 |
+| Phase 2, legacy veto, before fixes | 35 | 70 | 27 | −0.063 m | 1625 / 195 / 375 |
+| Phase 2, tracks veto, before fixes | 40 | 147 | 35 | −0.103 m | 574 / 13 / 696 |
+| Phase 2, legacy veto, 93e3df5 | 33 | 102 | 18 | −0.021 m | 1598 / 206 / 556 |
+| **Phase 2, tracks veto, 93e3df5** | **47** | **72** | **22** | **−0.061 m** | **108 / 6 / 967** |
+
+"Necessary", "unnecessary" and "missed" are judged against truth over a
+1 s horizon (`scripts/sim/veto_classify.py`). They depend on that horizon.
+The tracks veto is now permissive: 967 requests that truth says conflicted
+were not vetoed. Contacts still fell by half, because the Jetson planner,
+not the Java veto, does most of the avoiding. Every trial still has at
+least one brief contact. The actors ignore us and drive into a stopped
+rover. Some of those contacts can only be avoided by moving away, and the
+hold guard now does that.
+
+## 6. Crowded field (10 seeds, 30 s, defender + chasers + partner)
+
+| arm | fuel median / total | contacts we started | worst overlap | time in "no route" |
+|---|---|---|---|---|
+| Phase 1 endpoint | 35 / 349 | 250 | — | — |
+| Phase 1 motion | 16 / 181 | 383 | −0.18 m | — |
+| Phase 2, legacy veto | 26 / 289 | 184 | −0.087 m | — |
+| Phase 2, tracks veto, accel 0.3 (sweep run) | 20.5 / 260 | 72 | −0.028 m | — |
+| Phase 2, tracks veto, accel 0.3 (confirmation run, 7a3fc35) | 21.5 / 212 | 120 | −0.039 m | 72% |
+| Phase 2, 93e3df5, single camera | 16 / 192 | 178 | −0.043 m | 53% |
+| Phase 2, 93e3df5, front + rear | 18 / 228 | 178 | −0.052 m | 38% |
+| Phase 2, b6a1d43 (turn guard), single camera | pending (bench running) | | | |
+
+The same code at accel 0.3 gave 72 and then 120 contacts we started on
+two runs of the same 10 seeds. Run-to-run variation in this scenario is
+large: the sim is not deterministic, because Java and Python run on
+separate clocks. Treat differences under about 40% as noise.
+
+Why the crowd is still worse than the endpoint architecture: in every
+Phase 2 arm the rover spends 38–72% of cycles with **no feasible route**.
+The defender holds a point just ahead of the rover, and the other robots'
+inflated, swept margins close every gap. The endpoint architecture "wins"
+by pushing through. It started 250 contacts at higher speed, which is not
+acceptable on a real field. Fixing this needs Phase 3 work: wait, sidestep
+or retarget instead of a binary route/no-route decision. It is not a
+tracking problem.
+
+## 7. Jetson processing budget (desktop only)
+
+Crowd runs, 10 seeds, about 10 000 cycles each, same desktop:
+
+| stage | Phase 1 p50 / p95 / p99 | Phase 2 p50 / p95 / p99 |
+|---|---|---|
+| tracking | 0.12 / 7.4 / 13.6 ms | 1.17 / 7.5 / 13.3 ms |
+| navigation | 4.8 / 25.9 / 52.8 ms | 5.1 / 18.6 / 39.2 ms |
+| deadline misses | 4.0% | 1.8% |
+
+The extra cost is about 1 ms median tracking (footprint and prediction
+math). Inference here is the synthetic camera, not YOLO, and two cameras
+double the YOLO work on a Jetson. **Jetson timing is not measured.**
+
+## 8. Changed test expectation
+
+`tests/test_robot_tracking.py::test_robot_out_of_view_stays_a_collision_obstacle_until_its_track_expires`
+now sets `hold_parked_robot_s=0.0`. The test checks expiry. A parked robot
+is now deliberately held for 30 s (§2.2), so the test pins the old timing
+to keep checking what it was written for.
+
+## 9. Incidents during benchmarking
+
+- During `parked_v3` I edited the team working copy that the bench was
+  rebuilding from. Trials 8–10 did not compile and have no metrics. The work
+  moved to a separate working copy, and later runs are unaffected.
+- The first dual-camera crowd run passed `--extra --rear`, which argparse
+  rejects. It was rerun as `--extra=--rear` (crowd_fix_rear).
+
+## 10. Team patches
+
+`team_patches/0001–0019` applied to `ronin7447/2026-rebuilt` c2ba38a
+reproduce the integration tree exactly (tree 6375cb5…). New in Phase 2:
+- 0017: versioned robot tracks and the time-indexed veto.
+- 0018: a simulation-only acceleration override.
+- 0019: the 0.3 m/s² unmodelled-acceleration term.
+
+Java tests: 159, with only the 3 known baseline failures (FieldTargetsTest,
+RobustShotModelTest, ShotEvaluatorFixtureParityTest). Nothing was pushed to
+the team repository. `ENABLE_MOTION_REFERENCE` and `ENABLE_JETSON_DRIVE`
+stay false.
+
+## 11. Needs physical calibration
+
+- Robot footprint depth and width of opponents (the 0.86 m square is the
+  sim value).
+- Camera mount, pitch, field of view and range for both cameras. The rear
+  camera mirrors the front placeholder and is not yet bought.
+- Braking (2 m/s²) and reaction (0.2 s) used by the Java veto. Simulation
+  achieves more; do not raise them without measurements on carpet.
+- Detection range and accuracy of the real YOLO model on real bumpers.
+- Prediction constants (σp, σv, unmodelled acceleration 0.3 m/s²) were
+  tuned on scripted robots.
+- Jetson cycle time with two cameras and real inference.
+
+## 12. Readiness
+
+- **Simulation:** tracking and parked-robot safety are ready. Crossing is
+  much improved. Crowded navigation is not.
+- **Hardware:** not started. Every geometry and timing constant above is a
+  placeholder.
+- **Competition:** not ready. Activation stays disabled.
+
+## 13. Reproduction
+
+```bash
+python -m pytest
+python test_decisions.py --scenario all
+python scripts/sim/tracking_bench.py --centers footprint --layouts front rear --seeds 1 2 3 4 5
+python scripts/sim/execution_bench.py --team ../2026-rebuilt --out out/crowd --live crowd --seeds 1 2 3 4 5 6 7 8 9 10 --seconds 30 --arms motion --variant single:FRC_SIM_ROBOT_CENTER=footprint
+python scripts/sim/execution_bench.py --team ../2026-rebuilt --out out/crowd_rear --live crowd --seeds 1 2 3 4 5 6 7 8 9 10 --seconds 30 --arms motion --variant dual:FRC_SIM_ROBOT_CENTER=footprint --extra=--rear
+python scripts/sim/execution_bench.py --team ../2026-rebuilt --out out/cross --live cross --seeds 1 2 3 4 5 6 7 8 9 10 --seconds 15 --arms motion --variant final:FRC_SIM_ROBOT_CENTER=footprint --variant legacyveto:FRC_SIM_ROBOT_CENTER=footprint,FRC_SIM_OBSTACLES=legacy
+python scripts/sim/execution_bench.py --team ../2026-rebuilt --out out/parked --live parked --seeds 1 2 3 4 5 6 7 8 9 10 --arms motion --variant final:FRC_SIM_ROBOT_CENTER=footprint
+python scripts/sim/crowd_summary.py crowd=out/crowd rear=out/crowd_rear
+python scripts/sim/parked_summary.py out/parked
+python scripts/sim/veto_classify.py out/cross/live-*/motion-final/
+```
+
+`--team` is a copy of `ronin7447/2026-rebuilt` at c2ba38a with
+`team_patches/*.patch` applied (`git am`). Each trial writes `replay.html`,
+which opens in the inspector (Drive and Field views; the "uncertainty" layer
+shows the prediction circles).
