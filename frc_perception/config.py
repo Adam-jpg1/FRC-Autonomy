@@ -1691,6 +1691,17 @@ PROFILES: Tuple[str, ...] = ("frc_7447", "frc_dual_color", "frc_single_color", "
 DEFAULT_PROFILE = "frc_7447"
 
 
+def split_sim_cameras(front: CameraConfig, angle_deg: float):
+    """Synthetic layout study with overlapping forward views and unchanged optics."""
+    from dataclasses import replace
+    if not 0 < angle_deg < front.horizontal_fov_deg / 2:
+        raise ValueError("split angle must preserve forward overlap")
+    yaw = front.yaw_deg or 0.
+    return [replace(front, yaw_deg=yaw + angle_deg, backend="sim"),
+            replace(front, name=front.name + "_right", device_index=front.device_index + 1,
+                    yaw_deg=yaw - angle_deg, backend="sim")]
+
+
 def mirrored_rear_camera(front: CameraConfig, hfov_deg: Optional[float] = None,
                          name: str = "rear") -> CameraConfig:
     """PLACEHOLDER rear camera: ``front``'s mount mirrored through the robot

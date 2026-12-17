@@ -1,6 +1,10 @@
 # Autonomy engineering takeover
 
-Branch autonomy-engineering-takeover from phase3-intelligent-collection d987dc6. The branch includes phase2-predictive-navigation, phase1-execution-dev, phase-1-execution and team-integration through ancestry. Local team branch autonomy-takeover-sim 71ec0a1 is represented by 21 patches on c2ba38a. See [architecture](AUTONOMY_ARCHITECTURE.md), [benchmarks](AUTONOMY_BENCHMARKS.md), [hardware](AUTONOMY_HARDWARE_READINESS.md) and [migration](AUTONOMY_NEXT_SEASON.md).
+Branch autonomy-engineering-takeover from phase3-intelligent-collection d987dc6. The branch includes phase2-predictive-navigation, phase1-execution-dev, phase-1-execution and team-integration through ancestry. The latest team experiment is crossing-safety 1ed2d32, represented by 22 patches on c2ba38a. See [crossing evidence and reproduction](CROSSING_INVESTIGATION.md). The original takeover checkpoint used 21 patches. See [architecture](AUTONOMY_ARCHITECTURE.md), [benchmarks](AUTONOMY_BENCHMARKS.md), [hardware](AUTONOMY_HARDWARE_READINESS.md) and [migration](AUTONOMY_NEXT_SEASON.md).
+
+## Crossing follow-up
+
+The incoming front camera missed the first ingress. In four fresh-start front trials, five contact incidents occurred. Five fresh-start synthetic split trials had zero sampled incidents and 25 pickups. This layout trades rear coverage for earlier detection and missed the navigation latency target. The warm-start split failure and front/rear failure remain open. The previous checkpoint measurements below remain historical.
 
 ## Release decision
 

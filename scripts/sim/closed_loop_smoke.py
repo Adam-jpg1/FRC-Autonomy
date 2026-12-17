@@ -133,7 +133,10 @@ def run(args):
         if os.environ.get("FRC_SIM_SESSION"):
             wait("runner session identity", lambda: session.get() == os.environ["FRC_SIM_SESSION"], 5)
         first_beat = beat.get()
-        wait("new perception decision", lambda: beat.get() > max(0, first_beat), 25)
+        fresh = os.environ.get("FRC_SIM_FRESH") == "1"
+        result["fresh_perception"] = fresh
+        if not fresh:
+            wait("new perception decision", lambda: beat.get() > max(0, first_beat), 25)
         vision.set(args.blackout)
         active.set(True)
         enabled.set(False)
@@ -189,6 +192,11 @@ def run(args):
                 wait("warm inventory",lambda: len(pieces.get())==(0 if fixture=="empty" else
                      3*len(FUEL.get(fixture,[None]))),4)
         first_beat = beat.get()
+        if fresh:
+            # Session-scoped signal carries no fixture data to the sensor process.
+            (args.out.parent / ("ready-" + os.environ["FRC_SIM_SESSION"])).touch(exist_ok=False)
+            wait("new perception decision", lambda: beat.get() > max(0, first_beat), 25)
+            first_beat = beat.get()
         wait("fresh post-reset decision", lambda: pose(estimated.get()) and
              math.dist(pose(estimated.get())[:2], args.start[:2]) < .2 and beat.get() > first_beat + 4, 5)
         result["sync_reset"] = os.environ.get("FRC_SIM_ALIGN_RESET") == "1"

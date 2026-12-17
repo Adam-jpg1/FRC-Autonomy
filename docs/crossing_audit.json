@@ -1,0 +1,763 @@
+[
+  {
+    "name": "base",
+    "first_track_host_s": 5.5696303869990516,
+    "min_clearance_m": -0.007503273943402888,
+    "raw_contacts": 37,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": false,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 1.052,
+    "incidents": 1,
+    "stationary_s": 1.244,
+    "hold_clearance_m": 0.4882146401781773,
+    "timings": {
+      "navigation_ms": {
+        "n": 235,
+        "50": 10.440473000926431,
+        "95": 18.828163001671783,
+        "99": 31.216793999192305,
+        "100": 55.43948900049145
+      },
+      "tracking_ms": {
+        "n": 235,
+        "50": 0.7522779997088946,
+        "95": 2.818447999743512,
+        "99": 8.52963100078341,
+        "100": 14.048860999537283
+      }
+    },
+    "latency_ms": {
+      "n": 229,
+      "50": 10.182,
+      "95": 20.325,
+      "99": 27.415,
+      "100": 39.897
+    },
+    "exit": 0,
+    "episodes": [
+      {
+        "at": 1.225,
+        "frames": 37,
+        "observed": 0,
+        "tracked": 0,
+        "vetoes": 0
+      }
+    ],
+    "filtered_m": 0.31047788031519613,
+    "velocity_mps": 0.7552401651654511,
+    "half_second_m": 0.9611322395646458
+  },
+  {
+    "name": "tie",
+    "first_track_host_s": 1.293727996000598,
+    "min_clearance_m": -0.01553638831216908,
+    "raw_contacts": 4,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": false,
+    "qualified": true,
+    "passed": true,
+    "pickups": 4,
+    "union_s": 0.2,
+    "incidents": 2,
+    "stationary_s": 1.232,
+    "hold_clearance_m": 0.4819133112977969,
+    "timings": {
+      "navigation_ms": {
+        "n": 234,
+        "50": 9.668306998719345,
+        "95": 25.880162000248674,
+        "99": 45.9399539995502,
+        "100": 51.19913299859036
+      },
+      "tracking_ms": {
+        "n": 234,
+        "50": 0.7560039994132239,
+        "95": 1.8477420017006807,
+        "99": 3.438268000536482,
+        "100": 7.615365000674501
+      }
+    },
+    "latency_ms": {
+      "n": 228,
+      "50": 9.805,
+      "95": 20.577,
+      "99": 25.676,
+      "100": 31.349
+    },
+    "exit": 0,
+    "episodes": [
+      {
+        "at": 1.233,
+        "frames": 37,
+        "observed": 0,
+        "tracked": 0,
+        "vetoes": 0
+      },
+      {
+        "at": 6.89,
+        "frames": 88,
+        "observed": 0,
+        "tracked": 54,
+        "vetoes": 0
+      }
+    ],
+    "filtered_m": 0.15856043150446245,
+    "velocity_mps": 0.5472603123555243,
+    "half_second_m": 0.4036016734372054
+  },
+  {
+    "name": "capture1",
+    "first_track_host_s": 1.283548345998497,
+    "min_clearance_m": -0.03415251802517716,
+    "raw_contacts": 39,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": false,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 1.068,
+    "incidents": 2,
+    "stationary_s": 2.504,
+    "hold_clearance_m": 0.4718764042957506,
+    "timings": {
+      "navigation_ms": {
+        "n": 233,
+        "50": 11.989053000434069,
+        "95": 30.52959199885663,
+        "99": 42.9347350000171,
+        "100": 76.59029100068437
+      },
+      "tracking_ms": {
+        "n": 233,
+        "50": 0.8608209991507465,
+        "95": 2.5651579999248497,
+        "99": 3.772387999561033,
+        "100": 6.2042970002949005
+      }
+    },
+    "latency_ms": {
+      "n": 198,
+      "50": 11.132,
+      "95": 21.46,
+      "99": 26.216,
+      "100": 35.92
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 1.159,
+        "frames": 34,
+        "observed": 0,
+        "tracked": 0,
+        "vetoes": 0
+      },
+      {
+        "at": 4.395,
+        "frames": 85,
+        "observed": 5,
+        "tracked": 85,
+        "vetoes": 25
+      }
+    ],
+    "filtered_m": 0.18161606707300806,
+    "velocity_mps": 0.47031082078307385,
+    "half_second_m": 0.4367507265365761
+  },
+  {
+    "name": "capture2",
+    "first_track_host_s": 5.207586615000764,
+    "min_clearance_m": -0.014874304718673237,
+    "raw_contacts": 36,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": false,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 1.168,
+    "incidents": 1,
+    "stationary_s": 1.196,
+    "hold_clearance_m": 0.4717181025678494,
+    "timings": {
+      "navigation_ms": {
+        "n": 237,
+        "50": 10.678377000658656,
+        "95": 17.70835800016357,
+        "99": 21.656552999047562,
+        "100": 36.17780700005824
+      },
+      "tracking_ms": {
+        "n": 237,
+        "50": 0.7374959986918839,
+        "95": 1.7711550008243648,
+        "99": 3.519627998684882,
+        "100": 9.401182000146946
+      }
+    },
+    "latency_ms": {
+      "n": 235,
+      "50": 10.448,
+      "95": 21.232,
+      "99": 23.351,
+      "100": 36.24
+    },
+    "exit": 0,
+    "episodes": [
+      {
+        "at": 1.105,
+        "frames": 33,
+        "observed": 0,
+        "tracked": 0,
+        "vetoes": 0
+      }
+    ],
+    "filtered_m": 0.2855269646244947,
+    "velocity_mps": 0.8576107949542081,
+    "half_second_m": 1.1416637639615188
+  },
+  {
+    "name": "split1",
+    "first_track_host_s": 1.190699913422577e-05,
+    "min_clearance_m": -0.024609786144917045,
+    "raw_contacts": 13,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": false,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 0.368,
+    "incidents": 1,
+    "stationary_s": 3.56,
+    "hold_clearance_m": 0.4272696681408288,
+    "timings": {
+      "navigation_ms": {
+        "n": 217,
+        "50": 17.630868000196642,
+        "95": 50.99542799871415,
+        "99": 66.25106299907202,
+        "100": 91.86696200049482
+      },
+      "tracking_ms": {
+        "n": 217,
+        "50": 2.040650999333593,
+        "95": 4.814641999473679,
+        "99": 6.772400000045309,
+        "100": 9.041404000527109
+      }
+    },
+    "latency_ms": {
+      "n": 212,
+      "50": 11.601,
+      "95": 21.133,
+      "99": 24.255,
+      "100": 30.805
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 1.706,
+        "frames": 49,
+        "observed": 15,
+        "tracked": 49,
+        "vetoes": 2
+      }
+    ],
+    "filtered_m": 0.15813771095867926,
+    "velocity_mps": 0.4375567770485689,
+    "half_second_m": 0.4397825220047358
+  },
+  {
+    "name": "fresh1",
+    "first_track_host_s": 1.1858655119995092,
+    "min_clearance_m": -0.001619214615862008,
+    "raw_contacts": 9,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 2,
+    "union_s": 0.228,
+    "incidents": 1,
+    "stationary_s": 0.896,
+    "hold_clearance_m": 0.33368410011713934,
+    "timings": {
+      "navigation_ms": {
+        "n": 236,
+        "50": 8.822040999802994,
+        "95": 24.96192900071037,
+        "99": 37.49007699843787,
+        "100": 60.976136001045234
+      },
+      "tracking_ms": {
+        "n": 236,
+        "50": 0.8012520011106972,
+        "95": 1.772958999936236,
+        "99": 3.3775960000639316,
+        "100": 6.320680000499124
+      }
+    },
+    "latency_ms": {
+      "n": 230,
+      "50": 10.658,
+      "95": 19.839,
+      "99": 21.088,
+      "100": 38.939
+    },
+    "exit": 0,
+    "episodes": [
+      {
+        "at": 4.799,
+        "frames": 89,
+        "observed": 2,
+        "tracked": 89,
+        "vetoes": 2
+      }
+    ],
+    "filtered_m": 0.12517440874618418,
+    "velocity_mps": 0.48778647555630067,
+    "half_second_m": 0.42515951761764625
+  },
+  {
+    "name": "freshSplit",
+    "first_track_host_s": 6.260001100599766e-06,
+    "min_clearance_m": 0.20986560166432788,
+    "raw_contacts": 0,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 0.0,
+    "incidents": 0,
+    "stationary_s": 1.816,
+    "hold_clearance_m": 0.31529202940779655,
+    "timings": {
+      "navigation_ms": {
+        "n": 232,
+        "50": 8.172688998456579,
+        "95": 35.192538000046625,
+        "99": 46.78533599872026,
+        "100": 62.5772280000092
+      },
+      "tracking_ms": {
+        "n": 232,
+        "50": 1.5198799992504064,
+        "95": 2.8759430006175535,
+        "99": 3.81057599952328,
+        "100": 6.44737999937206
+      }
+    },
+    "latency_ms": {
+      "n": 226,
+      "50": 10.484,
+      "95": 20.507,
+      "99": 27.164,
+      "100": 28.291
+    },
+    "exit": 0,
+    "episodes": [],
+    "filtered_m": 0.1793065664970001,
+    "velocity_mps": 0.6025410146351984,
+    "half_second_m": 0.2998542866223902
+  },
+  {
+    "name": "fresh2",
+    "first_track_host_s": 1.2494838120001077,
+    "min_clearance_m": -0.0005311237870135876,
+    "raw_contacts": 33,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 0.6880000000000001,
+    "incidents": 1,
+    "stationary_s": 2.7,
+    "hold_clearance_m": 0.3870062439721478,
+    "timings": {
+      "navigation_ms": {
+        "n": 238,
+        "50": 7.4820119989453815,
+        "95": 21.92806200037012,
+        "99": 34.603334999701474,
+        "100": 41.850093999528326
+      },
+      "tracking_ms": {
+        "n": 238,
+        "50": 0.876303998666117,
+        "95": 2.2285119994194247,
+        "99": 5.414601000666153,
+        "100": 5.79608400039433
+      }
+    },
+    "latency_ms": {
+      "n": 216,
+      "50": 10.638,
+      "95": 20.425,
+      "99": 29.988,
+      "100": 32.599
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 4.508,
+        "frames": 89,
+        "observed": 8,
+        "tracked": 89,
+        "vetoes": 12
+      }
+    ],
+    "filtered_m": 0.17166693422948653,
+    "velocity_mps": 0.5252884274319749,
+    "half_second_m": 0.26166889689155437
+  },
+  {
+    "name": "splitB",
+    "first_track_host_s": 7.530999937443994e-06,
+    "min_clearance_m": 0.19913817663099298,
+    "raw_contacts": 0,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 0.0,
+    "incidents": 0,
+    "stationary_s": 1.856,
+    "hold_clearance_m": 0.3164473990269885,
+    "timings": {
+      "navigation_ms": {
+        "n": 229,
+        "50": 7.606408998981351,
+        "95": 37.91202699903806,
+        "99": 50.21823100105394,
+        "100": 53.37379399861675
+      },
+      "tracking_ms": {
+        "n": 229,
+        "50": 1.3777160002064193,
+        "95": 3.058968999539502,
+        "99": 4.69448199874023,
+        "100": 7.852286998968339
+      }
+    },
+    "latency_ms": {
+      "n": 220,
+      "50": 10.875,
+      "95": 20.435,
+      "99": 26.068,
+      "100": 53.142
+    },
+    "exit": 0,
+    "episodes": [],
+    "filtered_m": 0.2012130125380284,
+    "velocity_mps": 0.4647703765118709,
+    "half_second_m": 0.2981891908274548
+  },
+  {
+    "name": "splitC",
+    "first_track_host_s": 1.197800156660378e-05,
+    "min_clearance_m": 0.21224057841176247,
+    "raw_contacts": 0,
+    "seed": 71,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 0.0,
+    "incidents": 0,
+    "stationary_s": 1.74,
+    "hold_clearance_m": 0.32083525030717386,
+    "timings": {
+      "navigation_ms": {
+        "n": 233,
+        "50": 7.877415000621113,
+        "95": 33.06609699939145,
+        "99": 45.94128699864086,
+        "100": 55.04737599949294
+      },
+      "tracking_ms": {
+        "n": 233,
+        "50": 1.2378960000205552,
+        "95": 2.6621990000421647,
+        "99": 3.9002600005915156,
+        "100": 5.515913000635919
+      }
+    },
+    "latency_ms": {
+      "n": 225,
+      "50": 10.074,
+      "95": 19.752,
+      "99": 22.031,
+      "100": 26.652
+    },
+    "exit": 0,
+    "episodes": [],
+    "filtered_m": 0.1723028627696131,
+    "velocity_mps": 0.40210858569287355,
+    "half_second_m": 0.2746438618680527
+  },
+  {
+    "name": "mirrorSplit",
+    "first_track_host_s": 9.773999408935197e-06,
+    "min_clearance_m": 0.2999450879206691,
+    "raw_contacts": 0,
+    "seed": 137,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 0.0,
+    "incidents": 0,
+    "stationary_s": 1.736,
+    "hold_clearance_m": 0.305134912948299,
+    "timings": {
+      "navigation_ms": {
+        "n": 209,
+        "50": 10.86836200011021,
+        "95": 49.03915400063852,
+        "99": 78.9259299999685,
+        "100": 94.75054500035185
+      },
+      "tracking_ms": {
+        "n": 209,
+        "50": 1.8353119994571898,
+        "95": 6.1688929999945685,
+        "99": 22.040298999854713,
+        "100": 30.40516500004742
+      }
+    },
+    "latency_ms": {
+      "n": 197,
+      "50": 11.199,
+      "95": 22.216,
+      "99": 41.799,
+      "100": 82.412
+    },
+    "exit": 0,
+    "episodes": [],
+    "filtered_m": 0.1670584024744243,
+    "velocity_mps": 0.49198140762902903,
+    "half_second_m": 0.3557725338766752
+  },
+  {
+    "name": "mirrorFront",
+    "first_track_host_s": 1.3074449819996516,
+    "min_clearance_m": -0.01816144531945696,
+    "raw_contacts": 26,
+    "seed": 137,
+    "camera_seed": 0,
+    "fresh": true,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 0.612,
+    "incidents": 1,
+    "stationary_s": 1.888,
+    "hold_clearance_m": 0.4070393974092834,
+    "timings": {
+      "navigation_ms": {
+        "n": 233,
+        "50": 7.429152999975486,
+        "95": 29.051593999611214,
+        "99": 42.97346500061394,
+        "100": 70.9329710007296
+      },
+      "tracking_ms": {
+        "n": 233,
+        "50": 0.8885429997462779,
+        "95": 1.7986579987336881,
+        "99": 3.0115970002952963,
+        "100": 7.722693000687286
+      }
+    },
+    "latency_ms": {
+      "n": 196,
+      "50": 10.014,
+      "95": 20.356,
+      "99": 33.296,
+      "100": 58.504
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 4.405,
+        "frames": 85,
+        "observed": 7,
+        "tracked": 85,
+        "vetoes": 11
+      }
+    ],
+    "filtered_m": 0.19431450539247389,
+    "velocity_mps": 0.4519712974640958,
+    "half_second_m": 0.3851194372861599
+  },
+  {
+    "name": "front83",
+    "first_track_host_s": 1.2503402029997233,
+    "min_clearance_m": -0.003607593383144092,
+    "raw_contacts": 29,
+    "seed": 83,
+    "camera_seed": 83,
+    "fresh": true,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 0.764,
+    "incidents": 2,
+    "stationary_s": 1.32,
+    "hold_clearance_m": 0.4154071077870105,
+    "timings": {
+      "navigation_ms": {
+        "n": 237,
+        "50": 8.027859999856446,
+        "95": 24.92062900091696,
+        "99": 31.28760300023714,
+        "100": 42.90684300030989
+      },
+      "tracking_ms": {
+        "n": 237,
+        "50": 0.9260489987354958,
+        "95": 1.8070200003421633,
+        "99": 3.4451070005161455,
+        "100": 4.333660999691347
+      }
+    },
+    "latency_ms": {
+      "n": 234,
+      "50": 10.551,
+      "95": 20.677,
+      "99": 31.198,
+      "100": 37.865
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 4.395,
+        "frames": 88,
+        "observed": 11,
+        "tracked": 88,
+        "vetoes": 15
+      },
+      {
+        "at": 5.0,
+        "frames": 89,
+        "observed": 0,
+        "tracked": 89,
+        "vetoes": 3
+      }
+    ],
+    "filtered_m": 0.17396204562110967,
+    "velocity_mps": 0.3555677601745768,
+    "half_second_m": 0.24131905491935643
+  },
+  {
+    "name": "split83",
+    "first_track_host_s": 6.629999916185625e-06,
+    "min_clearance_m": 0.22691202350880246,
+    "raw_contacts": 0,
+    "seed": 83,
+    "camera_seed": 83,
+    "fresh": true,
+    "qualified": true,
+    "passed": true,
+    "pickups": 5,
+    "union_s": 0.0,
+    "incidents": 0,
+    "stationary_s": 1.528,
+    "hold_clearance_m": 0.31990200132253843,
+    "timings": {
+      "navigation_ms": {
+        "n": 220,
+        "50": 9.077701000933303,
+        "95": 39.28140700008953,
+        "99": 66.42557400118676,
+        "100": 141.14463700025226
+      },
+      "tracking_ms": {
+        "n": 220,
+        "50": 1.4979980005591642,
+        "95": 4.5364560010057176,
+        "99": 6.775161000405205,
+        "100": 10.9288479998213
+      }
+    },
+    "latency_ms": {
+      "n": 210,
+      "50": 11.764,
+      "95": 19.672,
+      "99": 34.308,
+      "100": 45.981
+    },
+    "exit": 0,
+    "episodes": [],
+    "filtered_m": 0.19192497091380287,
+    "velocity_mps": 0.59589755985912,
+    "half_second_m": 0.35810932954772595
+  },
+  {
+    "name": "rear83",
+    "first_track_host_s": 1.2454244369982916,
+    "min_clearance_m": -0.0005159797805109889,
+    "raw_contacts": 27,
+    "seed": 83,
+    "camera_seed": 83,
+    "fresh": true,
+    "qualified": true,
+    "passed": false,
+    "pickups": 0,
+    "union_s": 0.672,
+    "incidents": 1,
+    "stationary_s": 1.876,
+    "hold_clearance_m": 0.3791008238193907,
+    "timings": {
+      "navigation_ms": {
+        "n": 234,
+        "50": 7.914867001090897,
+        "95": 28.395995999744628,
+        "99": 50.265956999282935,
+        "100": 53.8279499996861
+      },
+      "tracking_ms": {
+        "n": 234,
+        "50": 1.2726889999612467,
+        "95": 2.692038000532193,
+        "99": 3.990229999544681,
+        "100": 4.238457999235834
+      }
+    },
+    "latency_ms": {
+      "n": 210,
+      "50": 10.97,
+      "95": 20.741,
+      "99": 29.101,
+      "100": 33.79
+    },
+    "exit": 1,
+    "episodes": [
+      {
+        "at": 4.502,
+        "frames": 86,
+        "observed": 6,
+        "tracked": 86,
+        "vetoes": 8
+      }
+    ],
+    "filtered_m": 0.1358997573017248,
+    "velocity_mps": 0.49045400853877713,
+    "half_second_m": 0.28458963829130784
+  }
+]

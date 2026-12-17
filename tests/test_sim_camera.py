@@ -309,3 +309,16 @@ def test_visible_bumper_ranges_to_center_in_camera_frame(yaw):
     estimate = _range_one(det, cam, cfg, None, sc.bumper_bottom_m)
     assert estimate.valid
     assert estimate.x_robot_m == pytest.approx(.1 + sign * 2., abs=.015)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_crossing_visibility_before_entry(side):
+    from frc_perception.config import split_sim_cameras
+    front = _cam()
+    truth = _truth((6., 3.8, 0.), robots=[(7.4, 3.8 + side*2.8, 0., True)])
+    assert not detections_for(truth, front, _perfect(), LEGACY, _rng())
+    cams = split_sim_cameras(front, 30)
+    assert any(detections_for(truth, c, _perfect(), LEGACY, _rng()) for c in cams)
+    assert all(c.horizontal_fov_deg == front.horizontal_fov_deg for c in cams)
+    with pytest.raises(ValueError):
+        split_sim_cameras(front, 35)

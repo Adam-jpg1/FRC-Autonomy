@@ -34,6 +34,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--execution", choices=["endpoint", "rolling", "motion"], default="endpoint")
     p.add_argument("--trace-execution", action="store_true")
+    p.add_argument("--fresh-perception", action="store_true",
+                   help="start perception only after synchronized fixture reset (direct NT)")
     p.add_argument("--sync-reset", action="store_true", help="confirm disabled warm-reset yaw before enabling")
     p.add_argument("--motion", choices=CASES)
     p.add_argument("--continuity", action="store_true", help="enable bounded short-finish recovery in local Java simulation")
@@ -120,6 +122,10 @@ def main():
     env["FRC_SIM_DECISIONS"] = "off" if a.no_decision_log else str(a.out.resolve() / "decisions")
     (a.out / "command.json").write_text(json.dumps(sys.argv))
     env["FRC_SIM_SESSION"] = uuid.uuid4().hex
+    if a.fresh_perception and (a.motion or a.nt != "direct" or not a.sync_reset
+                               or env.get("FRC_SIM_ACTOR_GO") != "1"):
+        p.error("--fresh-perception requires direct sensor mode, --sync-reset and FRC_SIM_ACTOR_GO=1")
+    env["FRC_SIM_FRESH"] = str(int(a.fresh_perception))
     # Older revisions write to their own default directory. Copy only the
     # new log whose monotonic interval overlaps this trial.
     default_logs = jetson / "logs/decisions"
@@ -177,12 +183,17 @@ def main():
             scenario.append("--bridge-stall")
         program = ([a.perception_python, str(ROOT/"scripts/sim/motion_fixture.py"), a.motion]
                    if a.motion else [a.perception_python, "run.py", "--sim-camera", "--nt", a.nt, *common])
-        children.append(start("perception", program))
+        pending = a.fresh_perception
+        if not pending:
+            children.append(start("perception", program))
         trial = start("smoke", [a.bridge_python, str(ROOT / "scripts/sim/closed_loop_smoke.py"),
                                 "--out", str(a.out.resolve() / "trial.json"), *scenario])
         samples = cleanup.enter_context((a.out / "resources.jsonl").open("w"))
         deadline = time.monotonic() + 240
         while trial.poll() is None:
+            if pending and (a.out / ("ready-" + env["FRC_SIM_SESSION"])).exists():
+                children.append(start("perception", program))
+                pending = False
             if a.stall_bridge and (a.out / "drop.request").exists():
                 bridge = children[1]
                 bridge.send_signal(signal.SIGSTOP)
@@ -196,15 +207,16 @@ def main():
                 stop(children.pop(1))
                 a.kill_bridge = False
             # Linux process accounting for the perception interpreter, including its threads.
-            proc = Path("/proc") / str(children[-1].pid)
-            try:
-                stat = (proc / "stat").read_text().split()
-                rss = int((proc / "statm").read_text().split()[1])
-                samples.write(json.dumps(dict(t=time.monotonic(),worker=worker_usage(),
-                    cpu_s=(int(stat[13])+int(stat[14])) / os.sysconf("SC_CLK_TCK"),
-                    rss_bytes=rss * os.sysconf("SC_PAGE_SIZE"))) + "\n")
-            except FileNotFoundError:
-                pass
+            if not pending:
+                proc = Path("/proc") / str(children[-1].pid)
+                try:
+                    stat = (proc / "stat").read_text().split()
+                    rss = int((proc / "statm").read_text().split()[1])
+                    samples.write(json.dumps(dict(t=time.monotonic(),worker=worker_usage(),
+                        cpu_s=(int(stat[13])+int(stat[14])) / os.sysconf("SC_CLK_TCK"),
+                        rss_bytes=rss * os.sysconf("SC_PAGE_SIZE"))) + "\n")
+                except FileNotFoundError:
+                    pass
             if any(child.poll() is not None for child in children):
                 raise RuntimeError("simulation process exited during trial")
             if time.monotonic() > deadline:

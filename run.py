@@ -683,6 +683,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         # Synthetic robots are solid bodies this tall; the sim detector labels
         # them whenever their bumper band is in frame.
         cfg.visibility.obstacle_height_m = cfg.sim_camera.bumper_top_m
+        if os.environ.get("FRC_SIM_SPLIT_YAW"):
+            from frc_perception.config import split_sim_cameras
+            if len(cfg.cameras) != 1 or os.environ.get("FRC_SIM_REAR") == "1":
+                raise ValueError("split layout requires one simulated front source")
+            cfg.cameras = split_sim_cameras(cfg.cameras[0], float(os.environ["FRC_SIM_SPLIT_YAW"]))
         if os.environ.get("FRC_SIM_REAR") == "1":
             from frc_perception.config import mirrored_rear_camera
             fov = os.environ.get("FRC_SIM_REAR_HFOV")

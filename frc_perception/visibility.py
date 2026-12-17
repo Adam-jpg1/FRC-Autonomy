@@ -52,6 +52,7 @@ class CameraCone:
     min_range_m: float = 0.0
     max_range_m: float = 5.0
     name: str = ""
+    capture_time: Optional[float] = None
 
 
 @dataclass
@@ -142,7 +143,8 @@ class VisibilityMap:
                 # Cells behind the robot's near edge in its angular shadow.
                 mask &= ~((np.abs(rel) <= half) & (rng > od - r))
             seen |= mask
-        self.last_seen[seen] = now
+            stamp = now if cam.capture_time is None else cam.capture_time
+            np.maximum(self.last_seen, stamp, out=self.last_seen, where=mask)
         self._updates = getattr(self, "_updates", 0) + 1
         return seen
 

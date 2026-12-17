@@ -749,8 +749,9 @@ class PerceptionApp:
                 **visible_field_fields(observation, pose),
             ))
         self.world.update(field_observations, now)
-        pose = pose_estimate.pose
-        views = []
+        from .visibility import camera_cones
+        cones = []
+        occluded = getattr(self.navigator, "line_of_sight_blocked", None)
         for cam in self.cfg.cameras:
             if not cam.enabled or not getattr(cam, "use_for_objects", True):
                 continue
@@ -758,24 +759,32 @@ class PerceptionApp:
                 continue
             if cam.yaw_deg is None:
                 continue  # unmeasured mount: we do not know where it looks
+            # Negative evidence belongs to the same exposure as detections.
+            stamp = getattr(self, "_view_times", {}).get(cam.name)
+            if self.synthetic_observations:
+                stamp, pose = now, pose_estimate.pose
+            elif stamp is None or not math.isfinite(stamp) or stamp > now:
+                continue
+            else:
+                pose, _ = self.estimator.pose_at(stamp)
+                if pose is None:
+                    continue
+            if self.visibility is not None:
+                for cone in camera_cones([cam], pose, self.cfg.world_model.view_clear_range_m,
+                                         None, self.cfg.visibility.obstacle_height_m):
+                    cone.capture_time = stamp
+                    cones.append(cone)
             if self.cfg.navigation.collection.refine and hasattr(self.navigator, "search_seen"):
-                stamp = getattr(self, "_view_times", {}).get(cam.name)
-                if stamp is not None:
-                    exposure, _ = self.estimator.pose_at(stamp)
-                    if exposure is not None:
-                        from .swerve import observe_regions
-                        observe_regions(self.navigator, cam, exposure, stamp)
+                from .swerve import observe_regions
+                observe_regions(self.navigator, cam, pose, stamp)
             yaw = math.radians(cam.yaw_deg)
             cx = pose.x + cam.mount_x_m * math.cos(pose.theta) - cam.mount_y_m * math.sin(pose.theta)
             cy = pose.y + cam.mount_x_m * math.sin(pose.theta) + cam.mount_y_m * math.cos(pose.theta)
-            views.append((cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg)))
-        occluded = getattr(self.navigator, "line_of_sight_blocked", None)
-        self.cleared_seen_empty += len(self.world.clear_seen_empty(views, now, occluded))
+            view = (cx, cy, pose.theta + yaw, math.radians(cam.horizontal_fov_deg))
+            # Project the other robot at this exposure too. A delayed empty
+            # frame cannot disprove a track established by a newer observation.
+            self.cleared_seen_empty += len(self.world.clear_seen_empty([view], stamp, occluded))
         if self.visibility is not None:
-            from .visibility import camera_cones
-            active = None if self.synthetic_observations else set(getattr(self, "_viewed_cameras", set()))
-            cones = camera_cones(self.cfg.cameras, pose, self.cfg.world_model.view_clear_range_m, active,
-                                 self.cfg.visibility.obstacle_height_m)
             occluders = [(t.x, t.y, t.radius_m or robot_obstacle_radius(self.cfg))
                          for t in self.world.collision_robots(now)]
             self.visibility.observe(cones, now, occluders)
