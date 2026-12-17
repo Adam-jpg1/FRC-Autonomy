@@ -40,6 +40,7 @@ newest snapshot for the display and publishes from its own thread.
 from __future__ import annotations
 
 import glob
+import gzip
 import hashlib
 import json
 import logging
@@ -320,7 +321,8 @@ def read_log(paths: Iterable[str]) -> Iterator[Dict[str, Any]]:
     A truncated last line (power loss mid-write) is skipped, not fatal.
     """
     for path in paths:
-        with open(path, "r", encoding="utf-8") as handle:
+        opener = gzip.open if str(path).endswith(".gz") else open
+        with opener(path, "rt", encoding="utf-8") as handle:
             for line in handle:
                 line = line.strip()
                 if not line:
@@ -334,7 +336,10 @@ def read_log(paths: Iterable[str]) -> Iterator[Dict[str, Any]]:
 def load_run(path_or_dir: str) -> Dict[str, Any]:
     """{header, snapshots} for a log file, or the newest run in a directory."""
     if os.path.isdir(path_or_dir):
-        files = sorted(glob.glob(os.path.join(path_or_dir, "decisions-*.jsonl")), key=os.path.getmtime)
+        pattern = os.path.join(path_or_dir, "decisions-*.jsonl")
+        files = glob.glob(pattern)
+        files.extend(p for p in glob.glob(pattern + ".gz") if not os.path.exists(p[:-3]))
+        files.sort(key=os.path.getmtime)
         if not files:
             raise FileNotFoundError(f"no decision logs in {path_or_dir}")
         run = os.path.basename(files[-1]).split("-")

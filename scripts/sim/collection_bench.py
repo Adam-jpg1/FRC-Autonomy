@@ -37,10 +37,12 @@ import random
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import benchmark_storage as storage
 from benchmark import CASES, RUN  # noqa: E402
 
 POLICIES = {
@@ -135,7 +137,13 @@ def parse(argv=None):
     p.add_argument("--extra", nargs="*", default=[])
     p.add_argument("--retry", action="store_true", help="re-run failed and unqualified trials")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--keep-replays", type=int, default=1,
+                   help="full renderings per case/policy/variant/outcome, at least one")
+    p.add_argument("--reserve-mib", type=int, default=512)
+    p.add_argument("--log-mib", type=int, default=32, help="per-process launcher log budget")
     a = p.parse_args(argv)
+    if min(a.keep_replays, a.reserve_mib, a.log_mib) < 1:
+        p.error("storage settings must be positive")
     a.cases = list(dict.fromkeys((a.cases or []) + (SUITES[a.suite] if a.suite else [])))
     a.seeds = list(dict.fromkeys((a.seeds or []) + (SEEDS[a.seed_set] if a.seed_set else [])))
     if not a.cases or not a.seeds:
@@ -180,14 +188,25 @@ def main(argv=None) -> int:
     from execution_report import read, report
     from collection_metrics import trial_metrics
 
-    with (a.out / "results.jsonl").open("a", buffering=1) as log:
+    history = a.out / "results.jsonl"
+    stats = {}
+    if history.exists():
+        with history.open() as stream:
+            for line in stream:
+                storage.record(stats, json.loads(line))
+    with history.open("a", buffering=1) as log:
         for t in queue:
+            storage.check_space(a.out, a.reserve_mib)
+            storage.check_space(a.team, a.reserve_mib)
             label = t["variant"].partition(":")[0]
             spec = t["variant"].partition(":")[2]
             out = a.out / t["key"].replace("/", "__")
             if out.exists():  # a previous attempt: keep it, start a fresh folder
                 out = out.with_name(out.name + f"__{int(time.time())}")
             env = dict(os.environ, **dict(kv.split("=", 1) for kv in spec.split(",") if kv))
+            token = uuid.uuid4().hex
+            env.update(FRC_BENCH_OWNER=token, FRC_BENCH_RESERVE=str(a.reserve_mib),
+                       FRC_BENCH_LOG=str(a.log_mib))
             cmd = command(a, t, out)
             status = subprocess.run(cmd, check=False, env=env).returncode
             row = dict(key=t["key"], case=t["case"], policy=t["policy"], variant=label, seed=t["seed"],
@@ -202,8 +221,18 @@ def main(argv=None) -> int:
             t["status"] = ("completed" if status == 0 and qualified else
                            "unqualified" if status == 0 else "failed")
             t["error"] = row.get("error") or (row.get("metrics") or {}).get("error")
+            group = storage.record(stats, row)
+            row["representative"] = group["representatives"] < a.keep_replays
+            if row["representative"]:
+                group["representatives"] += 1
             log.write(json.dumps(row, allow_nan=False, default=str) + "\n")
+            os.fsync(log.fileno())
             counts = save_manifest(mpath, trials, meta)
+            tmp = a.out / "aggregate.json.tmp"
+            tmp.write_text(json.dumps(stats, indent=2))
+            tmp.replace(a.out / "aggregate.json")
+            if (out / ".benchmark-owner").exists():
+                storage.compact(out, token, row["representative"])
             print(f"{t['key']}: {t['status']} {counts}", flush=True)
     return 0
 

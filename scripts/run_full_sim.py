@@ -29,6 +29,7 @@ def stop(process):
 
 def main():
     from sim.fixtures import FUEL
+    from sim.benchmark_storage import check_space
     from sim.worker_usage import sample as worker_usage
     from sim.motion_fixture import CASES
     p = argparse.ArgumentParser()
@@ -76,6 +77,11 @@ def main():
         if probe.returncode:
             p.error("direct mode needs pyntcore in --perception-python before starting Java")
     a.out.mkdir(parents=True, exist_ok=False)
+    owner = os.environ.get("FRC_BENCH_OWNER")
+    if owner:
+        (a.out / ".benchmark-owner").write_text(owner)
+        reserve = int(os.environ["FRC_BENCH_RESERVE"])
+        log_limit = int(os.environ["FRC_BENCH_LOG"])
     team = a.team_repo.resolve()
     source_map = team / "src/main/deploy/pathplanner/navgrid.json"
     jetson = a.jetson_repo.resolve()
@@ -191,6 +197,8 @@ def main():
         samples = cleanup.enter_context((a.out / "resources.jsonl").open("w"))
         deadline = time.monotonic() + 240
         while trial.poll() is None:
+            if owner:
+                check_space(a.out, reserve, log_limit)
             if pending and (a.out / ("ready-" + env["FRC_SIM_SESSION"])).exists():
                 children.append(start("perception", program))
                 pending = False

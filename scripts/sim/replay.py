@@ -81,7 +81,7 @@ def annotate(path):
     logs = path.parent / "decisions"
     if not rows:
         raise ValueError("No physics samples")
-    if start is not None and list(logs.glob("decisions-*.jsonl")):
+    if start is not None and (any(logs.glob("decisions-*.jsonl")) or any(logs.glob("decisions-*.jsonl.gz"))):
         run = load_run(str(logs))
         run["snapshots"] = [s for s in run["snapshots"] if 0 <= s["t"]-start <= rows[-1]["t"]]
         if not run["snapshots"]:
