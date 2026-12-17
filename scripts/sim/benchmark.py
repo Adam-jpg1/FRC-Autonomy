@@ -49,6 +49,26 @@ CASES.update(
             "--blocked",
             *actors([dict(role="opponent", behavior="parked", start=[7.3, 3.8, 0])]),
         ],
+        # Phase 3 visibility scenarios (scripted actors; the planner only
+        # sees what the simulated camera detects).
+        # Starts facing away from the fuel; a robot crosses the blind side.
+        "blind_cross": ["line", "--start", "6", "3.8", "3.14159", *actors([dict(
+            role="opponent", behavior="loop", start=[7.2, 6.5, 0], waypoints=[[7.2, 6.5], [7.2, 1.0]],
+            speed=1.5)])],
+        # Facing +y with a parked robot on the fuel side: lateral travel past it.
+        "strafe_parked": ["line", "--start", "6", "3.0", "1.5708", *actors([dict(
+            role="opponent", behavior="parked", start=[7.0, 4.4, 0])])],
+        # A robot starts behind us, outside the camera's view, and chases fuel.
+        "behind_entry": ["line", *actors([dict(role="opponent", behavior="chaser",
+                                               start=[3.8, 3.8, 0], speed=2.0)])],
+        # Two robots crossing the fuel line in opposite directions.
+        "multi_cross": ["line", *actors([CROSS, dict(
+            role="opponent", behavior="loop", start=[8.6, 7, 3.14159], waypoints=[[8.6, 7], [8.6, 1]])])],
+        # Fuel beyond a 1.7 m gap between two parked robots (0.84 m rover).
+        "narrow": ["line", *actors([dict(role="opponent", behavior="parked", start=[7.0, 2.95, 0]),
+                                    dict(role="opponent", behavior="parked", start=[7.0, 4.65, 0])])],
+        # Repeated collection in a crowded dense pile.
+        "crowd_dense": ["dense", *actors(CROWD)],
         "red": ["standard", "--station", "Red1", "--start", "10.54", "4.27", "3.14159"],
         "reset": ["line", "--reset-moving"],
         "override": ["single", "--manual"],
