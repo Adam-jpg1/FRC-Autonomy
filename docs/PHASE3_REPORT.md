@@ -323,3 +323,96 @@ robots) and `crowd_dense` (dense fuel in a crowd), in
 New layers: raw detections (`observations`: each detection, its camera and
 frame, capture age and residual to the predicted track) and contact
 incidents as replay events, labelled as evaluation truth.
+
+## 6. Keep moving: never stand still when a safe, productive move exists
+
+Requirement (team): a match is fast-paced; the rover should keep moving,
+evade and look for work, not wait. The parked test's old pass criterion
+(moved < 0.2 m, picked nothing up) rewarded standing still. It stays
+visible in the tables, but the target is now: no contact, never closer to
+the parked robot than at the start, and useful work.
+
+### 6.1 Why the rover stood still (simulation, old default)
+
+| Test | Stationary (median) | Mean speed | Main stationary reasons |
+|---|---|---|---|
+| Parked | 100% | 0.01 m/s | holding heading near the robot, no route |
+| Cross | 24.5% | 0.83 m/s | crossing hold |
+| Crowd | 82% | 0.09 m/s | "making room" while Java was IDLE, holding heading |
+
+Measured with `scripts/sim/motion_activity.py` (MapleSim truth pose,
+evaluation only: a 0.1 s window is stationary when the chassis moved
+under 2 cm). Root causes found and fixed:
+
+1. **Routeless moves were never published** (`1e938ca`). An escape or
+   reposition chosen without an A* route produced no goal, so the goal was
+   invalid and the motion reference carried zero. Java never moved.
+2. **Escapes into navgrid-blocked cells** (`da3fa6a`, `87d9a6f`). The goal
+   publisher refused them, so again nothing reached Java.
+3. **Crossing holds just waited** (`5c5905c`). A hold, or a yield capped
+   to zero, now hands over to the keep-moving layer.
+4. **The first keep-moving sampler chose bad moves** (found in the
+   `keep4/cross_keep` replays). It accepted any direction no worse than
+   holding, including straight at a robot crossing 1 m ahead, and asked
+   for 2.8 m/s; only the roboRIO veto stopped it, so the rover crept at
+   about 0.09 m/s. Replaced by the tactical planner below.
+
+### 6.2 Tactical planner (`frc_perception/tactical.py`, `b24c61e`, `45053e0`)
+
+A short-horizon, time-aware local planner used whenever the route
+planner would otherwise stand still (no route, nothing known, crossing
+hold or zero-speed yield, searching in place), and whenever the route
+heads into unobserved space and the observed-space cap would make the
+follower crawl.
+
+- **Candidates:** 24 directions x 4 speeds plus stopping, field frame,
+  each capped by the observed-space speed cap for its direction. Each is
+  rolled out from the current velocity at the acceleration limit.
+- **Hard safety, mirroring `RobotTracks.blocked` on the roboRIO:** follow
+  the command for the reaction time (0.2 s), then brake at 2.0 m/s². That
+  path must keep our footprint clear of every robot's predicted
+  footprint at the same instants. Each robot gets its radius, the
+  prediction growth (0.5·0.3·t² plus 0.10 m/s·t for moving robots) and
+  the configured margin: `safety_margin_m` for parked robots,
+  `crossing_margin_m` for moving ones (the veto's 0.10 m is the floor,
+  never the target). Structures, field walls and the team navgrid are
+  checked the same way. When we already start inside a margin, a command
+  is allowed only if it never leaves less room than stopping would at
+  the same instant, so backing or sliding away is possible and driving
+  deeper never is.
+- **Score over 1.2 s of cruising:**
+  - Progress on a cost-to-go map to the selected target. It is solved on
+    0.2 m cells with nearby robots blocked in (their predicted positions
+    over the next second), so going around a robot counts as progress. It
+    falls back to the static map plus a depth penalty when we start
+    inside a robot's disc.
+  - Smaller terms: progress toward the other wanted targets, comfort room
+    from robots (0.45 m) and structures, and a penalty for changing the
+    previous choice (no dithering).
+- **Holds only** when no sampled motion is safe ("no safe move: ...") or
+  none beats holding. The reason is recorded in the decision snapshot
+  (`navigation.keep_moving`: options, safety verdicts, scores, chosen
+  direction and speed).
+- **Cost:** about 6 ms per cycle with five robots on the development
+  desktop (Python, numpy). Not measured on the Jetson.
+
+Unit tests (`tests/test_tactical.py`, `tests/test_keep_moving.py`)
+cover:
+- an open field: full speed at the target;
+- starting inside a parked robot's margin: backs or slides out, then
+  goes around it to the fuel;
+- a robot crossing ahead: never driven into, and the rover gets going
+  once it has passed;
+- a head-on robot: evaded sideways instead of waiting;
+- a wall between us and the target: goes around;
+- boxed in: holds and says why;
+- an unobserved direction: angles through observed space at speed instead
+  of crawling blind.
+
+It is opt-in (`navigation.keep_moving`, `FRC_SIM_KEEP=1` in the sim)
+until the closed-loop benchmark confirms it. Results are in 6.3.
+
+### 6.3 Closed-loop results
+
+Pending: `tac2/{parked,cross,crowd}` at `45053e0`, 10 seeds each, against
+`keep5` (`87d9a6f`) and `corr` baselines.

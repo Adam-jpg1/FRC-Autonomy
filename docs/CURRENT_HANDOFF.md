@@ -127,6 +127,23 @@ python scripts/sim/crowd_summary.py A=<dirA> B=<dirB>
 python scripts/sim/veto_classify.py <dir>/live-*/motion-*/
 ```
 
+## Keep moving (team requirement: never stand still when a safe, productive move exists)
+
+See PHASE3_REPORT section 6.
+- 1e938ca: escape and reposition moves made without a route are now
+  published. They used to produce no goal, so Java got zero motion.
+- da3fa6a, 87d9a6f: escapes respect the team navgrid.
+- 5c5905c: crossing holds, and yields capped to zero, hand over to keep-moving.
+- b24c61e, 45053e0: tactical time-aware local planner
+  (`frc_perception/tactical.py`). It samples 24 directions x 4 speeds,
+  uses the same react-then-brake safety model as the roboRIO veto with the
+  configured margins, and scores by cost-to-go with nearby robots blocked.
+  It picks directions by observed space and takes over routes that the
+  visibility cap would make crawl.
+- Opt-in: `navigation.keep_moving` (`FRC_SIM_KEEP=1`). Benches
+  `tac2/{parked,cross,crowd}` at 45053e0 run against `keep5` (87d9a6f).
+  Promote only if contacts and contact time do not rise.
+
 ## Next
 
 1. Remaining parked failures (seeds 3 and 8 at 3854590): an unclipped
