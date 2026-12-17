@@ -133,6 +133,13 @@ def annotate(path):
         reason = s["navigation"].get("replan_reason")
         if reason and reason != "no_plan":
             events.append(dict(t=t, kind="replan", label=str(reason)))
+    # Contact incidents from simulation truth: EVALUATION ONLY (hindsight).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from contact_metrics import contact_incidents
+    for inc in contact_incidents(rows):
+        events.append(dict(t=inc["t_start"], kind="contact",
+                           label=(f"contact ({inc['class'].replace('_', ' ')}, {inc['initiator']}) "
+                                  f"{inc['duration_s']:.1f} s, {inc['severity']} · truth, evaluation only")))
     run["header"]["execution"] = execution_of(path.parent)
     _attach_fixture_reference(path.parent, run, rows)
     events.sort(key=lambda e:e["t"])

@@ -127,6 +127,7 @@
       <label><input type="checkbox" data-layer="scores"> Score terms</label>
       <label><input type="checkbox" data-layer="inflation"> Planner inflation &amp; predictions</label>
       <label><input type="checkbox" data-layer="uncertainty"> Robot prediction uncertainty (now, +0.5 s, +1 s; sent to roboRIO)</label>
+      <label><input type="checkbox" data-layer="observations"> Raw detections as projected (dashed: residual to the compared track)</label>
       <label><input type="checkbox" data-layer="coverage"> Camera coverage outline</label>
       <label><input type="checkbox" data-layer="why"> Why are we still stopped? (overlay)</label>
       <label><input type="checkbox" data-layer="poses"> Pose outlines: corrected · odometry-only · SIM truth</label>
@@ -177,7 +178,7 @@ const deg = r => r * 180 / Math.PI;
 const S = {
   header: null, snaps: [], keys: new Set(), index: 0, playing: false, live: false, follow: true,
   view: "drive", zoom: 1, drawer: false, speed: 1, dropped: 0, connected: false, pin: null, embed: false, ended: null,
-  layers: { swerve:false, ages:false, clocks:false, future:false, alignment:false, areas:false, intake:false, trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false, poses: false },
+  layers: { swerve:false, ages:false, clocks:false, future:false, alignment:false, areas:false, intake:false, trail: true, unseen: true, labels: true, rejected: false, scores: false, inflation: false, coverage: false, truth: false, why: false, poses: false, uncertainty: false, observations: false },
 };
 window.__inspector = { S };
 
@@ -848,8 +849,9 @@ function render(canvasOnly=false) {
   drawRoute(P, s);
   physicsRoutes(P,s,i);
   if (S.layers.inflation || motionOf(s).stop_reason === "no_route") drawInflation(P, s);
-  if (S.layers.uncertainty) drawUncertainty(P, s, labels);
   const labels = [];
+  if (S.layers.uncertainty) drawUncertainty(P, s, labels);
+  if (S.layers.observations) drawObservations(P, s, labels);
   drawCollection(P,s,pose,labels);
   drawCrossing(P, s, labels);
   if (S.layers.rejected || S.layers.scores) drawCandidates(P, s, labels);
@@ -1045,6 +1047,23 @@ function drawUncertainty(P, s, labels) {
     });
     const sc = P.pt(t.x, t.y);
     if (sc && t.held) labels.push({ x: sc.x, y: sc.y - 18, text: `#${t.id} held (unseen ${t.age_s.toFixed(1)} s)`, color: "#7a5a00", force: true, prio: 2 });
+  }
+}
+function drawObservations(P, s, labels) {
+  // Raw per-detection records (decision snapshot "observations"): where each
+  // detection was projected, with a line to the track it was compared with.
+  for (const o of s.observations || []) {
+    if (!o.field_xy) continue;
+    const sc = P.pt(o.field_xy[0], o.field_xy[1]); if (!sc) continue;
+    const fuel = o.class === "fuel";
+    ctx.strokeStyle = fuel ? "#b07a00" : "#7a3db8"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(sc.x - 5, sc.y); ctx.lineTo(sc.x + 5, sc.y); ctx.moveTo(sc.x, sc.y - 5); ctx.lineTo(sc.x, sc.y + 5); ctx.stroke();
+    const pt = o.prior_track;
+    if (pt && pt.predicted_xy) {
+      const pp = P.pt(pt.predicted_xy[0], pt.predicted_xy[1]);
+      if (pp) { ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(sc.x, sc.y); ctx.lineTo(pp.x, pp.y); ctx.stroke(); ctx.setLineDash([]); }
+    }
+    if (!fuel) labels.push({ x: sc.x, y: sc.y + 14, text: `det ${o.camera}#${o.seq} ${Math.round((o.age_s || 0) * 1000)} ms${pt ? ` · residual ${Number(pt.residual_m).toFixed(2)} m` : " · new"}${o.partial ? " · clipped" : ""}`, color: "#5b2d8a", force: false, prio: 3 });
   }
 }
 function drawCandidates(P, s, labels) {
