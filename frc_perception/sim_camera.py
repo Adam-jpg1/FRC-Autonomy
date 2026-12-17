@@ -132,6 +132,16 @@ def truth_from_row(row: dict, now: float) -> Optional[SimTruth]:
         return None
 
 
+def eval_render_pose(frame) -> Optional[Tuple[float, float, float]]:
+    """SIMULATION, EVALUATION ONLY: the true pose a synthetic frame was
+    rendered from, or None for any other frame.  Only diagnostic logging
+    calls this; no decision code may use it."""
+    image = getattr(frame, "image", None)
+    if not isinstance(image, SimImage):
+        return None
+    return tuple(float(v) for v in image.truth.pose)  # type: ignore[return-value]
+
+
 class SimImage:
     """Stands in for the image array: shape for the scheduler, scene for the detector."""
 
@@ -462,4 +472,4 @@ class SimDetector:
 
 
 __all__ = ["SimDetector", "SimFrameSource", "SimImage", "SimTruth", "detections_for",
-           "truth_from_row", "truth_from_topics", "truth_to_row"]
+           "truth_from_row", "truth_from_topics", "truth_to_row", "eval_render_pose"]

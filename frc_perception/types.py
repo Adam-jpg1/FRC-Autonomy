@@ -331,6 +331,8 @@ class RobotObservation:
     extent_radius_m: Optional[float] = None
     #: True when the box was clipped by the image edge.
     partial: bool = False
+    #: Source detection box (x1, y1, x2, y2) in pixels, for diagnostics.
+    box: Optional[Tuple[float, float, float, float]] = None
 
 
 @dataclass

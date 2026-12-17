@@ -176,6 +176,10 @@ class PerceptionApp:
         self.recorder: Optional[DecisionRecorder] = None
         self.viz: Optional[LatestOnlyPublisher] = None
         self.last_snapshot: Dict[str, Any] = {}
+        #: Per-observation diagnostics of the latest world update.
+        self.observation_records: List[Dict[str, Any]] = []
+        #: SIMULATION, EVALUATION ONLY: (camera, seq) -> true render pose.
+        self._sim_render_poses: "OrderedDict[Tuple[str, int], Tuple[float, float, float]]" = OrderedDict()
         self.trail: deque = deque(maxlen=400)
         #: The last pose the estimator called VALID: (x, y, theta, t, source).
         #: An invalid cycle's record shows THIS (with its age), never a
@@ -347,6 +351,15 @@ class PerceptionApp:
         self.stats.frame_counter += 1
 
         frames = self._stage("capture", lambda: self.cameras.fresh_frames(moment), {}) or {}
+        if self.cfg.logging.observation_records_max > 0:
+            from .sim_camera import eval_render_pose
+            for name, frame in frames.items():
+                render = eval_render_pose(frame)
+                if render is not None:
+                    # Evaluation-only bookkeeping for observation records.
+                    self._sim_render_poses[(name, frame.seq)] = render
+                    while len(self._sim_render_poses) > 64:
+                        self._sim_render_poses.popitem(last=False)
         self._log_camera_health()
 
         self._stage("nt_poll", self._poll_connection)
@@ -616,6 +629,7 @@ class PerceptionApp:
                 quality=estimate.quality,
                 frame_sequence=detection.frame_sequence,
                 alliance_hint=hint,
+                box=tuple(float(v) for v in detection.bbox),
             )
             fields.update(footprint_fields(footprint))
             results.append(RobotObservation(**fields))
@@ -641,7 +655,49 @@ class PerceptionApp:
             "-- no new detections; tracks will age out",
         )
 
+    def _observation_record(self, observation, pose, why, field_xy, now):
+        """Diagnostic record of one observation (decision snapshot ``observations``)."""
+        def r(v):
+            return None if v is None else round(float(v), 4)
+        rec = {
+            "camera": observation.camera_id, "seq": observation.frame_sequence,
+            "timestamp": observation.timestamp, "age_s": r(now - observation.timestamp),
+            "class": observation.class_name, "confidence": r(observation.confidence),
+            "box": None if getattr(observation, "box", None) is None
+            else [r(v) for v in observation.box],
+            "partial": bool(getattr(observation, "partial", False)),
+            "range_m": r(observation.range_m),
+            "robot_xy": [r(observation.x_robot_m), r(observation.y_robot_m)],
+            "visible_robot_xy": None if getattr(observation, "visible_x_robot_m", None) is None
+            else [r(observation.visible_x_robot_m), r(observation.visible_y_robot_m)],
+            "projection_pose": None if pose is None else [pose.x, pose.y, pose.theta],
+            "drop_reason": why,
+            "field_xy": None if field_xy is None else [r(field_xy[0]), r(field_xy[1])],
+            "prior_track": None,
+        }
+        if field_xy is not None:
+            robot = observation.class_name != CLASS_FUEL
+            best = None
+            for track in self.world.all_tracks:
+                if (track.kind == "robot") != robot:
+                    continue
+                px, py = track.predict(observation.timestamp, self.cfg.world_model.max_prediction_horizon_s)
+                d = math.hypot(px - field_xy[0], py - field_xy[1])
+                if best is None or d < best[0]:
+                    best = (d, track, px, py)
+            if best is not None:
+                d, track, px, py = best
+                rec["prior_track"] = {"id": track.track_id, "residual_m": r(d),
+                                      "predicted_xy": [r(px), r(py)]}
+        render = self._sim_render_poses.get((observation.camera_id, observation.frame_sequence))
+        if render is not None:
+            # SIMULATION, EVALUATION ONLY: the true pose the synthetic image
+            # was rendered from.  Logged for analysis; never read back.
+            rec["sim_eval_render_pose"] = list(render)
+        return rec
+
     def _update_world(self, observations, pose_estimate, now: float) -> None:
+        self.observation_records = []
         if getattr(pose_estimate, "recovery_state", "tracking") == "recovering":
             # The pose is in question, not lost: keep the tracks (they age and
             # expire as usual) but add nothing projected with a doubtful pose.
@@ -655,10 +711,16 @@ class PerceptionApp:
                 self.visibility.clear()
             return
         field_observations = []
+        record_max = max(0, int(getattr(self.cfg.logging, "observation_records_max", 0)))
         for observation in observations:
             # Project with the pose AT EXPOSURE, not this cycle's pose: a
             # stationary object seen while turning stays stationary.
             pose, why = self.estimator.pose_at(observation.timestamp)
+            if len(self.observation_records) < record_max:
+                fxy = None if pose is None else robot_to_field(
+                    observation.x_robot_m, observation.y_robot_m, pose.x, pose.y, pose.theta)
+                self.observation_records.append(
+                    self._observation_record(observation, pose, why, fxy, now))
             if pose is None:
                 self.projection_drops[why] = self.projection_drops.get(why, 0) + 1
                 self._rate_limiter.log(
@@ -1269,6 +1331,7 @@ class PerceptionApp:
             "schema": DECISION_SCHEMA, "run_id": self.run_id, "cycle": self.stats.frame_counter,
             "t": now,
             "frames": frame_records,
+            "observations": list(self.observation_records),
             "pose": self._pose_record(pose_estimate, now),
             "tracks": tracks,
             "navigation": navigation,

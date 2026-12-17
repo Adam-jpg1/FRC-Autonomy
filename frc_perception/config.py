@@ -1340,6 +1340,10 @@ class LoggingConfig:
     decision_log_max_files: int = 10
     #: Publish the decision snapshot / viz keys every Nth cycle (0 == off).
     viz_publish_every_n: int = 3
+    #: Per-observation diagnostic records in each decision snapshot (box,
+    #: exposure time, pose used for projection, residual to the prior
+    #: track).  At most this many per cycle; 0 disables them.
+    observation_records_max: int = 32
 
 
 @dataclass
