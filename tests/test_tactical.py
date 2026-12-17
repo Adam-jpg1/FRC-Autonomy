@@ -132,3 +132,16 @@ def test_moving_at_speed_toward_wall_never_selects_a_command_that_cannot_stop():
     if not c.hold:
         assert c.option.safe
         assert c.vx < 2.5
+
+
+def test_unobserved_direction_is_traded_for_a_seen_one_at_speed():
+    # Straight ahead is unobserved (capped to 0.3 m/s); 30 deg off it is seen.
+    # Crawling blind is slower than angling through observed space.
+    p = planner()
+
+    def cap(direction):
+        return 0.3 if abs(math.atan2(math.sin(direction), math.cos(direction))) < math.radians(20) else 3.0
+
+    c = p.choose((3.0, 4.0, 0.0), (0.0, 0.0), [], [(9.0, 4.0, 1.0)], speed_cap=cap)
+    assert not c.hold
+    assert c.speed > 1.0 and c.option.deg not in (0, 360)

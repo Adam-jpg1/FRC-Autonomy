@@ -140,11 +140,13 @@ class VisibilityMap:
                 mask &= ~((np.abs(rel) <= half) & (rng > od - r))
             seen |= mask
         self.last_seen[seen] = now
+        self._updates = getattr(self, "_updates", 0) + 1
         return seen
 
     def clear(self) -> None:
         """Forget everything (pose reset / relocalisation)."""
         self.last_seen[:] = -np.inf
+        self._updates = getattr(self, "_updates", 0) + 1
 
     # -------------------------------------------------------------- query
 
@@ -166,6 +168,18 @@ class VisibilityMap:
         unobserved slivers (beside the camera cone, just ahead of our bumper)
         cannot hide a robot, so they do not limit speed.
         """
+        key = (x, y, heading, half_length_m, half_width_m, robot_half_side_m, now, window_m,
+               int(getattr(self, "_updates", 0)))
+        memo = getattr(self, "_mask_memo", None)
+        if memo is not None and memo[0] == key:
+            return memo[1]
+        out = self._possible_robot_mask_uncached(x, y, heading, half_length_m, half_width_m,
+                                                 robot_half_side_m, now, window_m)
+        self._mask_memo = (key, out)
+        return out
+
+    def _possible_robot_mask_uncached(self, x, y, heading, half_length_m, half_width_m,
+                                      robot_half_side_m, now, window_m):
         c = self.cfg.cell_m
         i0 = max(0, int((x - window_m) / c)); i1 = min(self.nx, int((x + window_m) / c) + 1)
         j0 = max(0, int((y - window_m) / c)); j1 = min(self.ny, int((y + window_m) / c) + 1)
@@ -200,7 +214,9 @@ class VisibilityMap:
         step = cfg.cell_m / 2
         possible, i0, j0 = self._possible_robot_mask(
             x, y, heading, half_length_m, half_body_width_m, robot_half_side_m, now,
-            cfg.horizon_m + front_m + robot_half_side_m * 2)
+            # Direction-independent window (covers every leading edge) so one
+            # mask serves every direction tried in the same cycle.
+            cfg.horizon_m + 1.5 * max(half_length_m, half_body_width_m, front_m) + robot_half_side_m * 2)
         ux, uy = math.cos(direction), math.sin(direction)
         px, py = -uy, ux
         lateral = np.linspace(-half_width_m, half_width_m, max(3, int(2 * half_width_m / step) + 1))

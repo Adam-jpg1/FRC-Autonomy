@@ -2093,6 +2093,13 @@ class PlanningNavigator:
         """Replace a planning stop with the most useful safe short move."""
         cfg = self.cfg
         ctx = getattr(self, "_hold_ctx", None)
+        if (cfg.keep_moving and ctx is not None and self.drive_profile == "holonomic"
+                and cfg.keep_moving_mode == "tactical" and self._visibility_throttled(ctx[0], motion)):
+            # The route runs into space we have not looked at: the follower
+            # would crawl.  Let the tactical layer compare that crawl with
+            # moving through observed space instead (it keeps the route's
+            # target as its goal; if nothing beats the crawl it keeps it).
+            return self._keep_moving_tactical(decision, motion, now, ctx[0], ctx[1], throttled=True)
         if (not cfg.keep_moving or ctx is None or self.drive_profile != "holonomic"
                 or (motion.stop_reason or "") not in self.KEEP_MOVING_ON
                 or math.hypot(motion.vx_mps, motion.vy_mps) > 0.05):
@@ -2276,7 +2283,28 @@ class PlanningNavigator:
         self._tactical_planner = tp
         return tp
 
-    def _keep_moving_tactical(self, decision, motion: DesiredMotion, now: float, pose, tracks) -> DesiredMotion:
+    #: Hand over to the tactical layer when the observed-space cap would cut
+    #: the follower below this fraction of its speed and below this speed.
+    THROTTLE_FRAC, THROTTLE_MPS = 0.5, 0.6
+
+    def _visibility_throttled(self, pose, motion: DesiredMotion) -> bool:
+        cap_fn = self.direction_speed_cap
+        if (cap_fn is None or motion.hard_stop or motion.translation_inhibited
+                or (motion.stop_reason or "") not in ("", None)):
+            return False
+        vx, vy = motion.vx_mps, motion.vy_mps
+        if math.hypot(vx, vy) < 0.01:
+            return False
+        if not motion.field_relative:
+            c, s_ = math.cos(pose.theta), math.sin(pose.theta)
+            vx, vy = c * vx - s_ * vy, s_ * vx + c * vy
+        # Compare with the speed the follower is heading for (it ramps up
+        # from rest at the acceleration limit), not this cycle's ramp value.
+        cap = cap_fn(math.atan2(vy, vx))
+        return cap < self.THROTTLE_FRAC * self.cfg.max_speed_mps and cap < self.THROTTLE_MPS
+
+    def _keep_moving_tactical(self, decision, motion: DesiredMotion, now: float, pose, tracks,
+                              throttled: bool = False) -> DesiredMotion:
         cfg = self.cfg
         tp = self._tactical()
         moving_ids = {r.track_id: r for r in moving_robots(cfg, tracks, now, ignore_age=True)
@@ -2293,6 +2321,9 @@ class PlanningNavigator:
             w = 0.3 if str(c.get("rejected", "")).endswith("goal_blocked") else 1.0
             targets.append((c["x"], c["y"], w, c.get("key")))
         targets.sort(key=lambda t: -t[2])
+        tgt = getattr(motion, "target", None)
+        if throttled and tgt is not None:
+            targets = [(float(tgt[0]), float(tgt[1]), 1.0, "route")] + targets
         if not any(t[2] >= 1.0 for t in targets):
             regions = []
             for i, (x, y) in enumerate(cfg.collection.search_regions or ()):
@@ -2307,7 +2338,8 @@ class PlanningNavigator:
                            [(t[0], t[1], t[2]) for t in targets], self.direction_speed_cap)
         decision["planning_ms"] = decision.get("planning_ms", 0.0) + (self.clock() - started) * 1000.0
         top = sorted((o for o in choice.options if o.safe), key=lambda o: -o.score)[:5]
-        rec = {"mode": "tactical", "was": motion.stop_reason, "targets": [t[3] for t in targets],
+        rec = {"mode": "tactical", "was": "visibility_throttled" if throttled else motion.stop_reason,
+               "targets": [t[3] for t in targets],
                "chosen": None if choice.hold else choice.option.deg,
                "speed_mps": round(choice.speed, 2), "why": choice.why,
                "hold_min_edge_m": None if not math.isfinite(choice.hold_min_edge_m) else round(choice.hold_min_edge_m, 3),
@@ -2322,13 +2354,23 @@ class PlanningNavigator:
         decision["keep_moving"] = rec
         if choice.hold:
             return motion
+        if throttled:
+            vx, vy = motion.vx_mps, motion.vy_mps
+            if not motion.field_relative:
+                c, s_ = math.cos(pose.theta), math.sin(pose.theta)
+                vx, vy = c * vx - s_ * vy, s_ * vx + c * vy
+            crawl = self.direction_speed_cap(math.atan2(vy, vx)) if self.direction_speed_cap else 0.0
+            if choice.speed <= crawl + 0.05:
+                rec["why"] = "throttled route kept: nothing through observed space is faster"
+                return motion
         ux, uy = choice.vx / max(choice.speed, 1e-9), choice.vy / max(choice.speed, 1e-9)
         omega = 0.0
         if self._robot_in_turning_reach(pose) is None:
             err = wrap_angle(math.atan2(uy, ux) - pose.theta)
             omega = max(-cfg.max_omega_radps * 0.8, min(cfg.max_omega_radps * 0.8, 3.0 * err))
         out = DesiredMotion(choice.vx, choice.vy, omega, field_relative=True)
-        out.reason = f"repositioning: {motion.stop_reason}: {choice.why} (was: {motion.reason})"
+        was = "route into unobserved space" if throttled else motion.stop_reason
+        out.reason = f"repositioning: {was}: {choice.why} (was: {motion.reason})"
         out.confidence, out.stop_reason, out.stamp = motion.confidence, "repositioning", now
         out.target, out.plan_id, out.drive_profile = motion.target, motion.plan_id, self.drive_profile
         self._last_cmd = (choice.vx, choice.vy, omega)

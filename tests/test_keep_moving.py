@@ -206,3 +206,24 @@ def test_making_room_escape_respects_the_team_navgrid():
         if o["feasible"]:
             ang = math.radians(float(o["name"].split()[1]))
             assert not bool(nb.blocked_at(5.96 + math.cos(ang), 3.8 + math.sin(ang))), o
+
+
+def test_route_into_unobserved_space_is_traded_for_observed_space():
+    # The follower heads straight at fuel through space the camera has not
+    # seen (capped to 0.3 m/s).  With the tactical layer the rover angles
+    # through observed space at speed instead of crawling.
+    n, cfg = nav(keep=True)
+    n.direction_speed_cap = lambda d: 0.3 if abs(math.atan2(math.sin(d), math.cos(d))) < math.radians(20) else 3.0
+    m = n.plan(est(3.0, 4.0, 0.0, 0.0), [fuel(10, 8.0, 4.0, 0.0)], [], 0.0)
+    rec = n.last_decision.get("keep_moving")
+    assert rec is not None and rec["was"] == "visibility_throttled", rec
+    d = math.degrees(math.atan2(m.vy_mps, m.vx_mps))
+    assert math.hypot(m.vx_mps, m.vy_mps) > 0.5 and abs(d) >= 20, (m.vx_mps, m.vy_mps, rec["why"])
+
+
+def test_route_through_observed_space_is_left_alone():
+    n, cfg = nav(keep=True)
+    n.direction_speed_cap = lambda d: 3.0
+    n.plan(est(3.0, 4.0, 0.0, 0.0), [fuel(10, 8.0, 4.0, 0.0)], [], 0.0)
+    rec = n.last_decision.get("keep_moving")
+    assert rec is None or rec.get("was") != "visibility_throttled"

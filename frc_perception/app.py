@@ -1034,6 +1034,7 @@ class PerceptionApp:
             report = acknowledge(self.nt.read_execution(), self._sent_goals, now)
             if report:
                 self.navigator.execution_update(report, now)
+        self.navigator.direction_speed_cap = self._direction_speed_cap(pose_estimate, now)
         motion = self.navigator.plan(pose_estimate, fuel, robots, now)
         if report:
             self.navigator.last_decision["execution"] = report
@@ -1044,6 +1045,27 @@ class PerceptionApp:
         so Java's bounded position correction cannot exceed it either."""
         v = self.last_visibility
         return min(max_speed, v["cap_mps"]) if v and v.get("limited") else max_speed
+
+    def _direction_speed_cap(self, pose_estimate, now: float):
+        """Observed-space speed cap per travel direction, for planners that
+        compare directions (the tactical keep-moving layer).  The same cap
+        _limit_by_visibility applies afterwards, so choosing with it means the
+        chosen motion is not throttled after the fact."""
+        vis = self.visibility
+        if vis is None or not pose_estimate.valid:
+            return None
+        pose = pose_estimate.pose
+        nav = self.cfg.navigation
+        half = nav.own_robot_radius_m / math.sqrt(2.0)
+        hl, hw = nav.own_half_length_m or half, nav.own_half_width_m or half
+        side = other_robot_half_side(self.cfg)
+        vmax = nav.max_speed_mps
+
+        def cap(direction: float) -> float:
+            return vis.speed_cap(pose.x, pose.y, vmax * math.cos(direction), vmax * math.sin(direction),
+                                 hl, hw, pose.theta, now, side).cap_mps
+
+        return cap
 
     def _limit_by_visibility(self, motion: DesiredMotion, pose_estimate, now: float) -> DesiredMotion:
         """Phase 2C: never translate faster than observed space allows stopping.
