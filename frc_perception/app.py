@@ -820,6 +820,9 @@ class PerceptionApp:
                     "why": f"team navgrid {nav.path or ''} ({nav.blocked_count} blocked cells)"}
         return self.motion_authorization()
 
+    #: Planner moves made without an active route (see ``_publish_goal``).
+    ROUTELESS_MOVES = ("making_room", "repositioning")
+
     def _publish_goal(self, pose_estimate, motion: DesiredMotion, now: float) -> None:
         """K10/K11: publish the goal the team's Autopilot may drive to."""
         cfg = self.cfg.jetson_outputs
@@ -841,8 +844,24 @@ class PerceptionApp:
         kind, heading, direction = "fuel_pocket", None, 0
         rotating = (motion.omega_radps != 0 and not motion.hard_stop
                     and not (motion.vx_mps or motion.vy_mps))
+        moving = bool(motion.vx_mps or motion.vy_mps) and not (motion.hard_stop or motion.translation_inhibited)
         if rotating:
             kind, direction = "search_turn", (1 if motion.omega_radps > 0 else -1)
+        elif moving and motion.stop_reason in self.ROUTELESS_MOVES:
+            # An escape or reposition move made without a route: publish a
+            # short goal along the commanded direction.  Without it the goal
+            # was invalid ('no target'), the motion reference was zeroed and
+            # Java stayed idle while the planner asked it to move.
+            pose = pose_estimate.pose
+            fvx, fvy = motion.vx_mps, motion.vy_mps
+            if not motion.field_relative:
+                c_, s_ = math.cos(pose.theta), math.sin(pose.theta)
+                fvx, fvy = c_ * fvx - s_ * fvy, s_ * fvx + c_ * fvy
+            speed = math.hypot(fvx, fvy)
+            lead = max(cfg.reposition_min_lead_m, speed * cfg.reposition_lead_s)
+            target = (pose.x + fvx / speed * lead, pose.y + fvy / speed * lead)
+            kind = "reposition"
+            heading = pose.theta + motion.omega_radps * cfg.reposition_lead_s
         elif active is not None:
             target = (active.target.x, active.target.y)
             kind = "sweep" if getattr(active.target, "sweep", None) else active.target.kind
@@ -886,6 +905,7 @@ class PerceptionApp:
         if os.environ.get("FRC_SIM_TRACE") == "1" and os.environ.get("FRC_SIM_SESSION"):
             payload["trace"] = [motion.vx_mps, motion.vy_mps, motion.omega_radps,
                                 float(motion.field_relative), now, time.monotonic()]
+        self._last_goal_payload = payload
         self.nt.publish_jetson_outputs(payload, cfg)
         if self.cfg.navigation.collection.coverage:
             if out.changed or not out.valid:

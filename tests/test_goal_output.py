@@ -401,3 +401,40 @@ def test_optional_search_anchor_limited_by_java_tolerance():
     assert not b.update(moved, .04).changed
     assert b.update(replace(turn, robot=Pose2d(11.06,.9,.1)), .08).changed
     assert not b.update(replace(turn, pose_valid=False), .09).valid
+
+
+@pytest.mark.parametrize("why", ["making_room", "repositioning"])
+@pytest.mark.parametrize("stale_active", [False, True])
+def test_app_publishes_an_escape_or_reposition_move_without_a_route(why, stale_active):
+    """Live crowd finding: 'making room' moves were computed while the
+    planner had no route, the goal went invalid ('no target') and the motion
+    reference was zeroed, so Java stayed IDLE and the rover never moved."""
+    from frc_perception.types import DesiredMotion, LocalizationSource, PoseEstimate
+
+    app = _app()
+    app.cfg.jetson_outputs.motion_reference = True
+    app.navigator.active = (_Active(_Target(12.0, 6.0), [(5.0, 4.0), (12.0, 6.0)])
+                            if stale_active else None)
+    est = PoseEstimate(pose=Pose2d(5.0, 4.0, 0.0), valid=True, source=LocalizationSource.EXTERNAL,
+                       timestamp=1.0)
+    move = DesiredMotion(-0.8, 0.8, 0.0, reason=f"{why}: moving 135 deg", stop_reason=why)
+    app._publish_goal(est, move, 1.0)
+    out = app.goal_output
+    assert out.valid, out.reason
+    # the goal lies along the commanded direction, not at the stale target
+    dx, dy = out.goal.x - 5.0, out.goal.y - 4.0
+    assert dx < -0.3 and dy > 0.3
+    packet = app.nt.jetson_outputs.get("/Jetson/MotionReference") or app.nt.jetson_outputs.get("motion")
+    payload_motion = app._last_goal_payload["motion"]
+    assert payload_motion[3] == pytest.approx(-0.8) and payload_motion[4] == pytest.approx(0.8)
+
+
+def test_reposition_goal_is_never_published_on_a_hard_stop():
+    from frc_perception.types import DesiredMotion, LocalizationSource, PoseEstimate
+
+    app = _app()
+    app.navigator.active = None
+    est = PoseEstimate(pose=Pose2d(5.0, 4.0, 0.0), valid=True, source=LocalizationSource.EXTERNAL,
+                       timestamp=1.0)
+    app._publish_goal(est, DesiredMotion.stopped("imminent collision", "imminent_collision"), 1.0)
+    assert not app.goal_output.valid

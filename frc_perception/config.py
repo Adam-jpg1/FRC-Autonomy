@@ -1430,6 +1430,12 @@ class JetsonOutputConfig:
     #: How long Java may follow one reference without a newer one (s).
     #: Must be <= the robot code's 0.2 s heartbeat expiry.
     motion_horizon_s: float = 0.15
+    #: An escape / reposition move made without a route is published as a
+    #: goal this far ahead along the commanded direction: speed times
+    #: ``reposition_lead_s``, at least ``reposition_min_lead_m`` (m).  The
+    #: motion reference carries the actual velocity; Java's veto still checks it.
+    reposition_lead_s: float = 1.0
+    reposition_min_lead_m: float = 0.5
     topic_goal_valid: str = "Jetson/GoalValid"  # boolean
     topic_goal_reason: str = "Jetson/GoalReason"  # string
     topic_heartbeat: str = "Jetson/Heartbeat"  # integer, +1 every perception cycle
