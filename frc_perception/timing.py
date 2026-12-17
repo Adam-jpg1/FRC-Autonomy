@@ -69,6 +69,10 @@ class PoseHistory:
     def clear(self) -> None:
         self._samples.clear()
 
+    def transform(self, fn) -> None:
+        """Replace every stored pose with ``fn(pose)`` (a frame correction)."""
+        self._samples = deque((t, fn(p)) for t, p in self._samples)
+
     def add(self, t: float, pose: Pose2d) -> bool:
         if not (math.isfinite(t) and pose.is_finite()):
             return False

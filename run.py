@@ -662,6 +662,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if zerov:
             cfg.world_model.velocity_zero_below_sigma = float(zerov)
             cfg.world_model.clipped_drift_is_not_motion = True
+        # Phase 3 arm: FRC_SIM_CORR=1 compensates the team estimator's pose
+        # corrections in the tracks (localization.compensate_pose_corrections).
+        if os.environ.get("FRC_SIM_CORR") == "1":
+            cfg.localization.compensate_pose_corrections = True
         # Phase 3 arm: FRC_SIM_STAGE=<metres> enables staging near blocked fuel.
         stage = os.environ.get("FRC_SIM_STAGE")
         if stage:

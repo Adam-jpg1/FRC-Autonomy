@@ -90,6 +90,12 @@ def se2_apply(transform: SE2, pose: Pose2d) -> Pose2d:
     )
 
 
+def se2_compose(a: SE2, b: SE2) -> SE2:
+    """``a o b``: apply ``b`` first, then ``a``."""
+    c, s = math.cos(a.theta), math.sin(a.theta)
+    return SE2(x=a.x + c * b.x - s * b.y, y=a.y + s * b.x + c * b.y, theta=wrap_angle(a.theta + b.theta))
+
+
 def se2_correction_between(target: Pose2d, source: Pose2d) -> SE2:
     """The transform ``C`` with ``C o source == target``."""
     theta = wrap_angle(target.theta - source.theta)
@@ -333,6 +339,10 @@ class PoseEstimator:
         self._last_speeds: Optional[Tuple[float, float, float]] = None
         #: K6: the last reset detected in the team pose stream (or None).
         self.last_discontinuity: Optional[Dict[str, Any]] = None
+        #: Frame corrections not yet applied to the world model (see
+        #: compensate_pose_corrections); popped by the app each cycle.
+        self._pending_frame_correction: Optional[SE2] = None
+        self.frame_corrections = 0
         self.discontinuities = 0
         self.correction_log: Deque[Dict[str, float]] = deque(maxlen=max(1, int(self.cfg.correction_log_size)))
         self._last_estimate = PoseEstimate(
@@ -401,7 +411,10 @@ class PoseEstimator:
             self._on_clock_reset(sample.t)
         elif previous is not None and self.cfg.mode == "external":
             self._log_correction(previous.pose, previous.rio_timestamp, sample)
+            before = self.discontinuities
             self._check_discontinuity(previous.pose, previous.rio_timestamp, sample, now)
+            if self.discontinuities == before and self.cfg.compensate_pose_corrections:
+                self._compensate_correction(previous.pose, previous.rio_timestamp, sample)
         self.last_odom_time = AlignedTime(sample.t, "nt_value_time", 0.0)
         self.odom_history.add(sample.t, sample.pose)
         self._last_speeds = sample.speeds_robot
@@ -427,6 +440,34 @@ class PoseEstimator:
         if not (math.isfinite(m) and math.isfinite(rad)):
             return
         self.correction_log.append({"t": sample.t, "dt": dt, "m": m, "rad": rad})
+
+    def _compensate_correction(self, old: Pose2d, old_t: float, sample: PoseSample) -> None:
+        """Move the history by the part of this step the speeds do not explain."""
+        speeds = self._last_speeds
+        dt = sample.t - old_t
+        if speeds is None or not (0.0 < dt <= 0.1):
+            return
+        vx, vy, omega = speeds
+        c, s = math.cos(old.theta), math.sin(old.theta)
+        predicted = Pose2d(old.x + (c * vx - s * vy) * dt, old.y + (s * vx + c * vy) * dt,
+                           wrap_angle(old.theta + omega * dt))
+        if not predicted.is_finite():
+            return
+        m = math.hypot(sample.pose.x - predicted.x, sample.pose.y - predicted.y)
+        rad = abs(wrap_angle(sample.pose.theta - predicted.theta))
+        if m < self.cfg.frame_correction_min_m and rad < self.cfg.frame_correction_min_rad:
+            return
+        step = se2_correction_between(sample.pose, predicted)
+        # The predicted pose and every earlier sample were in the old frame.
+        self.odom_history.transform(lambda p: se2_apply(step, p))
+        pending = self._pending_frame_correction
+        self._pending_frame_correction = step if pending is None else se2_compose(step, pending)
+        self.frame_corrections += 1
+
+    def pop_frame_correction(self) -> Optional[SE2]:
+        """The accumulated frame correction since the last call, or None."""
+        pending, self._pending_frame_correction = self._pending_frame_correction, None
+        return pending
 
     def correction_stats(self) -> Dict[str, float]:
         """Summary of :attr:`correction_log` (sizes in m and rad)."""

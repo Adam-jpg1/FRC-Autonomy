@@ -176,6 +176,7 @@ class PerceptionApp:
         self.recorder: Optional[DecisionRecorder] = None
         self.viz: Optional[LatestOnlyPublisher] = None
         self.last_snapshot: Dict[str, Any] = {}
+        self.frame_corrections_applied = 0
         #: Per-observation diagnostics of the latest world update.
         self.observation_records: List[Dict[str, Any]] = []
         #: SIMULATION, EVALUATION ONLY: (camera, seq) -> true render pose.
@@ -374,6 +375,7 @@ class PerceptionApp:
         self._stage("tag_fusion", lambda: self._fuse_tags(tag_observations, moment))
 
         pose_estimate = self.estimator.update(moment)
+        self._stage("frame_correction", self._apply_frame_correction)
         self._stage("pose_epoch", lambda: self._on_pose_epoch(pose_estimate, moment))
 
         inference_started = time.monotonic()
@@ -927,6 +929,16 @@ class PerceptionApp:
         held.drive_profile = motion.drive_profile
         return held
 
+    def _apply_frame_correction(self) -> None:
+        """Move tracks by the team estimator's correction (see
+        localization.compensate_pose_corrections); a no-op when off."""
+        pop = getattr(self.estimator, "pop_frame_correction", None)
+        correction = pop() if pop is not None else None
+        if correction is None:
+            return
+        self.world.apply_frame_correction((correction.x, correction.y, correction.theta))
+        self.frame_corrections_applied += 1
+
     def _on_pose_epoch(self, pose_estimate, now: float) -> None:
         """The pose frame was reset: shove recovery replaced the
         odometry-to-field correction, or (K6, external mode) the team reset
@@ -1353,6 +1365,7 @@ class PerceptionApp:
                 "tag_rejections": dict(self.estimator.tag_rejections),
                 "clock_resets": self.estimator.clock_resets,
                 "clock_offset_s": self.estimator.clock.offset,
+            "frame_corrections": self.frame_corrections_applied,
             },
             "unknowns": unknowns,
         }

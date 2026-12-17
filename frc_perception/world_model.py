@@ -1116,6 +1116,34 @@ class WorldModel:
             self.reacquired += 1
         return [o for i, o in enumerate(unmatched) if i not in used_obs]
 
+    def apply_frame_correction(self, delta: Tuple[float, float, float]) -> int:
+        """Move every track by a small correction of the field frame.
+
+        Unlike :meth:`reproject` (a reset), the whole history moves
+        rigidly, so velocities stay valid (rotated with the frame).
+        Returns the number of tracks moved.
+        """
+        dx, dy, dth = delta
+        c, s = math.cos(dth), math.sin(dth)
+
+        def move(x: float, y: float) -> Tuple[float, float]:
+            return dx + c * x - s * y, dy + s * x + c * y
+
+        moved = 0
+        for state in list(self._states.values()) + list(self._dormant.values()):
+            track = state.track
+            track.x, track.y = move(track.x, track.y)
+            if track.observed_x is not None and track.observed_y is not None:
+                track.observed_x, track.observed_y = move(track.observed_x, track.observed_y)
+            if track.visible_x is not None and track.visible_y is not None:
+                track.visible_x, track.visible_y = move(track.visible_x, track.visible_y)
+            moved_samples = [(t, *move(x, y)) for t, x, y in state.samples]
+            state.samples.clear()
+            state.samples.extend(moved_samples)
+            track.vx, track.vy = c * track.vx - s * track.vy, s * track.vx + c * track.vy
+            moved += 1
+        return moved
+
     def reproject(self, delta: Tuple[float, float, float], since: Optional[float]) -> Dict[str, int]:
         """Move tracks observed with a pose that turned out to be wrong.
 

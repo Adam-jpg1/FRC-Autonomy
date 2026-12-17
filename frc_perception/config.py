@@ -496,6 +496,21 @@ class LocalizationConfig:
     #: (commands/autopilot/Autopilot.java) plus the same 25% margin; the
     #: robot's true yaw-rate limit is not measured.
     pose_heading_jump_limit_rad: float = math.radians(20.0)
+    #: External mode: treat the part of each team pose step that the
+    #: robot's own reported speeds (DriveState/Speeds) do not explain as a
+    #: correction of the FRAME (the team estimator's vision update), and
+    #: move field-frame tracks and the pose history by it, so objects
+    #: projected before and after the correction stay consistent.  Without
+    #: it a pose gliding to the truth after a reset makes parked robots
+    #: appear to move (Phase 3 parked benchmark).  Assumes the corrected
+    #: error was already present when earlier observations were projected
+    #: (true for drift and reset glides, not for a fresh shove, which the
+    #: shove-recovery state handles).  Off until held-out evaluation.
+    compensate_pose_corrections: bool = False
+    #: Per-step correction below this is speed sampling noise (an
+    #: acceleration of 5 m/s^2 changes a 20 ms step by about 1 mm).
+    frame_correction_min_m: float = 0.003
+    frame_correction_min_rad: float = 0.003
     #: How many per-step pose corrections (the step's departure from what
     #: the reported speeds predict) are kept for retuning the thresholds.
     correction_log_size: int = 4096
