@@ -40,6 +40,7 @@ import time
 from typing import Dict, List, Optional
 
 from .config import CameraConfig
+from . import frame_recording
 from .image_format import ImageFormatError, check_frame_size, inspect_frame
 from .types import CameraHealth, Frame
 
@@ -575,6 +576,131 @@ class ReplaySource(FrameSource):
             self._health.opened = False
 
 
+class RecordedSource(FrameSource):
+    """Plays one camera of a timestamped recording (``frame_recording``).
+
+    Unlike ``ReplaySource`` it keeps the recorded frame spacing, ``seq``,
+    ``epoch``, exposure-to-receive latency and timestamp uncertainty, so drops,
+    stalls and reconnects seen on the robot replay as they happened.  Times
+    are rebased into this process's ``time.monotonic()``; the source is
+    labelled ``recorded:<original source>``.  Looping offsets ``seq`` and
+    ``epoch`` so ``(camera_id, seq)`` stays unique.
+    """
+
+    def __init__(self, cfg: CameraConfig, path: str, freshness_s: float,
+                 loop: bool = True, speed: float = 1.0, decode=None) -> None:
+        self.cfg = cfg
+        self.name = cfg.name
+        self.path = path
+        self.loop = loop
+        self.speed = max(1e-3, float(speed))
+        self._decode = decode
+        self._freshness_s = freshness_s
+        self._entries = frame_recording.read_index(path, cfg.name)
+        self._lock = threading.Lock()
+        self._frame: Optional[Frame] = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop_event = threading.Event()
+        self._fps = _FpsCounter()
+        self._health = CameraHealth(name=cfg.name)
+        self._exhausted = False
+        if not self._entries:
+            self._health.last_error = f"recording {path} has no frames for camera {cfg.name!r}"
+
+    @property
+    def exhausted(self) -> bool:
+        return self._exhausted
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run, name=f"recorded-{self.name}",
+                                        daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=2.0)
+
+    def read_latest(self) -> Optional[Frame]:
+        with self._lock:
+            return self._frame
+
+    def health(self) -> CameraHealth:
+        now = time.monotonic()
+        with self._lock:
+            frame = self._frame
+            self._health.fps = self._fps.fps(now)
+            self._health.last_frame_age_s = float("inf") if frame is None else frame.age(now)
+            self._health.healthy = bool(self._health.opened and frame is not None
+                                        and self._health.last_frame_age_s <= self._freshness_s)
+            return CameraHealth(**vars(self._health))
+
+    def _default_decode(self, file_path: str):
+        import cv2
+        return cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
+
+    def _run(self) -> None:
+        entries = self._entries
+        if not entries:
+            self._exhausted = True
+            return
+        decode = self._decode or self._default_decode
+        with self._lock:
+            self._health.opened = True
+        t0 = entries[0].timestamp
+        span = entries[-1].timestamp - t0
+        max_seq = max(e.seq for e in entries)
+        max_epoch = max(e.epoch for e in entries)
+        lap = 0
+        base = time.monotonic()
+        while not self._stop_event.is_set():
+            for entry in entries:
+                rel = (entry.timestamp - t0) / self.speed
+                wait = base + rel - time.monotonic()
+                if wait > 0 and self._stop_event.wait(wait):
+                    break
+                image = decode(os.path.join(self.path, entry.file))
+                if image is None:
+                    with self._lock:
+                        self._health.last_error = f"cannot read {entry.file}"
+                    continue
+                timestamp = base + rel
+                receive = None
+                if entry.receive_time is not None:
+                    receive = timestamp + (entry.receive_time - entry.timestamp) / self.speed
+                    timestamp = min(timestamp, receive)
+                try:
+                    fmt = inspect_frame(image).as_dict()
+                except ImageFormatError as exc:
+                    with self._lock:
+                        self._health.last_error = f"unusable recorded frame: {exc}"
+                    continue
+                frame = Frame(
+                    self.name, entry.seq + lap * (max_seq + 1), timestamp, image,
+                    receive_time=receive,
+                    timestamp_source=f"recorded:{entry.timestamp_source}",
+                    timestamp_uncertainty_s=entry.timestamp_uncertainty_s,
+                    epoch=entry.epoch + lap * (max_epoch + 1), capture_format=fmt)
+                with self._lock:
+                    self._frame = frame
+                    self._health.frames_captured += 1
+                    self._fps.tick(time.monotonic())
+            else:
+                if not self.loop:
+                    break
+                lap += 1
+                base = base + span / self.speed + 1.0 / max(self.cfg.fps, 1)
+                continue
+            break
+        self._exhausted = True
+        with self._lock:
+            self._health.opened = False
+
+
 class CameraManager:
     """Owns every frame source and answers "which cameras still work?".
 
@@ -654,6 +780,8 @@ def build_camera_manager(
             sources.append(SimFrameSource(cfg, sim_cfg, sim_feed, freshness_s=freshness_s))
         elif cfg.backend == "rendered":
             raise ValueError(f"camera {cfg.name!r}: backend 'rendered' is not available yet")
+        elif replay and frame_recording.is_recording(replay):
+            sources.append(RecordedSource(cfg, replay, freshness_s, loop=loop_replay))
         elif replay:
             sources.append(ReplaySource(cfg, replay, freshness_s, loop=loop_replay))
         else:
@@ -666,6 +794,7 @@ __all__ = [
     "frame_timestamp",
     "CameraManager",
     "FrameSource",
+    "RecordedSource",
     "ReplaySource",
     "ThreadedCamera",
     "build_camera_manager",
