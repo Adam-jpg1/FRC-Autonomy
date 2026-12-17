@@ -1051,6 +1051,15 @@ class PerceptionApp:
         from dataclasses import replace
         limited = replace(motion, vx_mps=motion.vx_mps * k, vy_mps=motion.vy_mps * k,
                           reason=f"{motion.reason}; {cap.reason}")
+        from .visibility import look_toward_travel_omega
+        look = look_toward_travel_omega(self.cfg.cameras, pose.theta, math.atan2(vy, vx), self.cfg.visibility)
+        reach = getattr(self.navigator, "_robot_in_turning_reach", None)
+        close = reach(pose) if (look is not None and reach is not None) else None
+        if look is not None and close is None:
+            # Active perception: renew the evidence that is limiting speed.
+            limited = replace(limited, omega_radps=look,
+                              reason=f"{limited.reason}; turning to look along travel")
+            self.last_visibility["look_omega_radps"] = look
         decision = getattr(self.navigator, "last_decision", None)
         if isinstance(decision, dict):
             decision["visibility"] = self.last_visibility

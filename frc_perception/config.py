@@ -1554,6 +1554,18 @@ class VisibilityConfig:
     #: Never cap below this (creeping into the unknown still lets the
     #: cameras see it; 0 would deadlock a robot with no camera that way).
     min_cap_mps: float = 0.35
+    #: Active perception (Phase 3 arm): while this cap is slowing a
+    #: translation whose direction no enabled camera covers, turn the
+    #: nearest camera toward the travel direction (holonomic: translate and
+    #: rotate together), so the evidence that limits speed gets renewed.
+    #: Not applied when a robot is within turning reach.  Off until
+    #: paired and held-out evaluation.
+    look_toward_travel: bool = False
+    #: Proportional heading gain (1/s) and maximum rate for that turn.
+    look_gain_per_s: float = 3.0
+    look_omega_max_radps: float = 3.0
+    #: Travel this far inside the camera's half field of view counts as covered.
+    look_fov_margin_deg: float = 5.0
     #: Extra half-width added to our own half width for the swept corridor.
     #: 0: a robot that could only hide exactly beside us must not cap forward
     #: travel forever (the region beside us moves with us and is never seen).

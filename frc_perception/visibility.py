@@ -65,6 +65,32 @@ class SpeedCap:
     limited: bool = False
 
 
+def look_toward_travel_omega(cameras, heading: float, direction: float, cfg) -> Optional[float]:
+    """Turn rate (rad/s) that brings the nearest camera axis toward the
+    travel ``direction`` (field frame), or None when no turn is wanted:
+    disabled, travel already inside a camera's view, or no camera with a
+    measured yaw."""
+    if not getattr(cfg, "look_toward_travel", False):
+        return None
+    best = None
+    for cam in cameras:
+        if not getattr(cam, "enabled", True) or cam.yaw_deg is None:
+            continue
+        if not getattr(cam, "use_for_objects", True):
+            continue
+        axis = heading + math.radians(cam.yaw_deg)
+        err = math.atan2(math.sin(direction - axis), math.cos(direction - axis))
+        half = math.radians(cam.horizontal_fov_deg) / 2.0 - math.radians(cfg.look_fov_margin_deg)
+        if abs(err) <= max(0.0, half):
+            return None
+        if best is None or abs(err) < abs(best):
+            best = err
+    if best is None:
+        return None
+    w = cfg.look_gain_per_s * best
+    return max(-cfg.look_omega_max_radps, min(cfg.look_omega_max_radps, w))
+
+
 def stopping_cap(distance_m: float, brake_mps2: float, latency_s: float) -> float:
     """Largest v with v*L + v^2/(2a) <= distance."""
     if distance_m <= 0.0:

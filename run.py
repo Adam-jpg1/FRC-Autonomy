@@ -666,6 +666,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         # corrections in the tracks (localization.compensate_pose_corrections).
         if os.environ.get("FRC_SIM_CORR") == "1":
             cfg.localization.compensate_pose_corrections = True
+        # Phase 3 arm: FRC_SIM_LOOK=1 turns a camera toward capped travel;
+        # FRC_SIM_FRESH=<s> shortens how long observed-clear space is trusted.
+        if os.environ.get("FRC_SIM_LOOK") == "1":
+            cfg.visibility.look_toward_travel = True
+        if os.environ.get("FRC_SIM_FRESH"):
+            cfg.visibility.fresh_s = float(os.environ["FRC_SIM_FRESH"])
         # Phase 3 arm: FRC_SIM_STAGE=<metres> enables staging near blocked fuel.
         stage = os.environ.get("FRC_SIM_STAGE")
         if stage:
