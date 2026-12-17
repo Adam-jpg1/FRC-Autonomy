@@ -73,6 +73,9 @@ def run(args):
     hold = sim.getBooleanTopic("HoldJetsonDrive").publish()
     actor_spec = sim.getSubTable("Actors").getStringTopic("Config").publish()
     actor_seq = sim.getSubTable("Actors").getIntegerTopic("Seq").publish()
+    # FRC_SIM_ACTOR_GO=1: actors hold at their starts until released on the
+    # same flush that enables the trial (needs team patch 0020).
+    actor_go = sim.getSubTable("Actors").getIntegerTopic("Go").publish()
     # Observe small telemetry topics at the robot period when requested.
     # Keep the large field inventory streams at their existing cadence.
     sample_options = (ntcore.PubSubOptions(periodic=.02),) if args.sample_20ms else ()
@@ -146,7 +149,12 @@ def run(args):
         hold.set(False)
         station.set(args.station)
         mode.set("teleop")
-        spec = json.dumps({"seed": args.seed, "actors": args.actors})
+        hold_actors = os.environ.get("FRC_SIM_ACTOR_GO") == "1"
+        result["actor_go"] = hold_actors
+        spec = {"seed": args.seed, "actors": args.actors}
+        if hold_actors:
+            spec["hold_until_go"] = True
+        spec = json.dumps(spec)
         actor_spec.set(spec)
         actor_seq.set(seq)
         nt.flush()
@@ -223,6 +231,8 @@ def run(args):
         index = 0
         axes.set(driver[0]["axes"] if driver else [0., 0., float(not args.no_intake), 0., 0., 0.])
         hold.set(not args.no_assist and not driver)
+        if hold_actors:
+            actor_go.set(seq)
         nt.flush()
         initial_ticks = ticks.get()
         t0 = time.monotonic()
