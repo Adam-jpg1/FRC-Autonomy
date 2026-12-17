@@ -859,6 +859,10 @@ class PerceptionApp:
                 fvx, fvy = c_ * fvx - s_ * fvy, s_ * fvx + c_ * fvy
             speed = math.hypot(fvx, fvy)
             lead = max(cfg.reposition_min_lead_m, speed * cfg.reposition_lead_s)
+            # Shorten the lead if it would end in a navgrid-blocked cell.
+            while lead > 0.2 and self._goal_builder._blocked(pose.x + fvx / speed * lead,
+                                                             pose.y + fvy / speed * lead):
+                lead -= 0.1
             target = (pose.x + fvx / speed * lead, pose.y + fvy / speed * lead)
             kind = "reposition"
             heading = pose.theta + motion.omega_radps * cfg.reposition_lead_s

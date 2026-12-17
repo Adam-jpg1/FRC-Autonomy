@@ -2138,6 +2138,8 @@ class PlanningNavigator:
                        else here_static - 1e-3)
         brake = v * v / (2.0 * max(1e-3, cfg.max_decel_mps2))
         n_dir = max(4, int(cfg.keep_moving_directions))
+        navgrid = getattr(geometry, "navgrid", None)
+        start_blocked = bool(navgrid.blocked_at(pose.x, pose.y)) if navgrid is not None else False
         options = []
         for k in range(n_dir):
             ang = 2.0 * math.pi * k / n_dir
@@ -2149,7 +2151,17 @@ class PlanningNavigator:
             seg_c = float(self.planner.segment_clearance((pose.x, pose.y), (ex, ey), static_obs)) - own
             end_c = float(self.planner.clearance_at(ex, ey, static_obs)) - own
             dc = dyn_clear(ux, uy) if moving else math.inf
-            feasible = inside and seg_c >= static_need and dc >= dyn_need
+            grid_ok = True
+            if navgrid is not None:
+                # The team's navgrid is what PathPlanner and the goal
+                # publisher enforce: never end in, or cross into, a blocked
+                # cell (from a blocked start, only the endpoint must be free).
+                m = max(2, int(math.hypot(ex - pose.x, ey - pose.y) / 0.1) + 1)
+                xs = np.linspace(pose.x, bx, m)
+                ys = np.linspace(pose.y, by, m)
+                cells = np.asarray(navgrid.blocked_at(xs, ys), dtype=bool)
+                grid_ok = not cells[-1] and (start_blocked or not cells.any())
+            feasible = inside and grid_ok and seg_c >= static_need and dc >= dyn_need
             score = 0.0
             if here_static < cfg.safety_margin_m:
                 score += 2.0 * max(0.0, min(end_c, cfg.safety_margin_m) - here_static)

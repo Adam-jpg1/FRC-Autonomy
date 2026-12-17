@@ -1434,7 +1434,7 @@ class JetsonOutputConfig:
     #: goal this far ahead along the commanded direction: speed times
     #: ``reposition_lead_s``, at least ``reposition_min_lead_m`` (m).  The
     #: motion reference carries the actual velocity; Java's veto still checks it.
-    reposition_lead_s: float = 1.0
+    reposition_lead_s: float = 0.4
     reposition_min_lead_m: float = 0.5
     topic_goal_valid: str = "Jetson/GoalValid"  # boolean
     topic_goal_reason: str = "Jetson/GoalReason"  # string

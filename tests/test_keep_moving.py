@@ -151,3 +151,21 @@ def test_repositioning_stays_out_of_a_crossing_robots_path():
         cx, cy = 4.6, 6.0 - 1.5 * t
         assert math.hypot(x - cx, y - cy) - 0.6 - 0.7 >= 0.0, (t, x, y)
     assert sum(0.05 for r in log if r[4] < 0.05) <= 0.5
+
+
+def test_repositioning_respects_the_team_navgrid():
+    # Live parked seed 10: the team navgrid blocks a buffer around the hub
+    # up to x = 6.0 m; the rover starts at its edge.  An escape into the
+    # buffer was refused by the goal publisher, so nothing reached Java.
+    from frc_perception.navgrid import NavGrid
+    n, cfg = nav(keep=True)
+    cols, rows = 56, 27
+    grid = [[(c * 0.3 < 5.99 and 2.6 < r * 0.3 < 5.2) for c in range(cols)] for r in range(rows)]
+    n.planner.geometry.navgrid = NavGrid.from_dict(
+        {"field_size": {"x": 16.8, "y": 8.1}, "nodeSizeMeters": 0.3, "grid": grid})
+    nb = n.planner.geometry.navgrid
+    log = run(n, 6.05, 3.8, 0.0, parked_world, seconds=2.0)
+    for t, x, y, *_ in log:
+        assert not bool(nb.blocked_at(x, y)), (t, x, y)
+    assert any(r[5] == "repositioning" for r in log)
+    assert sum(0.05 for r in log if r[4] < 0.05) <= 0.3
