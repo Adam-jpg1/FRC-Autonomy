@@ -187,3 +187,22 @@ def test_crossing_hold_becomes_a_clear_move_instead_of_waiting():
     assert sum(0.05 for r in keep if r[4] < 0.05) <= 0.2
     assert clear(keep) >= 0.25
     assert keep[-1][1] >= base[-1][1] - 0.05                      # no less progress
+
+
+def test_making_room_escape_respects_the_team_navgrid():
+    # Live parked seeds 5 and 10: the rover sat just inside the hub's navgrid
+    # buffer (x = 5.96, blocked below 6.0).  From there a sideways escape is
+    # "not deeper" in clearance but ends in a blocked cell, so the goal
+    # publisher refused it and the rover stayed idle.
+    from frc_perception.navgrid import NavGrid
+    n, cfg = nav(keep=False)
+    grid = [[(c * 0.3 < 5.99) for c in range(56)] for r in range(27)]
+    nb = NavGrid.from_dict({"field_size": {"x": 16.8, "y": 8.1}, "nodeSizeMeters": 0.3, "grid": grid})
+    n.planner.geometry.navgrid = nb
+    m = n.plan(est(5.96, 3.8, 0.0, 0.0), [], [robot(1, 8.2, 3.8, 0.0, vx=-1.2)], 0.0)
+    g = n.last_decision.get("hold_guard")
+    assert g is not None
+    for o in g["options"][1:]:
+        if o["feasible"]:
+            ang = math.radians(float(o["name"].split()[1]))
+            assert not bool(nb.blocked_at(5.96 + math.cos(ang), 3.8 + math.sin(ang))), o

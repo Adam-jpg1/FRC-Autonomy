@@ -2031,7 +2031,7 @@ class PlanningNavigator:
             end = along(H + t_turn)
             static_c = self.planner.segment_clearance((pose.x, pose.y), end, static_obs) - own
             c, _ = clearance(along)
-            ok = static_c >= static_need
+            ok = static_c >= static_need and self._navgrid_move_ok(pose, end, end)
             record["options"].append({"name": name, "clearance_m": round(c, 3),
                                       "static_clearance_m": round(static_c, 3), "feasible": ok})
             if ok and (best is None or c > best[1]):
@@ -2066,6 +2066,22 @@ class PlanningNavigator:
                          f"{cfg.hold_guard_min_gain_m:.2f} m better"
                          + ("; contact may be unavoidable from what we can see" if hold_c < 0 else ""))
         return motion
+
+    def _navgrid_move_ok(self, pose, end, reach) -> bool:
+        """Does a straight move stay out of the team navgrid's blocked cells?
+
+        ``reach`` is the farthest point checked (the end plus braking).  From
+        a blocked start only the end has to be free (moving out is allowed).
+        PathPlanner and the goal publisher enforce the same grid."""
+        navgrid = getattr(self.planner.geometry, "navgrid", None)
+        if navgrid is None:
+            return True
+        m = max(2, int(math.hypot(reach[0] - pose.x, reach[1] - pose.y) / 0.1) + 1)
+        cells = np.asarray(navgrid.blocked_at(np.linspace(pose.x, reach[0], m),
+                                              np.linspace(pose.y, reach[1], m)), dtype=bool)
+        if bool(navgrid.blocked_at(end[0], end[1])):
+            return False
+        return bool(navgrid.blocked_at(pose.x, pose.y)) or not cells.any()
 
     #: Planner-side stops the keep-moving layer may replace with a safe move.
     #: Everything else (pose, geometry, stale data, imminent collision,
@@ -2145,8 +2161,6 @@ class PlanningNavigator:
                        else here_static - 1e-3)
         brake = v * v / (2.0 * max(1e-3, cfg.max_decel_mps2))
         n_dir = max(4, int(cfg.keep_moving_directions))
-        navgrid = getattr(geometry, "navgrid", None)
-        start_blocked = bool(navgrid.blocked_at(pose.x, pose.y)) if navgrid is not None else False
         options = []
         for k in range(n_dir):
             ang = 2.0 * math.pi * k / n_dir
@@ -2158,16 +2172,7 @@ class PlanningNavigator:
             seg_c = float(self.planner.segment_clearance((pose.x, pose.y), (ex, ey), static_obs)) - own
             end_c = float(self.planner.clearance_at(ex, ey, static_obs)) - own
             dc = dyn_clear(ux, uy) if moving else math.inf
-            grid_ok = True
-            if navgrid is not None:
-                # The team's navgrid is what PathPlanner and the goal
-                # publisher enforce: never end in, or cross into, a blocked
-                # cell (from a blocked start, only the endpoint must be free).
-                m = max(2, int(math.hypot(ex - pose.x, ey - pose.y) / 0.1) + 1)
-                xs = np.linspace(pose.x, bx, m)
-                ys = np.linspace(pose.y, by, m)
-                cells = np.asarray(navgrid.blocked_at(xs, ys), dtype=bool)
-                grid_ok = not cells[-1] and (start_blocked or not cells.any())
+            grid_ok = self._navgrid_move_ok(pose, (ex, ey), (bx, by))
             feasible = inside and grid_ok and seg_c >= static_need and dc >= dyn_need
             score = 0.0
             if here_static < cfg.safety_margin_m:
