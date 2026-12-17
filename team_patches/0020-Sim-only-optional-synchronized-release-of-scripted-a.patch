@@ -1,0 +1,87 @@
+From 7ed637479d75552f04566c079b4e961631764cd3 Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Thu, 17 Dec 2026 03:36:29 +0000
+Subject: [PATCH] Sim-only: optional synchronized release of scripted actors
+
+An actor config with "hold_until_go": true keeps every active actor at
+its start pose until Sim/Actors/Go equals the config sequence, then
+starts their script clock on that tick. Benchmarks use it so repeated
+runs of one seed start with identical actor positions. Simulation code
+only; default behavior unchanged.
+---
+ src/main/java/frc/robot/sim/SimRobots.java | 28 +++++++++++++++++++++-
+ 1 file changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/frc/robot/sim/SimRobots.java b/src/main/java/frc/robot/sim/SimRobots.java
+index e50f56e..cbc2f6b 100644
+--- a/src/main/java/frc/robot/sim/SimRobots.java
++++ b/src/main/java/frc/robot/sim/SimRobots.java
+@@ -69,6 +69,10 @@ final class SimRobots {
+     private final List<Actor> actors = new ArrayList<>();
+     private final StringSubscriber config;
+     private final IntegerSubscriber seq;
++    private final IntegerSubscriber go;
++    /** Config option "hold_until_go": actors stay still until Sim/Actors/Go equals the config Seq. */
++    private boolean holdUntilGo;
++    private boolean released = true;
+     private final DoubleArrayPublisher robots;
+     private final DoubleArrayPublisher debug;
+     private final List<Double> debugFlat = new ArrayList<>();
+@@ -98,17 +102,26 @@ final class SimRobots {
+         NetworkTable t = sim.getSubTable("Actors");
+         config = t.getStringTopic("Config").subscribe("");
+         seq = t.getIntegerTopic("Seq").subscribe(0);
++        go = t.getIntegerTopic("Go").subscribe(0);
+         applied = t.getStringTopic("Applied").publish();
+         robots = sim.getDoubleArrayTopic("Robots").publish();
+         debug = t.getDoubleArrayTopic("Debug").publish();
+     }
+ 
+     double[] update(Pose2d ourPose, Pose3d[] fuel, double dtS) {
+-        timeS += dtS;
+         if (seq.get() != lastSeq) {
+             lastSeq = seq.get();
+             configure(config.get());
+         }
++        if (!released && go.get() == lastSeq) {
++            // Release every actor on the same physics tick the benchmark starts, so repeated
++            // runs of one seed begin with identical actor positions and script clocks.
++            released = true;
++            timeS = 0.0;
++        }
++        if (released) {
++            timeS += dtS;
++        }
+         boolean weAreRed = DriverStation.getAlliance().orElse(Alliance.Blue) == Alliance.Red;
+         List<Double> flat = new ArrayList<>();
+         debugFlat.clear();
+@@ -116,6 +129,16 @@ final class SimRobots {
+             // No a.drive.periodic(): it only updates the actor's own odometry estimate (unused;
+             // actors steer by their true pose) and reads module caches that the CTRE Notifier
+             // thread rewrites during arena sub-ticks, which raced and crashed the robot program.
++            if (a.active && !released) {
++                a.drive.setSimulationWorldPose(a.start);
++                a.drive.runChassisSpeeds(new ChassisSpeeds(), new Translation2d(), false, false);
++                Pose2d held = a.start;
++                flat.add(held.getX());
++                flat.add(held.getY());
++                flat.add(held.getRotation().getRadians());
++                flat.add(a.partner == weAreRed ? 1.0 : 0.0);
++                continue;
++            }
+             if (!a.active) {
+                 a.drive.runChassisSpeeds(new ChassisSpeeds(), new Translation2d(), false, false);
+                 continue;
+@@ -250,6 +273,9 @@ final class SimRobots {
+         try {
+             JsonNode root = json.readTree(spec);
+             random = new Random(root.path("seed").asLong(0));
++            holdUntilGo = root.path("hold_until_go").asBoolean(false);
++            released = !holdUntilGo;
++            timeS = 0.0;
+             int i = 0;
+             for (JsonNode n : root.path("actors")) {
+                 if (i >= actors.size()) {
+-- 
+2.43.0
+
