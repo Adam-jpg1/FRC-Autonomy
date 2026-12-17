@@ -47,6 +47,7 @@ from .follower import FollowCommand, make_follower, stopping_speed
 from .geometry import wrap_angle
 from .navigation import FuelPocket, cluster_fuel, fuel_density, pocket_count, search_rotation
 from .planner import CircleObstacle, GridPlanner, PlanResult, path_length, remaining_path
+from .tactical import CostToGo, RobotState, TacticalLimits, TacticalPlanner
 from .types import DesiredMotion, PoseEstimate, Track
 
 Point = Tuple[float, float]
@@ -494,7 +495,7 @@ class PlanningNavigator:
                 motion.omega_radps = omega
                 if why:
                     motion.reason += why
-        if (crossing is not None and crossing.action == "hold"
+        if (crossing is not None and crossing.action in ("hold", "yield")
                 and math.hypot(motion.vx_mps, motion.vy_mps) < 0.05):
             # Braked to a stop for crossing traffic: the keep-moving layer may
             # find a move that stays clear of it instead of waiting.
@@ -2098,6 +2099,8 @@ class PlanningNavigator:
             self._km_commit = None
             return motion
         pose, tracks, _ = ctx
+        if cfg.keep_moving_mode == "tactical":
+            return self._keep_moving_tactical(decision, motion, now, pose, tracks)
         own = cfg.own_robot_radius_m
         geometry = self.planner.geometry
         moving = [r for r in moving_robots(cfg, tracks, now, ignore_age=True)
@@ -2231,6 +2234,104 @@ class PlanningNavigator:
         out.reason = f"repositioning: {rec['why']} (was: {motion.reason})"
         out.confidence, out.stop_reason, out.stamp = motion.confidence, "repositioning", now
         out.target, out.plan_id, out.drive_profile = motion.target, motion.plan_id, self.drive_profile
+        return out
+
+    #: Set by the app each cycle: travel direction (field rad) -> the
+    #: observed-space speed cap for that direction, or None.
+    direction_speed_cap: Optional[Callable[[float], float]] = None
+
+    def _tactical(self) -> TacticalPlanner:
+        tp = getattr(self, "_tactical_planner", None)
+        if tp is not None:
+            return tp
+        cfg, planner = self.cfg, self.planner
+        free_clear = np.array(planner.static_clearance, dtype=float)
+        navgrid = getattr(planner.geometry, "navgrid", None)
+        if navgrid is not None:
+            blocked = np.asarray(navgrid.blocked_at(planner._gx, planner._gy), dtype=bool)
+            free_clear = np.where(blocked, -1.0, free_clear)
+        c2g = CostToGo(free_clear, planner.resolution, cfg.own_robot_radius_m)
+        lim = TacticalLimits(
+            max_speed_mps=cfg.max_speed_mps, max_accel_mps2=cfg.max_accel_mps2,
+            own_radius_m=cfg.own_robot_radius_m, react_s=cfg.tactical_react_s,
+            brake_mps2=cfg.tactical_brake_mps2, hard_margin_m=cfg.tactical_hard_margin_m,
+            growth_accel_mps2=cfg.tactical_growth_accel_mps2, growth_rate_mps=cfg.crossing_uncertainty_mps,
+            # The same room the route planner and crossing check keep: the
+            # veto's 0.10 m is the floor, never the target.
+            parked_margin_m=cfg.safety_margin_m, moving_margin_m=cfg.crossing_margin_m,
+            static_margin_m=cfg.safety_margin_m,
+            horizon_s=cfg.tactical_horizon_s, directions=cfg.tactical_directions)
+        geometry = planner.geometry
+
+        def static_clearance(x, y):
+            # Edge distance from our centre to walls/structures (no robots).
+            return planner.clearance_at(x, y, ())
+
+        def navgrid_ok(x0, y0, x1, y1):
+            from types import SimpleNamespace
+            return self._navgrid_move_ok(SimpleNamespace(x=x0, y=y0), (x1, y1), (x1, y1))
+
+        tp = TacticalPlanner(lim, static_clearance, c2g, navgrid_ok if navgrid is not None else None,
+                             field_size=(geometry.length_m, geometry.width_m))
+        self._tactical_planner = tp
+        return tp
+
+    def _keep_moving_tactical(self, decision, motion: DesiredMotion, now: float, pose, tracks) -> DesiredMotion:
+        cfg = self.cfg
+        tp = self._tactical()
+        moving_ids = {r.track_id: r for r in moving_robots(cfg, tracks, now, ignore_age=True)
+                      if now - r.t0 <= cfg.unseen_guard_max_age_s}
+        robots = []
+        for t in tracks:
+            m = moving_ids.get(t.track_id)
+            robots.append(RobotState(t.x, t.y, m.vx if m else 0.0, m.vy if m else 0.0, robot_radius(t, cfg),
+                                     max(0.0, now - t.last_seen), m is not None, t.track_id))
+        cands = [c for c in decision.get("candidates") or () if c.get("x") is not None]
+        cands.sort(key=lambda c: -(c.get("desirability") or -1e9))
+        targets = []
+        for c in cands[:3]:
+            w = 0.3 if str(c.get("rejected", "")).endswith("goal_blocked") else 1.0
+            targets.append((c["x"], c["y"], w, c.get("key")))
+        targets.sort(key=lambda t: -t[2])
+        if not any(t[2] >= 1.0 for t in targets):
+            regions = []
+            for i, (x, y) in enumerate(cfg.collection.search_regions or ()):
+                if math.hypot(x - pose.x, y - pose.y) < 1.0:
+                    continue
+                age = now - self.search_visits.get(i, -math.inf)
+                regions.append((-min(age, 60.0), math.hypot(x - pose.x, y - pose.y), x, y, i))
+            targets = [(x, y, 0.8, f"explore:{i}") for _, _, x, y, i in sorted(regions)[:1]] + targets
+        pvx, pvy, _ = self._last_cmd
+        started = self.clock()
+        choice = tp.choose((pose.x, pose.y, pose.theta), (pvx, pvy), robots,
+                           [(t[0], t[1], t[2]) for t in targets], self.direction_speed_cap)
+        decision["planning_ms"] = decision.get("planning_ms", 0.0) + (self.clock() - started) * 1000.0
+        top = sorted((o for o in choice.options if o.safe), key=lambda o: -o.score)[:5]
+        rec = {"mode": "tactical", "was": motion.stop_reason, "targets": [t[3] for t in targets],
+               "chosen": None if choice.hold else choice.option.deg,
+               "speed_mps": round(choice.speed, 2), "why": choice.why,
+               "hold_min_edge_m": None if not math.isfinite(choice.hold_min_edge_m) else round(choice.hold_min_edge_m, 3),
+               "unsafe": sum(1 for o in choice.options if not o.safe),
+               "options": [{"deg": o.deg, "speed": round(o.speed, 2), "feasible": o.safe,
+                            "score": round(o.score, 3), "progress_m": round(o.progress_m, 2),
+                            "end_edge_m": round(o.end_edge_m, 3) if math.isfinite(o.end_edge_m) else None,
+                            "robot_edge_m": None if not math.isfinite(o.min_robot_edge_m) else round(o.min_robot_edge_m, 2),
+                            **({} if o.safe else {"why": o.why_unsafe})}
+                           for o in choice.options if o.speed > 0],
+               "best": [{"deg": o.deg, "speed": round(o.speed, 2), "score": round(o.score, 3)} for o in top]}
+        decision["keep_moving"] = rec
+        if choice.hold:
+            return motion
+        ux, uy = choice.vx / max(choice.speed, 1e-9), choice.vy / max(choice.speed, 1e-9)
+        omega = 0.0
+        if self._robot_in_turning_reach(pose) is None:
+            err = wrap_angle(math.atan2(uy, ux) - pose.theta)
+            omega = max(-cfg.max_omega_radps * 0.8, min(cfg.max_omega_radps * 0.8, 3.0 * err))
+        out = DesiredMotion(choice.vx, choice.vy, omega, field_relative=True)
+        out.reason = f"repositioning: {motion.stop_reason}: {choice.why} (was: {motion.reason})"
+        out.confidence, out.stop_reason, out.stamp = motion.confidence, "repositioning", now
+        out.target, out.plan_id, out.drive_profile = motion.target, motion.plan_id, self.drive_profile
+        self._last_cmd = (choice.vx, choice.vy, omega)
         return out
 
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:

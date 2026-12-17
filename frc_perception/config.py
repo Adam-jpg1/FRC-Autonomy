@@ -1178,6 +1178,22 @@ class NavigationConfig:
     #: Keep the previous direction unless another scores this much better.
     keep_moving_min_gain: float = 0.15
     keep_moving_commit_s: float = 0.6
+    #: How keep-moving picks its move.  "tactical" (frc_perception/tactical.py):
+    #: samples velocity commands (directions x speeds) from the current
+    #: velocity, checks each against every robot track at the same future
+    #: instants with the roboRIO veto's own model (react, then brake), and
+    #: scores progress on a cost-to-go map that routes around structures and
+    #: robots.  "sample": the earlier fixed-speed direction sampler.
+    keep_moving_mode: str = "tactical"
+    #: Mirror of the roboRIO veto (Constants.Jetson.OBSTACLE_*) so the Jetson
+    #: never asks for a motion Java would refuse.  UNVERIFIED on hardware:
+    #: change both sides together after measuring braking.
+    tactical_react_s: float = 0.2
+    tactical_brake_mps2: float = 2.0
+    tactical_hard_margin_m: float = 0.10
+    tactical_growth_accel_mps2: float = 0.3
+    tactical_horizon_s: float = 1.2
+    tactical_directions: int = 24
     #: Reachable viewpoint.  When there is no route only because of a robot
     #: track we can no longer see (its last position blocks a gap), compare
     #: WAITING for the track to expire with DRIVING to a nearby spot from
