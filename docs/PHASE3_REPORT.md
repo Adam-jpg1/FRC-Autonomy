@@ -231,3 +231,95 @@ no crowd fuel gain without more contact has been demonstrated.
 
 Pending: policy baseline (`b0_policies`) on the tuning seeds; held-out
 evaluation; the open items in docs/CURRENT_HANDOFF.md.
+
+## 5. Continuation: evaluation, perception reliability, visibility
+
+All results in this section are closed-loop simulation (team robot code with
+MapleSim, synthetic camera). None of it is a camera, Jetson or robot
+measurement.
+
+### 5.1 Contact incidents (evaluation fix)
+
+`scripts/sim/contact_metrics.py::contact_incidents` merges footprint contact
+separated by less than 0.30 s of clearance into one incident. It records
+duration, deepest overlap, approach speed of both robots 0.20 s before
+onset, the initiator (`us`, `them` or `unclear` when both are under
+0.1 m/s), severity (light, moderate, severe by depth and closing speed) and
+a class: `planner_induced` (we initiated at 0.2 m/s or more),
+`sustained_pinning` (1.0 s or longer) or `incidental`. The older per-sample
+counts are kept for comparison. `scripts/sim/incident_table.py LABEL=DIR
+...` prints the table. Re-scoring existing benches (10 trials each):
+
+| Bench | old contacts | old "we started" | incidents | planner-induced | contact s |
+|---|---|---|---|---|---|
+| Cross, Phase 2 | 115 | 26 | 23 | 8 | 3.95 |
+| Cross, Phase 3 run 1 | 246 | 40 | 19 | 2 | |
+| Cross, Phase 3 run 2 | 179 | 39 | 23 | 4 | |
+| Crowd, Phase 2 final | 187 | 44 | 26 | 0 | 19.5 |
+| Crowd, Phase 3 run 1 | 135 | 19 | 13 | 0 | 1.63 |
+| Crowd, Phase 3 run 2 | 323 | 35 | 19 | 2 | 7.58 |
+| Crowd, zero-velocity arm | 440 / 387 | 71 / 59 | 44 / 47 | 4 / 3 | 23.1 / 34.5 |
+
+One long pinch previously counted as dozens of contacts we started; under
+incidents the Phase 3 crowd runs have 0–2 planner-induced incidents.
+
+### 5.2 Run-to-run variance
+
+Repeating the same seed three times gave very different outcomes (crowd
+seed 2 contact time 0.3, 0.3 and 19.7 s). Two causes:
+
+1. Scripted actors started moving before the measured trial began, at
+   different offsets (0.06–0.26 m apart at t = 0). Fixed: team patch 0020
+   (sim only) adds an optional hold that the harness releases on the same
+   flush that defines the trial start (`FRC_SIM_ACTOR_GO=1`). The start
+   offset is now zero.
+2. The team simulation runs in real time with asynchronous threads (CTRE
+   odometry notifier, NetworkTables, the perception cycle). Even with
+   identical starts, trajectories diverge within about 0.2–1 s. Removing
+   this needs lockstep stepping of the WPILib simulation, which is not
+   done. Comparisons therefore use paired seeds, repeats and permutation
+   tests, and no single trial is used as evidence.
+
+### 5.3 Parked-robot failures: root cause
+
+Per-observation records (`observations` in each decision snapshot: box,
+confidence, capture time, projection pose, field position, residual to the
+prior track, and, in simulation only, the pose the camera was rendered
+from) showed the drift is not perspective, clipping or association. After
+the harness warm reset, the team estimator's `DriveState/Pose` glides up to
+1.5 m and 14 degrees toward the true pose over about 0.5 s while the robot
+is still and its reported speeds are zero. Detections projected through
+that gliding pose make a parked robot appear to move at up to 2.8 m/s, and
+the prediction then pushes the planner.
+
+Fix (opt-in, `localization.compensate_pose_corrections`): when an external
+pose sample departs from odometry-predicted motion by more than a floor
+(3 mm, 3 mrad), the difference is treated as an estimator correction of
+the frame. Pose history is moved by it, and world-model tracks are moved
+by the same transform without resetting velocities. It is not a velocity
+override: a robot that really moves keeps its measured motion.
+
+Parked, 10 seeds, synchronized actors: 8/10 pass without it (seeds 2 and 5
+fail: motion against the parked blocker), 10/10 with it.
+
+### 5.4 Active perception (opt-in)
+
+`visibility.look_toward_travel`: when the visibility cap is limiting speed
+because travel points outside every camera's view, the rover rotates
+toward the travel direction at a bounded rate (gain 3 /s, at most 3 rad/s)
+while translating, unless a robot is within turning reach. Reversing and
+strafing stay allowed; the robot looks while it moves instead of crawling.
+
+### 5.5 New scenarios
+
+`blind_cross` (a robot crosses behind the rover), `strafe_parked`,
+`behind_entry` (a robot approaches from outside the camera view),
+`multi_cross` (two crossers), `narrow` (an escape between two parked
+robots) and `crowd_dense` (dense fuel in a crowd), in
+`scripts/sim/benchmark.py`.
+
+### 5.6 Inspector
+
+New layers: raw detections (`observations`: each detection, its camera and
+frame, capture age and residual to the predicted track) and contact
+incidents as replay events, labelled as evaluation truth.
