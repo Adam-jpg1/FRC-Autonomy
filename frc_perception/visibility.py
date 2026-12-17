@@ -63,6 +63,9 @@ class SpeedCap:
     direction_rad: float
     reason: str = ""
     limited: bool = False
+    # cap_mps is the clipped feedforward. Feedback may add correction up to
+    # this independent stopping ceiling even if the input was already slow.
+    ceiling_mps: Optional[float] = None
 
 
 def look_toward_travel_omega(cameras, heading: float, direction: float, cfg) -> Optional[float]:
@@ -238,7 +241,7 @@ class VisibilityMap:
         cfg = self.cfg
         speed = math.hypot(vx, vy)
         direction = math.atan2(vy, vx)
-        if speed < 1e-6 or not cfg.enabled:
+        if speed == 0.0 or not cfg.enabled:
             return SpeedCap(speed, cfg.horizon_m, direction)
         # Leading edge of a rectangle (half_length along heading) along the
         # travel direction, and the swept half width across it.
@@ -250,11 +253,11 @@ class VisibilityMap:
                                       half_length_m, half_width_m, robot_half_side_m)
         cap = max(cfg.min_cap_mps, stopping_cap(room - cfg.margin_m, cfg.brake_mps2, cfg.latency_s))
         if cap + 1e-9 >= speed:
-            return SpeedCap(speed, room, direction)
+            return SpeedCap(speed, room, direction, ceiling_mps=cap)
         travel = math.degrees(math.atan2(math.sin(rel), math.cos(rel)))
         why = (f"visibility: {room:.2f} m observed ahead of travel "
                f"({travel:+.0f} deg from heading), capped {speed:.2f} -> {cap:.2f} m/s")
-        return SpeedCap(cap, room, direction, why, True)
+        return SpeedCap(cap, room, direction, why, True, ceiling_mps=cap)
 
 
 #: Orientations (radians) a hidden robot is tested at.  Squares repeat every

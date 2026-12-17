@@ -1,0 +1,411 @@
+[
+  {
+    "name": "first",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.3,
+      3.8
+    ],
+    "tactical": false,
+    "fixture": "single",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "parked",
+        "start": [
+          7.3,
+          3.8,
+          0
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 6.016,
+    "max_displacement_m": 0.009346901610147892,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: assist did not move robot",
+    "qualified": true,
+    "rtf": 0.9970033290306834,
+    "min_clearance_m": 0.3090601265269921,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "repeat",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.300000676777332,
+      3.7999996689003828
+    ],
+    "tactical": false,
+    "fixture": "single",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "parked",
+        "start": [
+          7.3,
+          3.8,
+          0
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 6.0040000000000004,
+    "max_displacement_m": 0.7119278009237551,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 1.0001421380145155,
+    "min_clearance_m": 0.29308146071609986,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "tactical1",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.3,
+      3.8
+    ],
+    "tactical": true,
+    "fixture": "single",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "parked",
+        "start": [
+          7.3,
+          3.8,
+          0
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 6.016,
+    "max_displacement_m": 3.544297678076167,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 1.000077536531788,
+    "min_clearance_m": 0.264472087000585,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "tactical2",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.3,
+      3.8
+    ],
+    "tactical": true,
+    "fixture": "single",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "parked",
+        "start": [
+          7.3,
+          3.8,
+          0
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 6.0,
+    "max_displacement_m": 2.847462652932544,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 1.0014230642072102,
+    "min_clearance_m": 0.2788207332278896,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "line",
+    "exit": 0,
+    "actor_release": false,
+    "initial_actor": [],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 6,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 4.255692275800207,
+    "time_to_first_pickup_s": 1.522683164,
+    "error": null,
+    "qualified": true,
+    "rtf": 0.9986241459585184,
+    "min_clearance_m": null,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "cross",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.371217855828875,
+      1.324892705868994
+    ],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "loop",
+        "start": [
+          7.4,
+          1,
+          0
+        ],
+        "waypoints": [
+          [
+            7.4,
+            1
+          ],
+          [
+            7.4,
+            7
+          ]
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 1.0152092504638093,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 1.0028898725137438,
+    "min_clearance_m": -0.012998171454417395,
+    "incidents": 2,
+    "contact_union_physics_s": 0.42,
+    "contacts": 12
+  },
+  {
+    "name": "baseline-cross",
+    "exit": 1,
+    "actor_release": false,
+    "initial_actor": [
+      7.383408868842944,
+      1.2109375063619117
+    ],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "loop",
+        "start": [
+          7.4,
+          1,
+          0
+        ],
+        "waypoints": [
+          [
+            7.4,
+            1
+          ],
+          [
+            7.4,
+            7
+          ]
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 8.016,
+    "max_displacement_m": 0.8064874369078681,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 0.9973283493092224,
+    "min_clearance_m": -0.009174892813990976,
+    "incidents": 2,
+    "contact_union_physics_s": 0.14,
+    "contacts": 5
+  },
+  {
+    "name": "baseline-line",
+    "exit": 0,
+    "actor_release": false,
+    "initial_actor": [],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 6,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 4.214478886949642,
+    "time_to_first_pickup_s": 0.9119929650000245,
+    "error": null,
+    "qualified": true,
+    "rtf": 1.0005807233847734,
+    "min_clearance_m": null,
+    "incidents": 0,
+    "contact_union_physics_s": 0.0,
+    "contacts": 0
+  },
+  {
+    "name": "syncA",
+    "exit": 0,
+    "actor_release": true,
+    "initial_actor": [
+      7.4,
+      1.0
+    ],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "loop",
+        "start": [
+          7.4,
+          1,
+          0
+        ],
+        "waypoints": [
+          [
+            7.4,
+            1
+          ],
+          [
+            7.4,
+            7
+          ]
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 6,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 4.8422693451901235,
+    "time_to_first_pickup_s": 0.8986868540000046,
+    "error": null,
+    "qualified": true,
+    "rtf": 0.9980944922776757,
+    "min_clearance_m": -0.006742467404084351,
+    "incidents": 1,
+    "contact_union_physics_s": 0.256,
+    "contacts": 10
+  },
+  {
+    "name": "syncB",
+    "exit": 1,
+    "actor_release": true,
+    "initial_actor": [
+      7.4,
+      1.0
+    ],
+    "tactical": false,
+    "fixture": "line",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "loop",
+        "start": [
+          7.4,
+          1,
+          0
+        ],
+        "waypoints": [
+          [
+            7.4,
+            1
+          ],
+          [
+            7.4,
+            7
+          ]
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 0,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 1.5906187201905102,
+    "time_to_first_pickup_s": null,
+    "error": "AssertionError: no physical pickup through driver intake binding",
+    "qualified": true,
+    "rtf": 0.9996519335984106,
+    "min_clearance_m": -0.01088997300943717,
+    "incidents": 2,
+    "contact_union_physics_s": 0.968,
+    "contacts": 38
+  },
+  {
+    "name": "syncKeep",
+    "exit": 0,
+    "actor_release": true,
+    "initial_actor": [
+      7.4,
+      1.0
+    ],
+    "tactical": true,
+    "fixture": "line",
+    "actors": [
+      {
+        "role": "opponent",
+        "behavior": "loop",
+        "start": [
+          7.4,
+          1,
+          0
+        ],
+        "waypoints": [
+          [
+            7.4,
+            1
+          ],
+          [
+            7.4,
+            7
+          ]
+        ]
+      }
+    ],
+    "seed": 71,
+    "camera_seed": 0,
+    "collected": 2,
+    "elapsed_physics_s": 8.0,
+    "max_displacement_m": 4.1706197723309115,
+    "time_to_first_pickup_s": 3.2604747660000157,
+    "error": null,
+    "qualified": true,
+    "rtf": 1.000708273340157,
+    "min_clearance_m": -0.026395511914147463,
+    "incidents": 1,
+    "contact_union_physics_s": 0.12,
+    "contacts": 3
+  }
+]

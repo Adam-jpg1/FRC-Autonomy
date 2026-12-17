@@ -8,7 +8,12 @@ Per trial:
 * ``min_clearance_m``: smallest signed edge-to-edge distance to any robot
   (negative = overlap depth);
 * ``contacts``: number of separate contact episodes (clearance < 0);
-* ``contact_s``: total time in contact;
+* ``contact_s``: legacy host-clock pair seconds between consecutive overlaps;
+* ``contact_pair_physics_s`` and ``contact_union_physics_s``: estimated pair
+  seconds and elapsed seconds touching any actor, using each sampled state
+  until the next physics tick sample. No extrapolation past the last row.
+  Independently sampled NT topics limit onset accuracy. Missing telemetry
+  or an invalid clock leaves both estimates unavailable;
 * ``initiated_by_us``: contact episodes where OUR velocity toward the other
   robot at onset exceeded the other robot's velocity toward us;
 * ``rel_speed_mps``: closing speed at the onset of the worst episode;
@@ -138,8 +143,16 @@ def contact_incidents(rows, merge_gap_s=MERGE_GAP_S):
 
 
 def trial_contacts(rows):
+    rows = list(rows)
+    ticks = [r.get("ticks") for r in rows]
+    usable = (len(rows) >= 2 and all(isinstance(t, int) and t >= 0 for t in ticks)
+              and ticks[-1] > ticks[0] and all(b >= a for a, b in zip(ticks, ticks[1:]))
+              and all(r.get("truth") and r.get("robots") is not None
+                      and len(r["robots"]) % 4 == 0 for r in rows))
+    pair_ticks = union_ticks = previous_count = 0
     rows = [r for r in rows if r.get("truth")]
-    out = dict(min_clearance_m=None, contacts=0, contact_s=0.0, initiated_by_us=0,
+    out = dict(contact_pair_physics_s=None, contact_union_physics_s=None,
+               min_clearance_m=None, contacts=0, contact_s=0.0, initiated_by_us=0,
                rel_speed_mps=None, near_misses=0, worst_t=None, samples=len(rows))
     if not rows:
         return out
@@ -149,6 +162,12 @@ def trial_contacts(rows):
     for r in rows:
         x, y, h = r["truth"][:3]
         robots = _groups(r.get("robots") or [], 4)
+        if usable and prev is not None:
+            elapsed = r["ticks"] - prev["ticks"]
+            pair_ticks += previous_count * elapsed
+            if previous_count:
+                union_ticks += elapsed
+        previous_count = 0
         dt = r["t"] - prev["t"] if prev else 0.0
         for i, (rx, ry, rh, _) in enumerate(robots):
             c = box_clearance(x, y, h, OWN_HALF, rx, ry, rh, OTHER_HALF)
@@ -156,6 +175,7 @@ def trial_contacts(rows):
                 worst, out["worst_t"] = c, r["t"]
             was = state.get(i, (False, False))
             if c < 0:
+                previous_count += 1
                 out["contact_s"] += dt if was[0] else 0.0
                 if not was[0]:
                     out["contacts"] += 1
@@ -183,6 +203,9 @@ def trial_contacts(rows):
                 else:
                     state[i] = (False, was[1])
         prev = r
+    if usable:
+        out["contact_pair_physics_s"] = pair_ticks * 0.004
+        out["contact_union_physics_s"] = union_ticks * 0.004
     out["near_misses"] += sum(1 for v in state.values() if v[1] and not v[0])
     out["min_clearance_m"] = None if worst == math.inf else worst
     inc = contact_incidents(rows)

@@ -1052,6 +1052,8 @@ class PerceptionApp:
         """The motion reference's local speed cap: never above the visibility cap,
         so Java's bounded position correction cannot exceed it either."""
         v = self.last_visibility
+        if v and v.get("ceiling_mps") is not None:
+            return min(max_speed, v["ceiling_mps"])
         return min(max_speed, v["cap_mps"]) if v and v.get("limited") else max_speed
 
     def _direction_speed_cap(self, pose_estimate, now: float):
@@ -1096,7 +1098,8 @@ class PerceptionApp:
         cap = vis.speed_cap(pose.x, pose.y, vx, vy, nav.own_half_length_m or half,
                             nav.own_half_width_m or half, pose.theta, now,
                             other_robot_half_side(self.cfg))
-        self.last_visibility = dict(cap_mps=cap.cap_mps, observed_m=cap.observed_m,
+        self.last_visibility = dict(cap_mps=cap.cap_mps, ceiling_mps=cap.ceiling_mps,
+                                    observed_m=cap.observed_m,
                                     direction_rad=cap.direction_rad, limited=cap.limited,
                                     reason=cap.reason)
         if not cap.limited:

@@ -1,6 +1,43 @@
 """Local simulation only. SDL supplies standardized Xbox axes, never motor commands."""
 
 
+import json
+import math
+
+
+def validate_recording(samples, seconds):
+    """Validate the entire Xbox log before enabling the simulated driver."""
+    if not isinstance(samples, list) or not samples or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("expected a nonempty array and positive finite duration")
+    previous = None
+    for index, sample in enumerate(samples):
+        if not isinstance(sample, dict):
+            raise ValueError(f"invalid sample {index}")
+        t, axes = sample.get("t"), sample.get("axes")
+        if (type(t) not in (int, float) or not 0 <= t <= seconds
+                or (t != 0 if previous is None else not previous < t <= previous + .25)):
+            raise ValueError(f"sample {index} must start at zero or advance by at most 250 ms")
+        if (not isinstance(axes, list) or len(axes) != 6
+                or any(type(v) not in (int, float) or not -1 <= v <= 1 for v in axes)
+                or axes[2] < 0 or axes[3] < 0):
+            raise ValueError(f"sample {index} requires six numeric Xbox axes with nonnegative triggers")
+        previous = t
+    if seconds - previous > .25:
+        raise ValueError("driver capture must span the trial within 250 ms")
+
+
+def read_recording(path, seconds):
+    def unique_keys(pairs):
+        sample = dict(pairs)
+        if len(sample) != len(pairs):
+            raise ValueError("duplicate keys in driver recording")
+        return sample
+
+    samples = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    validate_recording(samples, seconds)
+    return samples
+
+
 def normalize(left_x, left_y, trigger, right_x, right_y):
     def stick(v):
         return max(-1.0, min(v / 32767.0, 1.0))

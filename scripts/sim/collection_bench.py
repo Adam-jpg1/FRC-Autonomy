@@ -30,6 +30,7 @@ Extra environment per policy variant: ``--variant LABEL:KEY=VAL,...``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -142,6 +143,17 @@ def parse(argv=None):
     return a
 
 
+def source_digest(root, patterns):
+    """Fingerprint actual inputs, including uncommitted work and applied team patches."""
+    digest = hashlib.sha256()
+    for pattern in patterns:
+        for path in sorted(root.glob(pattern)):
+            if path.is_file():
+                digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def main(argv=None) -> int:
     a = parse(argv)
     a.team = a.team.resolve()
@@ -149,6 +161,16 @@ def main(argv=None) -> int:
     mpath = a.out / "manifest.json"
     meta = dict(cases=a.cases, policies=a.policies, variants=a.variant, seeds=a.seeds,
                 seconds=a.seconds, extra=a.extra, cwd=os.getcwd())
+    meta.update(team_source=source_digest(a.team, ["src/main/**/*", "vendordeps/*.json", "*.gradle"]),
+                autonomy_source=source_digest(Path(__file__).resolve().parents[2],
+                    ["run.py", "frc_perception/**/*.py", "scripts/**/*.py", "nt_bridge/nt_bridge/*.py"]),
+                simulation_env={k: hashlib.sha256(v.encode()).hexdigest() for k, v in os.environ.items()
+                                if k.startswith("FRC_SIM_") or k == "FRC_CAMERA_SEED"})
+    if mpath.exists():
+        previous = json.loads(mpath.read_text())
+        changed = [key for key in meta if previous.get(key) != meta[key]]
+        if changed:
+            raise ValueError(f"incompatible benchmark inputs {changed}, choose a new --out")
     trials = load_manifest(mpath, plan(a.cases, a.policies, a.variant, a.seeds))
     save_manifest(mpath, trials, meta)
     queue = todo(trials, a.retry)

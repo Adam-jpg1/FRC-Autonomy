@@ -79,3 +79,17 @@ def test_suites_cover_the_required_cases_and_seed_sets_are_disjoint():
 def test_suite_expands_to_cases_on_the_command_line():
     a = cb.parse(["--team", ".", "--out", "x", "--suite", "uncrowded", "--seed-set", "tuning"])
     assert a.cases == cb.SUITES["uncrowded"] and a.seeds == cb.SEEDS["tuning"]
+
+
+def test_resume_rejects_incompatible_evidence(tmp_path):
+    import pytest
+    team = tmp_path / "team"
+    team.mkdir()
+    args = ["--team", str(team), "--out", str(tmp_path), "--cases", "line",
+            "--seeds", "1", "--dry-run"]
+    assert cb.main(args) == cb.main(args) == 0
+    with pytest.raises(ValueError, match="incompatible"):
+        cb.main(args + ["--seconds", "5"])
+    (team / "build.gradle").write_text("changed")
+    with pytest.raises(ValueError, match="incompatible"):
+        cb.main(args)

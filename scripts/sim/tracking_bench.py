@@ -8,17 +8,17 @@ boxes into tracks.  Ground truth is used only to score the result.
 
     python scripts/sim/tracking_bench.py                       # default table
     python scripts/sim/tracking_bench.py --seeds 1 2 3 4 5 --json out.json
-    python scripts/sim/tracking_bench.py --layouts front rear120 --markdown
+    python scripts/sim/tracking_bench.py --layouts front rear:120
 
 What this measures: the tracker's behaviour for the synthetic detector's error
 model.  It does NOT measure the real camera, the real detector or localisation
 (our own pose is taken as exact here so tracker error is isolated).
 
-Prediction is the production constant-velocity extrapolation from the track's
-last update; the "covered" column is the fraction of horizons where the truth
-lay inside the uncertainty radius the crossing check actually uses
-(``crossing_uncertainty_mps`` x time, capped at ``crossing_max_uncertainty_m``)
-plus the occupied-radius difference between the track and the true robot.
+Prediction coverage uses the predictor's uncertainty radius plus the
+nonnegative footprint radius surplus. Legacy uses crossing uncertainty growth.
+The historical cv_* output keys mean ordinary (including curved) motion.
+Abrupt forecasts overlap the affected actor's scripted acceleration interval.
+Only matched tracks at most 250 ms old contribute to forecast errors.
 """
 
 from __future__ import annotations
@@ -97,7 +97,12 @@ def ours_spin(x, y, h0, rate) -> Motion:
     return lambda t: (x, y, h0 + rate * t)
 
 
-# (name, our motion, [(other motion, is_red)], duration, maneuver times)
+def _abrupt(maneuvers, actor, start, horizon):
+    return any(i == actor and start < end and start + horizon > onset
+               for i, onset, end in maneuvers)
+
+
+# Scenario values end with (actor index, onset, end) acceleration intervals.
 def scenarios():
     return {
         # Clear, predictable motion in front of a front camera.
@@ -107,10 +112,10 @@ def scenarios():
         # Abrupt: reversal and hard braking (4.5 m/s^2 class decelerations).
         "reverse": (ours_fixed(4.0, 4.0, 0.0),
                     [(profile(7.0, 2.0, math.pi / 2, [2.0, (1.5, 0.0), (0.9, -4.44), (2.0, 0.0)]), True)],
-                    4.0, (1.5,)),
+                    4.0, ((0, 1.5, 2.4),)),
         "brake": (ours_fixed(4.0, 4.0, 0.0),
                   [(profile(7.0, 1.6, math.pi / 2, [2.5, (1.2, 0.0), (0.6, -4.17), (3.0, 0.0)]), True)],
-                  4.0, (1.2,)),
+                  4.0, ((0, 1.2, 1.8),)),
         # Stationary robot while we rotate (stability / projection timing).
         "parked_turn": (ours_spin(4.0, 4.0, -0.4, 0.8), [(parked(6.5, 4.0, 0.3), True)], 1.0, ()),
         # The Phase 1 parked-blocker start: 0.44 m edge gap, we turn away.
@@ -130,7 +135,7 @@ def scenarios():
                  [(straight(11.0, 1.5, math.pi / 2, 1.2), True), (parked(10.0, 5.5, 0.4), True),
                   (arc(8.2, 4.0, 2.6, 1.3, 0.0), False), (straight(5.0, 6.5, -0.2, 1.0), False),
                   (profile(6.0, 2.0, 0.3, [1.5, (1.0, 0.0), (0.7, -4.3), (3.0, 0.0)]), True)],
-                 6.0, (1.0,)),
+                 6.0, ((4, 1.0, 1.7),)),
     }
 
 
@@ -193,7 +198,7 @@ def run(name: str, center: str, layout: str, seed: int) -> dict:
     false_cycles = 0
     cycles = 0
     first_seen: Dict[int, float] = {}
-    correction: Dict[float, Optional[float]] = {m: None for m in maneuvers}
+    correction: Dict[float, Optional[float]] = {m: None for _, m, _ in maneuvers}
     frame = 0
     sigma_rate = cfg.navigation.crossing_uncertainty_mps
     sigma_cap = cfg.navigation.crossing_max_uncertainty_m
@@ -260,18 +265,18 @@ def run(name: str, center: str, layout: str, seed: int) -> dict:
                 tvx, tvy = (ax - sx) / d, (ay - sy) / d
                 ev = math.hypot(tr.vx - tvx, tr.vy - tvy)
                 vel_err.append(ev)
-                in_maneuver = any(0.0 <= t - m <= 1.0 for m in maneuvers)
+                in_maneuver = _abrupt(maneuvers, i, tr.last_seen, d)
                 if not in_maneuver:
                     vel_err_cv.append(ev)
-                for m in maneuvers:
-                    if t >= m and correction[m] is None and ev < 0.5 and t - m > 0.05:
+                for actor, m, _ in maneuvers:
+                    if i == actor and tr.last_seen > m + 0.05 and correction[m] is None and ev < 0.5:
                         correction[m] = t - m
             for h in HORIZONS:
                 if t + h > duration:
                     continue
                 gx, gy, _ = others[i][0](t + h)
                 lead = stale + h
-                abrupt = any(t <= m <= t + h + 0.5 for m in maneuvers)
+                abrupt = _abrupt(maneuvers, i, t, h)
                 size_gap = max(0.0, (tr.radius_m or true_radius) - true_radius)
                 for model in MODELS:
                     if model == "legacy":
@@ -306,7 +311,8 @@ def run(name: str, center: str, layout: str, seed: int) -> dict:
         cv = [e for e, _, a in rows if not a]
         ab = [e for e, _, a in rows if a]
         out["prediction"].setdefault(model, {})[str(h)] = {
-            "n": len(rows), "cv_p50": q(cv, .5), "cv_p95": q(cv, .95), "abrupt_p50": q(ab, .5),
+            "n": len(rows), "ordinary_n": len(cv), "abrupt_n": len(ab),
+            "cv_p50": q(cv, .5), "cv_p95": q(cv, .95), "abrupt_p50": q(ab, .5),
             "abrupt_p95": q(ab, .95),
             "covered": round(sum(c for _, c, _ in rows) / len(rows), 3) if rows else None,
         }
@@ -352,13 +358,13 @@ def summary(rows: List[dict]) -> str:
     return "\n".join(lines)
 
 
-def prediction_table(rows: List[dict], horizons=("0.25", "0.5", "1.0", "1.5")) -> str:
+def prediction_table(rows: List[dict], horizons=tuple(map(str, HORIZONS))) -> str:
     """Pooled over scenarios: median of per-run medians, and coverage."""
-    out = ["| centre model | predictor | " + " | ".join(
-        f"{h} s p50 cv / abrupt / covered" for h in horizons) + " |",
-        "|---|---|" + "---|" * len(horizons)]
-    for center in sorted({r["center"] for r in rows}):
-        g = [r for r in rows if r["center"] == center]
+    out = ["| centre model | cameras | predictor | " + " | ".join(
+        f"{h} s p50 ordinary / abrupt / covered" for h in horizons) + " |",
+        "|---|---|---|" + "---|" * len(horizons)]
+    for center, layout in sorted({(r["center"], r["layout"]) for r in rows}):
+        g = [r for r in rows if r["center"] == center and r["layout"] == layout]
         for model in MODELS:
             cells = []
             for h in horizons:
@@ -366,7 +372,7 @@ def prediction_table(rows: List[dict], horizons=("0.25", "0.5", "1.0", "1.5")) -
                 cells.append("{} / {} / {}".format(_med([x["cv_p50"] for x in p]),
                                                    _med([x["abrupt_p50"] for x in p]),
                                                    _med([x["covered"] for x in p])))
-            out.append(f"| {center} | {model} | " + " | ".join(cells) + " |")
+            out.append(f"| {center} | {layout} | {model} | " + " | ".join(cells) + " |")
     return "\n".join(out)
 
 

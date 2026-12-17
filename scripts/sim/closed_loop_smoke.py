@@ -40,18 +40,11 @@ def run(args):
         pad = Gamepad()
     driver = None
     if args.driver_log:
-        driver = json.loads(args.driver_log.read_text())
-        if args.no_assist or args.auto or args.manual or args.no_intake or args.blocked:
-            raise ValueError("driver replay requires an independent trial")
-        previous = -1.
-        for sample in driver:
-            if not previous < sample["t"] <= args.seconds or len(sample["axes"]) != 6 or not all(
-                    -1 <= v <= 1 for v in sample["axes"]):
-                raise ValueError("expected increasing elapsed seconds and six finite Xbox axes")
-            previous = sample["t"]
-        if not driver or driver[0]["t"] != 0 or any(
-                b["t"]-a["t"]>.25 for a,b in zip(driver,driver[1:])) or args.seconds-previous>.25:
-            raise ValueError("driver capture must span the trial with no gaps above 250 ms")
+        from gamepad import read_recording
+        if (not os.environ.get("FRC_SIM_SESSION") or args.no_assist or args.auto
+                or args.manual or args.no_intake or args.blocked):
+            raise ValueError("driver replay requires an isolated simulation trial")
+        driver = read_recording(args.driver_log, args.seconds)
     nt = ntcore.NetworkTableInstance.create()
     nt.setServer("127.0.0.1", 5810)
     nt.startClient4("7447-local-trial")
@@ -405,6 +398,9 @@ def run(args):
             if values:
                 result[name] = {str(q): values[round((len(values)-1)*q/100)] for q in (50,95,99,100)}
         result["pieces_per_minute"] = result["collected"]*60/rows[-1]["t"]
+        if capture:
+            from gamepad import validate_recording
+            validate_recording(capture, args.seconds)
         result["passed"] = True
     except BaseException as exc:
         # Recorded so a failed trial can be classified later (benchmark

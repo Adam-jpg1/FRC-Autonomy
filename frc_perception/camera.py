@@ -767,6 +767,19 @@ def build_camera_manager(
     hardware-free development mode works.
     """
     replay_paths = replay_paths or {}
+    if replay_paths:
+        # Validate the entire selection before constructing any source. A typo
+        # or omitted stream must never fall through to live capture.
+        enabled = [c for c in cameras if c.enabled]
+        expected = {c.name for c in enabled}
+        if set(replay_paths) != expected or len(enabled) != len(expected):
+            raise ValueError(f"replay requires exactly the enabled camera names {sorted(expected)}")
+        for camera in enabled:
+            if camera.backend != "device":
+                raise ValueError(f"cannot combine replay with {camera.backend} capture")
+            path = replay_paths[camera.name]
+            if not (os.path.isfile(path) or os.path.isdir(path)):
+                raise ValueError(f"replay for {camera.name} requires a local file or directory")
     sources: List[FrameSource] = []
     for cfg in cameras:
         if not cfg.enabled:

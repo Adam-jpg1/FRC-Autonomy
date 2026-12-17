@@ -555,6 +555,8 @@ def parse_replay(values: Optional[List[str]]) -> Dict[str, str]:
         if "=" not in item:
             raise SystemExit(f"--replay expects NAME=PATH, got {item!r}")
         name, path = item.split("=", 1)
+        if not name.strip() or not path.strip() or name.strip() in mapping:
+            raise SystemExit("--replay requires unique names and nonempty paths")
         mapping[name.strip()] = path.strip()
     return mapping
 
@@ -706,7 +708,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cam.use_for_apriltags = False
 
     if args.check:
-        return run_check(cfg, root, probe_cameras=not args.no_camera_probe)
+        return run_check(cfg, root, probe_cameras=not (args.no_camera_probe or args.replay))
 
     from frc_perception.app import PerceptionApp
     from frc_perception.logging_setup import setup_logging

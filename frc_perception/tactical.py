@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -275,11 +275,10 @@ class TacticalPlanner:
 
     # -- robot occupancy ----------------------------------------------------
     def _robot_edges(self, x: np.ndarray, y: np.ndarray, times: np.ndarray,
-                     robots: Sequence[RobotState], comfort: bool) -> np.ndarray:
-        """Edge-to-edge clearance (N x T) minus the prediction growth (and,
+                     robots: Sequence[RobotState], comfort: bool) -> Iterator[np.ndarray]:
+        """Yield each track's edge-to-edge clearance (N x T) minus the prediction growth (and,
         for the hard check, minus the margin that robot gets)."""
         lim = self.lim
-        out = np.full(x.shape, np.inf)
         for r in robots:
             if comfort:
                 margin = 0.0
@@ -295,8 +294,7 @@ class TacticalPlanner:
                 grow = grow + lim.growth_rate_mps * tau
             edge = (np.hypot(x - rx[None, :], y - ry[None, :]) - lim.own_radius_m - r.radius_m
                     - grow[None, :] - margin)
-            out = np.minimum(out, edge)
-        return out
+            yield edge
 
     # -- main ------------------------------------------------------------------
     def choose(self, pose: Tuple[float, float, float], v0: Tuple[float, float],
@@ -334,21 +332,26 @@ class TacticalPlanner:
         ts = np.arange(0.0, tail + 1e-9, lim.step_s)
         sx, sy = _react_then_brake(v0, U, lim.max_accel_mps2, lim.react_s, lim.brake_mps2, ts)
         sx, sy = sx + px0, sy + py0
-        rob_hard = self._robot_edges(sx, sy, ts, robots, comfort=False)
+        # Compare against stopping for each track separately. Taking the
+        # nearest obstacle first lets a close rear robot mask a forward hazard.
+        rob_ok = np.ones(N, bool)
+        hold_rob = np.full(ts.shape, np.inf)
+        for edge in self._robot_edges(sx, sy, ts, robots, comfort=False):
+            hold = edge[0]  # option 0 = stop now
+            np.minimum(hold_rob, hold, out=hold_rob)
+            clear = np.all(edge >= 0.0, axis=1)
+            no_worse = (np.all(edge >= np.minimum(hold, 0.0) - 0.01, axis=1)
+                        & (edge[:, -1] >= hold[-1] - 1e-6))
+            rob_ok &= clear | no_worse
         stat_hard = (np.asarray(self.static_clearance(sx.ravel(), sy.ravel())).reshape(sx.shape)
                      - lim.own_radius_m - lim.static_margin_m)
-        hold_rob = rob_hard[0]                 # option 0 = stop now
         hold_stat = stat_hard[0]
         safe = np.ones(N, bool)
         why = [""] * N
-        # Robots: clear at every instant, or (already inside) never worse than stopping.
-        rob_ok = np.all(rob_hard >= 0.0, axis=1)
-        no_worse = np.all(rob_hard >= np.minimum(hold_rob[None, :], 0.0) - 0.01, axis=1) & \
-            (rob_hard[:, -1] >= hold_rob[-1] - 1e-6)
         stat_ok = np.all(stat_hard >= 0.0, axis=1)
         stat_no_worse = np.all(stat_hard >= np.minimum(hold_stat[None, :], 0.0) - 0.01, axis=1)
         for k in range(1, N):
-            if not (rob_ok[k] or no_worse[k]):
+            if not rob_ok[k]:
                 safe[k], why[k] = False, "robot before we could stop"
             elif not (stat_ok[k] or stat_no_worse[k]):
                 safe[k], why[k] = False, "structure before we could stop"
@@ -424,7 +427,9 @@ class TacticalPlanner:
         secondary = np.zeros(N)
         for tx, ty, tw in list(targets)[1:3]:
             secondary += tw * (math.hypot(tx - px0, ty - py0) - np.hypot(tx - ex, ty - ey))
-        rob_soft = self._robot_edges(hx, hy, th, robots, comfort=True)
+        rob_soft = np.full(hx.shape, np.inf)
+        for edge in self._robot_edges(hx, hy, th, robots, comfort=True):
+            np.minimum(rob_soft, edge, out=rob_soft)
         stat_soft = np.asarray(self.static_clearance(hx.ravel(), hy.ravel())).reshape(hx.shape) - lim.own_radius_m
         deficit_r = np.clip(lim.comfort_robot_m - rob_soft, 0.0, None).mean(axis=1) / max(lim.comfort_robot_m, 1e-6)
         deficit_s = np.clip(lim.comfort_static_m - stat_soft, 0.0, None).mean(axis=1) / max(lim.comfort_static_m, 1e-6)
@@ -433,7 +438,7 @@ class TacticalPlanner:
                  - lim.w_comfort * (deficit_r + 0.5 * deficit_s))
         # Escape: starting inside a margin, room gained by the end of the
         # horizon (capped at the margin) counts for itself.
-        here_rob = float(np.min(rob_hard[0, :1])) if robots else math.inf
+        here_rob = float(hold_rob[0])
         here_stat = float(stat_hard[0, 0])
         if here_rob < 0.0 or here_stat < 0.0:
             m_r = max(lim.parked_margin_m or lim.hard_margin_m, 1e-3)

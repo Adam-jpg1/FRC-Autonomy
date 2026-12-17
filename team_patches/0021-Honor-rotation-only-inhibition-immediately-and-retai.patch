@@ -1,0 +1,101 @@
+From 71ec0a1172c2db0bf5417379fa02617075d0857d Mon Sep 17 00:00:00 2001
+From: Adam Allam <adam.khaled.allam@gmail.com>
+Date: Thu, 17 Dec 2026 07:23:39 +0000
+Subject: [PATCH] Honor rotation-only inhibition immediately and retain
+ obstacles on track count mismatch
+
+---
+ .../frc/robot/commands/autopilot/JetsonDrive.java   |  2 +-
+ .../robot/commands/autopilot/MotionReference.java   |  2 +-
+ .../frc/robot/commands/autopilot/RobotTracks.java   |  6 ++++++
+ .../commands/autopilot/MotionReferenceTest.java     | 13 +++++++++++++
+ .../robot/commands/autopilot/RobotTracksTest.java   |  6 ++++++
+ 5 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+index 4047090..60461e0 100644
+--- a/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
++++ b/src/main/java/frc/robot/commands/autopilot/JetsonDrive.java
+@@ -133,7 +133,7 @@ public final class JetsonDrive {
+         if (useTracks) {
+             var tr = robotTracks.getAtomic();
+             tracksRejection = tr.timestamp == 0 ? "absent"
+-                : tr.timestamp != beat.timestamp ? "stamp" : RobotTracks.rejection(tr.value);
++                : tr.timestamp != beat.timestamp ? "stamp" : RobotTracks.rejection(tr.value, acceptedRobots.length / 3);
+             tracks = tracksRejection == null ? RobotTracks.parse(tr.value) : null;
+             if (edu.wpi.first.wpilibj.RobotBase.isSimulation()) {
+                 SmartDashboard.putString("JetsonDrive/TracksRejected", tracksRejection == null ? "" : tracksRejection);
+diff --git a/src/main/java/frc/robot/commands/autopilot/MotionReference.java b/src/main/java/frc/robot/commands/autopilot/MotionReference.java
+index 98d0e5f..1a2d72e 100644
+--- a/src/main/java/frc/robot/commands/autopilot/MotionReference.java
++++ b/src/main/java/frc/robot/commands/autopilot/MotionReference.java
+@@ -131,7 +131,7 @@ public final class MotionReference {
+             // Local acceleration envelope on the translation vector and on yaw rate.
+             double a = Math.min(ref.maxAccel, Constants.Jetson.MOTION_MAX_ACCEL_MPS2) * dt;
+             double dx = vx - lastVx, dy = vy - lastVy, d = Math.hypot(dx, dy);
+-            if (d > a && d > 0) {
++            if (!ref.translationInhibited && d > a && d > 0) {
+                 vx = lastVx + dx * a / d;
+                 vy = lastVy + dy * a / d;
+             }
+diff --git a/src/main/java/frc/robot/commands/autopilot/RobotTracks.java b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+index 5530ba5..5803c33 100644
+--- a/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
++++ b/src/main/java/frc/robot/commands/autopilot/RobotTracks.java
+@@ -49,6 +49,12 @@ public final class RobotTracks {
+     }
+ 
+     /** Reason a packet was rejected, or null when it is acceptable. */
++    static String rejection(double[] v, int expectedCount) {
++        String reason = rejection(v);
++        if (reason != null) return reason;
++        return v[2] == expectedCount ? null : "count";
++    }
++
+     public static String rejection(double[] v) {
+         if (v == null || v.length < 3) return "length";
+         for (double d : v) {
+diff --git a/src/test/java/frc/robot/commands/autopilot/MotionReferenceTest.java b/src/test/java/frc/robot/commands/autopilot/MotionReferenceTest.java
+index c86f5b9..d849203 100644
+--- a/src/test/java/frc/robot/commands/autopilot/MotionReferenceTest.java
++++ b/src/test/java/frc/robot/commands/autopilot/MotionReferenceTest.java
+@@ -103,6 +103,19 @@ class MotionReferenceTest {
+         }
+     }
+ 
++    @Test
++    void rotationOnlyWhileTranslating() {
++        var t = new MotionReference.Tracker();
++        t.reset(new ChassisSpeeds(2, -1, 1.0));
++        double[] p = packet(7, 1.0, 1.0, 1.0, 8, 4, 0);
++        p[12] = 1;
++        var out = t.step(MotionReference.parse(p, 7), 0, new Pose2d(8, 4, new Rotation2d()), 0.02);
++        assertEquals(0.0, out.vxMetersPerSecond, 1e-9);
++        assertEquals(0.0, out.vyMetersPerSecond, 1e-9);
++        assertEquals(1.0, out.omegaRadiansPerSecond, 1e-9);
++        assertEquals("rotate_only", t.state);
++    }
++
+     @Test
+     void translationInhibitedKeepsOnlyRotation() {
+         var t = new MotionReference.Tracker();
+diff --git a/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java b/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
+index 86b797c..2cee35d 100644
+--- a/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
++++ b/src/test/java/frc/robot/commands/autopilot/RobotTracksTest.java
+@@ -12,6 +12,12 @@ import edu.wpi.first.math.geometry.Rotation2d;
+ import org.junit.jupiter.api.Test;
+ 
+ class RobotTracksTest {
++    @Test
++    void emptyTracksCannotReplaceNonemptyLegacyObstacles() {
++        assertEquals("count", RobotTracks.rejection(packet(), 1));
++        assertNull(RobotTracks.rejection(packet(), 0));
++    }
++
+     private static double[] packet(double[]... rows) {
+         double[] out = new double[3 + rows.length * RobotTracks.STRIDE];
+         out[0] = 1;
+-- 
+2.56.1
+

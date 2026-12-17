@@ -1,0 +1,80 @@
+[
+  {
+    "name": "manual",
+    "exit": 0,
+    "classification": "qualified_smoke",
+    "qualified": true,
+    "passed": true,
+    "error": null,
+    "initial_actor": [],
+    "actor_release": false,
+    "fixture": "line",
+    "seed": 71,
+    "camera_seed": 0,
+    "incidents": 0,
+    "contact_s": 0.0,
+    "clearance_m": null,
+    "pickups": {
+      "available": 6,
+      "final": 6,
+      "duration_s": 4.0,
+      "t25_s": 1.6400000000000001,
+      "t50_s": 1.9000000000000001,
+      "t80_s": 2.404,
+      "t90_s": 2.66,
+      "t100_s": 2.66,
+      "at5s": null,
+      "at10s": null,
+      "at15s": null,
+      "at30s": null,
+      "marginal_pps": [
+        1.5
+      ],
+      "search_reason_s": 0.8999999999999999,
+      "search_before_complete_s": 0.0,
+      "tail_after_90_s": 0.0
+    }
+  },
+  {
+    "name": "waves",
+    "exit": 0,
+    "classification": "qualified_smoke",
+    "qualified": true,
+    "passed": true,
+    "error": null,
+    "initial_actor": [],
+    "actor_release": false,
+    "fixture": "waves",
+    "seed": 71,
+    "camera_seed": 0,
+    "incidents": 0,
+    "contact_s": 0.0,
+    "clearance_m": null,
+    "pickups": {
+      "available": 36,
+      "final": 27,
+      "duration_s": 30.004,
+      "t25_s": 1.816,
+      "t50_s": 11.656,
+      "t80_s": null,
+      "t90_s": null,
+      "t100_s": null,
+      "at5s": 9,
+      "at10s": 9,
+      "at15s": 18,
+      "at30s": 27,
+      "marginal_pps": [
+        1.8,
+        0.0,
+        1.8,
+        1.0,
+        0.6,
+        0.2,
+        0.0
+      ],
+      "search_reason_s": 19.215999999999998,
+      "search_before_complete_s": 19.215999999999998,
+      "tail_after_90_s": null
+    }
+  }
+]

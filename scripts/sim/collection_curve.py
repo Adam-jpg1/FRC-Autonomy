@@ -1,9 +1,9 @@
 """Collection-curve metrics from one closed-loop trial (physics-tick time base).
 
-Time zero is the first sampled row, recorded when Jetson drive is held;
-t = 0.004 * (ticks - first ticks), the same base execution_report uses for
-last_pickup_s. ``available`` is the fixture's piece count (the final count
-for fixtures without a known total).
+Use the harness start and end physics ticks, falling back to the sampled
+range for older logs. Checkpoints hold the most recent counter reading.
+Availability means the fixture inventory through the recorded window,
+including scheduled synthetic waves. Unknown inventory has no percentage.
 
 Searching time is measured two ways, both reported:
 * ``search_reason_s``: physics time with the Jetson's stated reason
@@ -17,28 +17,26 @@ Searching time is measured two ways, both reported:
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
+if __package__:
+    from .fixtures import FUEL, WAVES
+else:
+    from fixtures import FUEL, WAVES
+
 TICK_S = 0.004
-FRACTIONS = (0.5, 0.8, 0.9, 1.0)
+FRACTIONS = (0.25, 0.5, 0.8, 0.9, 1.0)
 CHECKPOINTS = (5.0, 10.0, 15.0, 30.0)
 WINDOW_S = 5.0
 
 
-def _available(trial):
-    m = trial["metrics"]
-    try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from fixtures import FUEL  # noqa: E402
-
-        pieces = FUEL.get(m.get("fixture"))
-        if pieces:
-            return len(pieces)
-    except Exception:
-        pass
-    return None
+def _available(fixture, elapsed_ticks):
+    if fixture == "waves":
+        return len(FUEL[fixture]) + sum(t <= elapsed_ticks for t, _, _ in WAVES)
+    if fixture in FUEL:
+        return len(FUEL[fixture])
+    return {"single": 1, "wall": 1, "empty": 0}.get(fixture)
 
 
 def curve(trial_path) -> dict:
@@ -46,13 +44,26 @@ def curve(trial_path) -> dict:
     rows = [r for r in trial["rows"] if isinstance(r.get("ticks"), int)]
     if not rows:
         return {}
-    t0 = rows[0]["ticks"]
+    m = trial["metrics"]
+    t0 = m.get("initial_ticks", rows[0]["ticks"])
+    finish = m.get("end_ticks", rows[-1]["ticks"])
+    last_tick, last_count = t0, 0
+    for row in rows:
+        if not last_tick <= row["ticks"] <= finish or row["collected"] < last_count:
+            raise ValueError("nonmonotonic physics clock or pickup counter")
+        last_tick, last_count = row["ticks"], row["collected"]
     pts = [(TICK_S * (r["ticks"] - t0), r["collected"], r.get("reason") or "") for r in rows]
-    end = pts[-1][0]
+    end = TICK_S * (finish - t0)
     final = pts[-1][1]
-    available = _available(trial) or final
+    available = _available(m.get("fixture"), finish - t0)
+    if available is not None and final > available:
+        # Fixture definitions can change between recording and analysis.
+        available = None
     out = dict(available=available, final=final, duration_s=end)
     for f in FRACTIONS:
+        if not available:
+            out[f"t{int(f * 100)}_s"] = None
+            continue
         need = f * available
         out[f"t{int(f * 100)}_s"] = next((t for t, c, _ in pts if c >= need - 1e-9), None)
     for cp in CHECKPOINTS:
@@ -61,7 +72,7 @@ def curve(trial_path) -> dict:
     marginal = []
     w = 0.0
     while w < end:
-        a = next((c for t, c, _ in reversed(pts) if t <= w), 0)
+        a = next((c for t, c, _ in reversed(pts) if t <= w), 0) if w else 0
         b = next((c for t, c, _ in reversed(pts) if t <= min(w + WINDOW_S, end)), a)
         marginal.append(round((b - a) / min(WINDOW_S, end - w), 3))
         w += WINDOW_S
@@ -76,7 +87,7 @@ def curve(trial_path) -> dict:
     out["search_reason_s"] = search
     out["search_before_complete_s"] = before
     t90 = out["t90_s"]
-    out["tail_after_90_s"] = None if t90 is None else (out["t100_s"] or end) - t90
+    out["tail_after_90_s"] = None if t90 is None else done - t90
     return out
 
 
