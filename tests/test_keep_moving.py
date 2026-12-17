@@ -1,0 +1,153 @@
+"""Keep moving: a stopped rover with open space must reposition, not wait.
+
+The parked-blocker situation from the live bench (`parked`): our rover starts
+with a parked robot 1.3 m ahead, inside its safety margin, and every route is
+rejected.  A competitive driver backs out and goes somewhere useful; holding
+still for the whole trial is the behaviour being replaced.  Synthetic tracks
+and a kinematic integrator: decision logic only, not a camera or robot test.
+"""
+from __future__ import annotations
+
+import math
+
+from frc_perception.config import load_config
+from frc_perception.field_geometry import parse_field_geometry
+from frc_perception.planning_navigator import PlanningNavigator
+from frc_perception.types import LocalizationSource, ObjectRole, Pose2d, PoseEstimate, Track
+
+
+def nav(keep=True):
+    cfg = load_config("rover_mono").navigation
+    cfg.drive_profile = "holonomic"
+    cfg.opponent_radius_m = 0.7
+    cfg.own_robot_radius_m = 0.6
+    cfg.keep_moving = keep
+    # The live bench configuration: coverage collection with its neutral-zone
+    # search points (CollectionConfig.search_regions).
+    cfg.collection.enabled = True
+    cfg.collection.coverage = True
+    geometry = parse_field_geometry({"schema": "frc-field-geometry/1", "id": "t", "verified": True,
+                                     "field": {"length_m": 16.5, "width_m": 8.0}, "obstacles": []})
+    n = PlanningNavigator(cfg, geometry)
+    n.drive_profile = "holonomic"
+    n.set_cameras([(0.3, 0.0, 0.0, math.radians(70.0))], 6.0, 0.5)
+    return n, cfg
+
+
+def est(x, y, th, t):
+    return PoseEstimate(Pose2d(x, y, th), True, LocalizationSource.ODOMETRY_ONLY, t,
+                        odometry_fresh=True, quality=0.5)
+
+
+def robot(tid, x, y, t, vx=0.0, vy=0.0):
+    return Track(tid, "robot", ObjectRole.UNKNOWN, x=x, y=y, vx=vx, vy=vy, last_seen=t,
+                 velocity_valid=True, kind="robot", confidence=0.9, hit_count=30, velocity_sigma=0.02)
+
+
+def fuel(tid, x, y, t):
+    return Track(tid, "fuel", ObjectRole.GAME_PIECE, x=x, y=y, last_seen=t, kind="fuel",
+                 confidence=0.9, hit_count=30)
+
+
+def run(n, x, y, th, tracks_fn, seconds=3.0, dt=0.05):
+    log = []
+    t = 0.0
+    while t < seconds:
+        tracks = tracks_fn(t)
+        robots = [k for k in tracks if k.kind == "robot"]
+        fuels = [k for k in tracks if k.kind == "fuel"]
+        m = n.plan(est(x, y, th, t), fuels, robots, t)
+        if m.field_relative:
+            vx, vy = m.vx_mps, m.vy_mps
+        else:
+            vx = math.cos(th) * m.vx_mps - math.sin(th) * m.vy_mps
+            vy = math.sin(th) * m.vx_mps + math.cos(th) * m.vy_mps
+        if m.hard_stop or m.translation_inhibited:
+            vx = vy = 0.0
+        log.append((t, x, y, th, math.hypot(vx, vy), m.stop_reason, m.reason))
+        x, y, th = x + vx * dt, y + vy * dt, th + (0.0 if m.hard_stop else m.omega_radps) * dt
+        t += dt
+    return log
+
+
+PARKED = (7.3, 3.8)
+
+
+def parked_world(t):
+    return [robot(1, *PARKED, t), fuel(10, 7.9, 3.8, t)]
+
+
+def edge(x, y):
+    return math.hypot(x - PARKED[0], y - PARKED[1]) - 0.6 - 0.7
+
+
+def test_parked_blocker_baseline_holds_still():
+    # Documents the replaced behaviour: with keep_moving off the rover waits.
+    n, _ = nav(keep=False)
+    log = run(n, 6.0, 3.8, 0.0, parked_world, seconds=1.5)
+    assert max(r[4] for r in log) < 0.05
+    assert any(r[5] == "no_route" for r in log)
+
+
+def test_parked_blocker_rover_backs_out_and_keeps_working():
+    n, cfg = nav(keep=True)
+    log = run(n, 6.0, 3.8, 0.0, parked_world, seconds=3.0)
+    start_edge = edge(6.0, 3.8)
+    # never closer to the parked robot than where it started
+    assert min(edge(r[1], r[2]) for r in log) >= start_edge - 0.02
+    # moving almost the whole time: stationary for at most 0.3 s in total
+    still = sum(0.05 for r in log if r[4] < 0.05)
+    assert still <= 0.3, [(round(r[0], 2), r[5], r[6][:60]) for r in log if r[4] < 0.05][:6]
+    # it got somewhere: clear of the margin and at least 0.8 m from the start
+    t, x, y = log[-1][:3]
+    assert math.hypot(x - 6.0, y - 3.8) >= 0.8
+    assert edge(x, y) > cfg.safety_margin_m
+    # and the record says why it moved
+    assert any(r[5] == "repositioning" for r in log)
+
+
+def test_repositioning_never_moves_toward_the_blocker():
+    n, _ = nav(keep=True)
+    n.plan(est(6.0, 3.8, 0.0, 0.0), [fuel(10, 7.9, 3.8, 0.0)], [robot(1, *PARKED, 0.0)], 0.0)
+    rec = n.last_decision.get("keep_moving")
+    assert rec is not None and rec["chosen"] is not None, rec
+    for o in rec["options"]:
+        if o["feasible"]:
+            ux, uy = math.cos(math.radians(o["deg"])), math.sin(math.radians(o["deg"]))
+            assert ux * 1.0 + uy * 0.0 <= 0.05 or o["end_edge_m"] >= edge(6.0, 3.8), o
+
+
+def test_safety_stops_are_never_overridden():
+    n, _ = nav(keep=True)
+    bad = PoseEstimate(Pose2d(6.0, 3.8, 0.0), False, LocalizationSource.ODOMETRY_ONLY, 0.0,
+                       odometry_fresh=True, quality=0.0)
+    m = n.plan(bad, [fuel(10, 7.9, 3.8, 0.0)], [robot(1, *PARKED, 0.0)], 0.0)
+    assert m.hard_stop or m.translation_inhibited
+    assert math.hypot(m.vx_mps, m.vy_mps) == 0.0
+
+
+def test_boxed_in_holds_with_reason():
+    # Robots touching on every side: no move keeps clearance, so it holds and says so.
+    n, _ = nav(keep=True)
+    ring = [robot(i + 1, 6.0 + 1.35 * math.cos(a), 3.8 + 1.35 * math.sin(a), 0.0)
+            for i, a in enumerate([k * math.pi / 3 for k in range(6)])]
+    m = n.plan(est(6.0, 3.8, 0.0, 0.0), [fuel(10, 9.0, 3.8, 0.0)], ring, 0.0)
+    assert math.hypot(m.vx_mps, m.vy_mps) < 0.05
+    rec = n.last_decision.get("keep_moving")
+    assert rec is not None and rec["chosen"] is None and "no safe move" in rec["why"]
+
+
+def test_repositioning_stays_out_of_a_crossing_robots_path():
+    # Parked blocker ahead plus a robot crossing behind us, left to right:
+    # backing straight out would meet it, so the chosen move must keep the
+    # hold-guard margin from its predicted path.
+    n, cfg = nav(keep=True)
+
+    def world(t):
+        return [robot(1, *PARKED, t), fuel(10, 7.9, 3.8, t),
+                robot(2, 4.6, 6.0 - 1.5 * t, t, vy=-1.5)]
+    log = run(n, 6.0, 3.8, 0.0, world, seconds=2.0)
+    for t, x, y, *_ in log:
+        cx, cy = 4.6, 6.0 - 1.5 * t
+        assert math.hypot(x - cx, y - cy) - 0.6 - 0.7 >= 0.0, (t, x, y)
+    assert sum(0.05 for r in log if r[4] < 0.05) <= 0.5

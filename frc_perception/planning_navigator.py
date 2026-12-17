@@ -2062,8 +2062,156 @@ class PlanningNavigator:
                          + ("; contact may be unavoidable from what we can see" if hold_c < 0 else ""))
         return motion
 
+    #: Planner-side stops the keep-moving layer may replace with a safe move.
+    #: Everything else (pose, geometry, stale data, imminent collision,
+    #: arrival, recovery) stays a stop.
+    KEEP_MOVING_ON = ("no_route", "idle_no_target", "searching_in_place")
+
+    def _keep_moving(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
+        """Replace a planning stop with the most useful safe short move."""
+        cfg = self.cfg
+        ctx = getattr(self, "_hold_ctx", None)
+        if (not cfg.keep_moving or ctx is None or self.drive_profile != "holonomic"
+                or (motion.stop_reason or "") not in self.KEEP_MOVING_ON
+                or math.hypot(motion.vx_mps, motion.vy_mps) > 0.05):
+            self._km_commit = None
+            return motion
+        pose, tracks, _ = ctx
+        own = cfg.own_robot_radius_m
+        geometry = self.planner.geometry
+        moving = [r for r in moving_robots(cfg, tracks, now, ignore_age=True)
+                  if now - r.t0 <= cfg.unseen_guard_max_age_s]
+        moving_ids = {r.track_id for r in moving}
+        static_obs = self.obstacles([t for t in tracks if t.track_id not in moving_ids], now,
+                                    own=(pose.x, pose.y))
+        here_static = float(self.planner.clearance_at(pose.x, pose.y, static_obs)) - own
+        # Targets: the planner's own candidates, most desirable first.  One
+        # whose goal is itself blocked counts for less: driving toward fuel
+        # a robot sits on is not progress.
+        cands = [c for c in decision.get("candidates") or () if c.get("x") is not None]
+        cands.sort(key=lambda c: -(c.get("desirability") or -1e9))
+        targets = []
+        for c in cands[:4]:
+            w = 0.3 if str(c.get("rejected", "")).endswith("goal_blocked") else 1.0
+            targets.append((c["x"], c["y"], w, c.get("key")))
+        if not any(t[2] >= 1.0 for t in targets):
+            # Everything known is blocked where it lies (or nothing is known):
+            # go and look somewhere else, least recently visited first.
+            regions = []
+            for i, (x, y) in enumerate(self.cfg.collection.search_regions or ()):
+                if math.hypot(x - pose.x, y - pose.y) < 1.0:
+                    continue
+                age = now - self.search_visits.get(i, -math.inf)
+                regions.append((-min(age, 60.0), math.hypot(x - pose.x, y - pose.y), x, y, i))
+            for _, _, x, y, i in sorted(regions)[:2]:
+                targets.append((x, y, 0.8, f"explore:{i}"))
+        route_target = next((t for t in targets if t[2] >= 0.8), None)
+        rec: Dict[str, Any] = {"was": motion.stop_reason, "here_static_m": round(here_static, 3),
+                               "targets": [t[3] for t in targets], "options": [], "chosen": None}
+        decision["keep_moving"] = rec
+        H, step = cfg.keep_moving_horizon_s, 0.1
+        v = cfg.max_speed_mps * cfg.keep_moving_speed_frac
+        a = max(1e-3, cfg.max_accel_mps2)
+
+        def dist_at(t):
+            ta = v / a
+            d = 0.5 * a * t * t if t < ta else 0.5 * a * ta * ta + v * (t - ta)
+            return min(d, cfg.keep_moving_max_m)
+
+        def dyn_clear(ux, uy):
+            worst = math.inf
+            for i in range(int(H / step) + 1):
+                t = i * step
+                d = dist_at(t)
+                x, y = pose.x + ux * d, pose.y + uy * d
+                for r in moving:
+                    age = max(0.0, now - r.t0)
+                    rx, ry = r.x + r.vx * (age + t), r.y + r.vy * (age + t)
+                    rr = r.radius_m + cfg.hold_guard_growth_mps * (age + t)
+                    worst = min(worst, math.hypot(x - rx, y - ry) - own - rr)
+            return worst
+
+        hold_dyn = dyn_clear(0.0, 0.0) if moving else math.inf
+        dyn_need = min(cfg.hold_guard_margin_m, hold_dyn)
+        # Outside every margin: stay outside.  Inside one: never go deeper.
+        static_need = (cfg.safety_margin_m if here_static >= cfg.safety_margin_m
+                       else here_static - 1e-3)
+        brake = v * v / (2.0 * max(1e-3, cfg.max_decel_mps2))
+        n_dir = max(4, int(cfg.keep_moving_directions))
+        options = []
+        for k in range(n_dir):
+            ang = 2.0 * math.pi * k / n_dir
+            ux, uy = math.cos(ang), math.sin(ang)
+            d = dist_at(H)
+            ex, ey = pose.x + ux * d, pose.y + uy * d
+            bx, by = ex + ux * brake, ey + uy * brake
+            inside = (own <= bx <= geometry.length_m - own and own <= by <= geometry.width_m - own)
+            seg_c = float(self.planner.segment_clearance((pose.x, pose.y), (ex, ey), static_obs)) - own
+            end_c = float(self.planner.clearance_at(ex, ey, static_obs)) - own
+            dc = dyn_clear(ux, uy) if moving else math.inf
+            feasible = inside and seg_c >= static_need and dc >= dyn_need
+            score = 0.0
+            if here_static < cfg.safety_margin_m:
+                score += 2.0 * max(0.0, min(end_c, cfg.safety_margin_m) - here_static)
+            for tx, ty, w, _ in targets[:3]:
+                score += 0.6 * w * (math.hypot(tx - pose.x, ty - pose.y) - math.hypot(tx - ex, ty - ey))
+            if not targets:
+                score += 0.4 * min(end_c, 1.5)
+            if moving:
+                score += 0.3 * min(dc, 1.0)
+            opt = {"deg": int(round(math.degrees(ang))) % 360, "feasible": feasible,
+                   "static_clearance_m": round(seg_c, 3), "end_edge_m": round(end_c, 3),
+                   "dynamic_clearance_m": None if dc == math.inf else round(dc, 3),
+                   "score": round(score, 3), "_k": k, "_u": (ux, uy), "_end": (ex, ey)}
+            options.append(opt)
+        feas = sorted((o for o in options if o["feasible"]), key=lambda o: -o["score"])
+        started = self.clock()
+        if route_target is not None:
+            obs_all = static_obs + self.moving_now(tracks, now)
+            for o in feas[:max(0, int(cfg.keep_moving_route_checks))]:
+                r = self._grid_plan(o["_end"], (route_target[0], route_target[1]), obs_all,
+                                    goal_tolerance_m=0.3, max_expansions=cfg.max_expansions,
+                                    deadline_s=cfg.max_plan_time_s)
+                self.plans_total += 1
+                o["route_from_end"] = bool(r.ok)
+                if r.ok:
+                    o["score"] = round(o["score"] + 1.5, 3)
+            feas.sort(key=lambda o: -o["score"])
+        decision["planning_ms"] = decision.get("planning_ms", 0.0) + (self.clock() - started) * 1000.0
+        best = feas[0] if feas else None
+        commit = getattr(self, "_km_commit", None)
+        if commit is not None and now - commit[1] <= cfg.keep_moving_commit_s and best is not None:
+            kept = next((o for o in feas if o["_k"] == commit[0]), None)
+            if kept is not None and best["score"] - kept["score"] < cfg.keep_moving_min_gain:
+                best = kept
+                rec["kept_previous"] = True
+        rec["options"] = [{k: v for k, v in o.items() if not k.startswith("_")} for o in options]
+        if best is None or (best["score"] <= 0.0 and here_static >= cfg.safety_margin_m and targets):
+            self._km_commit = None
+            rec["why"] = ("no safe move: every direction goes deeper into a margin or into predicted traffic"
+                          if best is None else "no move makes progress; holding")
+            return motion
+        self._km_commit = (best["_k"], now)
+        ux, uy = best["_u"]
+        omega = 0.0
+        if self._robot_in_turning_reach(pose) is None:
+            err = wrap_angle(math.atan2(uy, ux) - pose.theta)
+            omega = max(-cfg.max_omega_radps * 0.8, min(cfg.max_omega_radps * 0.8, 3.0 * err))
+        rec["chosen"] = best["deg"]
+        rec["why"] = (f"{motion.stop_reason}: moving {best['deg']} deg instead of waiting "
+                      f"(score {best['score']:.2f}"
+                      + (", a route opens from there" if best.get("route_from_end") else "")
+                      + (f", out of a margin we start {here_static:.2f} m into"
+                         if here_static < cfg.safety_margin_m else "") + ")")
+        out = DesiredMotion(ux * v, uy * v, omega, field_relative=True)
+        out.reason = f"repositioning: {rec['why']} (was: {motion.reason})"
+        out.confidence, out.stop_reason, out.stamp = motion.confidence, "repositioning", now
+        out.target, out.plan_id, out.drive_profile = motion.target, motion.plan_id, self.drive_profile
+        return out
+
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
         motion = self._hold_guard(decision, motion, now)
+        motion = self._keep_moving(decision, motion, now)
         decision["terrain"] = self.last_terrain
         decision["terrain_limits"] = dict(self.terrain_limits)
         if motion.hard_stop or motion.translation_inhibited:

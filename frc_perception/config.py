@@ -1155,6 +1155,29 @@ class NavigationConfig:
     #: Keep an escape move at least this long (s) unless it becomes infeasible,
     #: so it does not alternate with the follower every cycle.
     hold_guard_commit_s: float = 0.6
+    #: Keep moving.  When the planner would otherwise stand still for a
+    #: planning reason -- no feasible route, nothing known, holding heading
+    #: near a robot -- compare short moves in ``keep_moving_directions``
+    #: directions (accelerating at ``max_accel_mps2`` toward
+    #: ``keep_moving_speed_frac`` of max speed, at most ``keep_moving_max_m``)
+    #: and take the most useful one that is safe: never deeper into a
+    #: structure's or a robot's margin than now, and clear of moving robots'
+    #: predicted paths for ``keep_moving_horizon_s`` by the hold-guard margin.
+    #: Useful = progress toward the most desirable blocked target, getting
+    #: out of a margin we start inside, and ending where a route to it exists
+    #: (checked for the ``keep_moving_route_checks`` best options).  Safety
+    #: stops (pose, geometry, stale data, imminent collision) are never
+    #: overridden, and Java's veto still checks every request.  It holds only
+    #: when no move is safe, and says so.
+    keep_moving: bool = False
+    keep_moving_directions: int = 16
+    keep_moving_horizon_s: float = 1.0
+    keep_moving_max_m: float = 1.2
+    keep_moving_speed_frac: float = 0.8
+    keep_moving_route_checks: int = 3
+    #: Keep the previous direction unless another scores this much better.
+    keep_moving_min_gain: float = 0.15
+    keep_moving_commit_s: float = 0.6
     #: Reachable viewpoint.  When there is no route only because of a robot
     #: track we can no longer see (its last position blocks a gap), compare
     #: WAITING for the track to expire with DRIVING to a nearby spot from
