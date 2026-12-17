@@ -494,6 +494,11 @@ class PlanningNavigator:
                 motion.omega_radps = omega
                 if why:
                     motion.reason += why
+        if (crossing is not None and crossing.action == "hold"
+                and math.hypot(motion.vx_mps, motion.vy_mps) < 0.05):
+            # Braked to a stop for crossing traffic: the keep-moving layer may
+            # find a move that stays clear of it instead of waiting.
+            motion.stop_reason = "crossing_hold"
         return self._emit(decision, motion, now)
 
     def _moving_search_omega(self, pose, vx, vy, field_relative, rate, dt):
@@ -2065,7 +2070,7 @@ class PlanningNavigator:
     #: Planner-side stops the keep-moving layer may replace with a safe move.
     #: Everything else (pose, geometry, stale data, imminent collision,
     #: arrival, recovery) stays a stop.
-    KEEP_MOVING_ON = ("no_route", "idle_no_target", "searching_in_place")
+    KEEP_MOVING_ON = ("no_route", "idle_no_target", "searching_in_place", "crossing_hold")
 
     def _keep_moving(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
         """Replace a planning stop with the most useful safe short move."""
@@ -2132,7 +2137,9 @@ class PlanningNavigator:
             return worst
 
         hold_dyn = dyn_clear(0.0, 0.0) if moving else math.inf
-        dyn_need = min(cfg.hold_guard_margin_m, hold_dyn)
+        # As much room from moving robots as the crossing check demands (or no
+        # less than holding would leave, if holding is already tighter).
+        dyn_need = min(cfg.crossing_margin_m, hold_dyn)
         # Outside every margin: stay outside.  Inside one: never go deeper.
         static_need = (cfg.safety_margin_m if here_static >= cfg.safety_margin_m
                        else here_static - 1e-3)

@@ -169,3 +169,21 @@ def test_repositioning_respects_the_team_navgrid():
         assert not bool(nb.blocked_at(x, y)), (t, x, y)
     assert any(r[5] == "repositioning" for r in log)
     assert sum(0.05 for r in log if r[4] < 0.05) <= 0.3
+
+
+def test_crossing_hold_becomes_a_clear_move_instead_of_waiting():
+    # A robot crosses our route at 1.2 m/s.  The crossing check brakes to a
+    # hold; with keep-moving the rover keeps progressing while staying clear
+    # of the crossing robot's predicted path.
+    def world(t):
+        return [fuel(10, 9.0, 3.8, t), fuel(11, 9.2, 3.9, t), robot(2, 7.2, 1.6 + 1.2 * t, t, vy=1.2)]
+
+    def clear(log):
+        return min(math.hypot(r[1] - 7.2, r[2] - (1.6 + 1.2 * r[0])) - 1.3 for r in log)
+    base = run(nav(keep=False)[0], 5.5, 3.8, 0.0, world, seconds=4.0)
+    keep = run(nav(keep=True)[0], 5.5, 3.8, 0.0, world, seconds=4.0)
+    assert any(r[5] == "crossing_hold" for r in base)
+    assert sum(0.05 for r in base if r[4] < 0.05) >= 1.0          # the old behaviour waits
+    assert sum(0.05 for r in keep if r[4] < 0.05) <= 0.2
+    assert clear(keep) >= 0.25
+    assert keep[-1][1] >= base[-1][1] - 0.05                      # no less progress
