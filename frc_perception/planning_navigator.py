@@ -2078,11 +2078,18 @@ class PlanningNavigator:
         if navgrid is None:
             return True
         m = max(2, int(math.hypot(reach[0] - pose.x, reach[1] - pose.y) / 0.1) + 1)
-        cells = np.asarray(navgrid.blocked_at(np.linspace(pose.x, reach[0], m),
-                                              np.linspace(pose.y, reach[1], m)), dtype=bool)
+        xs, ys = np.linspace(pose.x, reach[0], m), np.linspace(pose.y, reach[1], m)
+        cells = np.asarray(navgrid.blocked_at(xs, ys), dtype=bool)
+        start_blocked = bool(navgrid.blocked_at(pose.x, pose.y))
+        if start_blocked and getattr(self, "navgrid_slide", False):
+            # Placed inside a keep-out buffer: slide along it or out of it,
+            # never deeper (velocity-reference execution only; see app).
+            here = float(navgrid.signed_distance(pose.x, pose.y))
+            depth = np.asarray(navgrid.signed_distance(xs, ys), float)
+            return bool(np.all(depth >= here - 1e-3))
         if bool(navgrid.blocked_at(end[0], end[1])):
             return False
-        return bool(navgrid.blocked_at(pose.x, pose.y)) or not cells.any()
+        return start_blocked or not cells.any()
 
     #: Planner-side stops the keep-moving layer may replace with a safe move.
     #: Everything else (pose, geometry, stale data, imminent collision,
@@ -2246,6 +2253,9 @@ class PlanningNavigator:
     #: Set by the app each cycle: travel direction (field rad) -> the
     #: observed-space speed cap for that direction, or None.
     direction_speed_cap: Optional[Callable[[float], float]] = None
+    #: Set by the app: may a move that starts inside a blocked navgrid cell
+    #: stay inside it if it goes no deeper?  Only with velocity references.
+    navgrid_slide: bool = False
 
     def _tactical(self) -> TacticalPlanner:
         tp = getattr(self, "_tactical_planner", None)

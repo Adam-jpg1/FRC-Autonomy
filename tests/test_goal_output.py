@@ -438,3 +438,26 @@ def test_reposition_goal_is_never_published_on_a_hard_stop():
                        timestamp=1.0)
     app._publish_goal(est, DesiredMotion.stopped("imminent collision", "imminent_collision"), 1.0)
     assert not app.goal_output.valid
+
+
+def _strip_grid():
+    from frc_perception.navgrid import NavGrid
+    cols, rows = 56, 27
+    grid = [[(c * 0.3 < 5.99 and 2.6 < r * 0.3 < 5.2) for c in range(cols)] for r in range(rows)]
+    return NavGrid.from_dict({"field_size": {"x": 16.8, "y": 8.1}, "nodeSizeMeters": 0.3, "grid": grid})
+
+
+@pytest.mark.parametrize("motion_reference", [False, True])
+def test_reposition_may_slide_along_a_buffer_it_starts_in_only_with_velocity_references(motion_reference):
+    """Live parked seeds 1, 4, 6, 8: the rover started 3 cm inside the
+    team navgrid's hub buffer with the parked robot on the open side.  Every
+    escape ended in the buffer, so the goal was refused and it froze.  With
+    velocity references a move no deeper than the start is allowed; with
+    PathPlanner endpoints it is not (it would plan to a blocked goal)."""
+    b = _builder(motion_reference=motion_reference)
+    b.navgrid = _strip_grid()
+    robot = Pose2d(5.97, 3.8, 0.0)
+    along = GoalRequest(True, robot, (5.97, 3.0), kind="reposition")
+    deeper = GoalRequest(True, robot, (5.5, 3.8), kind="reposition")
+    assert (b._place(along)[0] is not None) is motion_reference
+    assert b._place(deeper)[0] is None

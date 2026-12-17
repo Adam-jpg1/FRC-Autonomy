@@ -173,11 +173,28 @@ class GoalOutputBuilder:
     def _blocked(self, x: float, y: float) -> bool:
         return self.navgrid is not None and bool(self.navgrid.blocked_at(x, y))
 
+    def _slide_ok(self, req: GoalRequest, x: float, y: float) -> bool:
+        """Motion-reference mode only: a short reposition move that starts
+        inside a blocked navgrid cell may end in one if it is no deeper than
+        the robot already is (sliding along or out of a keep-out buffer we
+        were placed in).  Java follows the velocity reference, not a
+        PathPlanner path, in that mode; in endpoint mode PathPlanner would be
+        asked to plan to a blocked goal, so it stays refused."""
+        if req.kind != "reposition" or not self.cfg.motion_reference or self.navigator_grid is None:
+            return False
+        here = float(self.navigator_grid.signed_distance(req.robot.x, req.robot.y))
+        there = float(self.navigator_grid.signed_distance(x, y))
+        return here <= 0.0 and there >= here - 1e-3
+
+    @property
+    def navigator_grid(self):
+        return self.navgrid
+
     def _place(self, req: GoalRequest) -> Tuple[Optional[Pose2d], str, float]:
         tx, ty = req.target  # type: ignore[misc]
         if req.kind != "fuel_pocket":
             x, y = self._clamp(tx, ty)
-            if self._blocked(x, y):
+            if self._blocked(x, y) and not self._slide_ok(req, x, y):
                 return None, f"goal ({x:.2f}, {y:.2f}) is in a navgrid-blocked cell", 0.0
             heading = req.final_heading
             if heading is None:

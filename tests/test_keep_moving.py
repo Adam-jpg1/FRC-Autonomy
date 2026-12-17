@@ -227,3 +227,23 @@ def test_route_through_observed_space_is_left_alone():
     n.plan(est(3.0, 4.0, 0.0, 0.0), [fuel(10, 8.0, 4.0, 0.0)], [], 0.0)
     rec = n.last_decision.get("keep_moving")
     assert rec is None or rec.get("was") != "visibility_throttled"
+
+
+def test_rover_inside_a_navgrid_buffer_slides_out_instead_of_freezing():
+    # Live parked seeds 1, 4, 6, 8 (tactical): started 3 cm inside the hub
+    # buffer (x < 6.0) with the parked robot 1.35 m ahead.  Every way out of
+    # the buffer was toward the robot, so it held for the whole trial.
+    from frc_perception.navgrid import NavGrid
+    n, cfg = nav(keep=True)
+    cols, rows = 56, 27
+    grid = [[(c * 0.3 < 5.99 and 2.6 < r * 0.3 < 5.2) for c in range(cols)] for r in range(rows)]
+    n.planner.geometry.navgrid = NavGrid.from_dict(
+        {"field_size": {"x": 16.8, "y": 8.1}, "nodeSizeMeters": 0.3, "grid": grid})
+    nb = n.planner.geometry.navgrid
+    n.navgrid_slide = True
+    start_depth = float(nb.signed_distance(5.97, 3.8))
+    log = run(n, 5.97, 3.8, 0.0, parked_world, seconds=2.0)
+    assert sum(0.05 for r in log if r[4] < 0.05) <= 0.3
+    for t, x, y, *_ in log:
+        assert float(nb.signed_distance(x, y)) >= start_depth - 0.02, (t, x, y)
+        assert edge(x, y) >= edge(5.97, 3.8) - 0.02

@@ -71,6 +71,9 @@ class TacticalLimits:
     w_comfort: float = 0.6
     w_change: float = 0.15
     w_keep: float = 0.08
+    #: Reward for ending with more room when we start inside a robot's or a
+    #: structure's margin (getting out is worth doing even without progress).
+    w_escape: float = 1.0
 
 
 @dataclass
@@ -178,6 +181,32 @@ class CostToGo:
             gx, gy = np.meshgrid(xs[i0:i1], ys[j0:j1], indexing="ij")
             m[i0:i1, j0:j1] |= np.hypot(gx - x, gy - y) <= r
         return m
+
+    def at_or_near(self, d: np.ndarray, x, y, reach_m: float = 1.0) -> np.ndarray:
+        """Cost-to-go at points; a point in a blocked cell (inside a keep-out
+        buffer we may slide along, or a robot's inflated disc) gets the best
+        nearby free cell's cost plus the straight distance to it."""
+        out = np.array(self.at(d, x, y), dtype=float)
+        bad = ~np.isfinite(out)
+        if not bad.any():
+            return out
+        x = np.broadcast_to(np.asarray(x, float), out.shape)
+        y = np.broadcast_to(np.asarray(y, float), out.shape)
+        r = max(1, int(math.ceil(reach_m / self.res)))
+        offs = np.arange(-r, r + 1)
+        oi, oj = np.meshgrid(offs, offs, indexing="ij")
+        oi, oj = oi.ravel(), oj.ravel()
+        for k in np.flatnonzero(bad.ravel()):
+            px, py = float(x.ravel()[k]), float(y.ravel()[k])
+            ci, cj = int(px / self.res), int(py / self.res)
+            ii, jj = ci + oi, cj + oj
+            ok = (ii >= 0) & (ii < self.nx) & (jj >= 0) & (jj < self.ny)
+            ii, jj = ii[ok], jj[ok]
+            vals = d[ii, jj] + np.hypot((ii + 0.5) * self.res - px, (jj + 0.5) * self.res - py)
+            vals = vals[np.isfinite(vals)]
+            if vals.size:
+                out.ravel()[k] = float(vals.min())
+        return out
 
     def at(self, d: np.ndarray, x, y) -> np.ndarray:
         x = np.asarray(x, float)
@@ -365,17 +394,20 @@ class TacticalPlanner:
                     d, grid = self.c2g.field(gx, gy), self.c2g
                 else:
                     discs_now = [(r.x, r.y, lim.own_radius_m + r.radius_m + lim.hard_margin_m) for r in near]
-                there = grid.at(d, ex, ey)
+                # Fill blocked cells from nearby free ones only on the static
+                # map (keep-out buffers we may slide along); on the robot map
+                # an end inside a robot's disc keeps its depth penalty below.
+                there = grid.at(d, ex, ey) if discs_now else grid.at_or_near(d, ex, ey)
                 if discs_now:
                     # Ends still inside a robot's inflated disc: static
                     # distance plus how deep inside they are, so getting out
                     # of the disc counts as progress.
-                    stat = self.c2g.at(self.c2g.field(gx, gy), ex, ey)
+                    stat = self.c2g.at_or_near(self.c2g.field(gx, gy), ex, ey)
                     depth = np.zeros(N)
                     for cx, cy, rad in discs_now:
                         depth = np.maximum(depth, rad - np.hypot(ex - cx, ey - cy))
                     there = np.where(np.isfinite(there), there, stat + 2.0 * depth + 1.0)
-                here = float(grid.at(d, px0, py0))
+                here = float(grid.at_or_near(d, px0, py0)) if not discs_now else float(grid.at(d, px0, py0))
                 if not math.isfinite(here):
                     # We start inside a robot's inflated disc (or a blocked
                     # cell): the best "drive to an end, then follow the map"
@@ -399,6 +431,21 @@ class TacticalPlanner:
         scale = max(vmax * lim.horizon_s, 1e-6)
         score = (lim.w_progress * progress / scale + lim.w_secondary * secondary / scale
                  - lim.w_comfort * (deficit_r + 0.5 * deficit_s))
+        # Escape: starting inside a margin, room gained by the end of the
+        # horizon (capped at the margin) counts for itself.
+        here_rob = float(np.min(rob_hard[0, :1])) if robots else math.inf
+        here_stat = float(stat_hard[0, 0])
+        if here_rob < 0.0 or here_stat < 0.0:
+            m_r = max(lim.parked_margin_m or lim.hard_margin_m, 1e-3)
+            gain = np.zeros(N)
+            if robots and here_rob < 0.0:
+                end_r = rob_soft[:, -1] - m_r
+                gain += np.clip(np.minimum(end_r, 0.0) - min(float(end_r[0]), 0.0), 0.0, None) / m_r
+            if here_stat < 0.0:
+                m_s = max(lim.static_margin_m, 0.1)
+                end_s = stat_soft[:, -1] - lim.static_margin_m
+                gain += 0.5 * np.clip(np.minimum(end_s, 0.0) - min(float(end_s[0]), 0.0), 0.0, None) / m_s
+            score = score + lim.w_escape * gain
         if self._prev is not None:
             change = np.hypot(U[:, 0] - self._prev[0], U[:, 1] - self._prev[1]) / max(vmax, 1e-6)
             score -= lim.w_change * change
