@@ -1689,6 +1689,9 @@ function details(i) {
   if (n.authorization) o.push(`<div class="kv"><div>Map authorization</div><div>${n.authorization.authorized ? "authorized" : `<span class="warn">refused: ${esc(n.authorization.stop_reason)}</span>`} <span class="muted">${esc(n.authorization.why || "")}</span></div></div>`);
   if (n.terrain) o.push(`<div class="kv"><div>Terrain limit</div><div class="mono">${esc(JSON.stringify(n.terrain))}</div></div>`);
   o.push(`<h3>Timing</h3><div class="kv"><div>Planning</div><div>${fmt(n.planning_ms, 2, " ms")}${n.deadline_missed ? " <span class='bad'>deadline missed</span>" : ""}</div>
+    ${n.route_budget ? `<div>Navigation</div><div>${fmt(n.navigation_ms, 2, " ms")}</div>
+    <div>Grid searches</div><div>${n.route_budget.calls} · ${fmt(n.route_budget.grid_ms, 2, " ms")}</div>
+    <div>Deferred</div><div>${esc(n.route_budget.deferred.join(", ") || "none")}</div>` : ""}
     <div>Clock</div><div class="mono">${esc(JSON.stringify(s.timing || {}))}</div></div>`);
   o.push(`<h3>Unknowns recorded</h3>${(s.unknowns || []).length ? "<ul>" + s.unknowns.map(u => `<li>${esc(u)}</li>`).join("") + "</ul>" : "<p class='muted'>none</p>"}`);
   if (s.sim) o.push(`<h3>Simulation (evaluation only)</h3><div class="mono">routine ${esc(s.sim.routine)} · rover truth ${s.sim.rover ? s.sim.rover.map(v => v.toFixed(2)).join(", ") : "?"}</div>`);

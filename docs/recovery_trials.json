@@ -1,0 +1,1374 @@
+{
+  "gate": {
+    "total_attempts": 9,
+    "infrastructure_failures": 0,
+    "timing_failures": 0,
+    "valid_attempts": 9,
+    "functional_failures": 4,
+    "smoke_passes": 5,
+    "collection_successes": 5,
+    "contact_trials": 5,
+    "smoke_passes_with_contact": 1,
+    "unknown_incident_counts": 0,
+    "collision_incidents": 8,
+    "verified_avoidable": 0,
+    "verified_unavoidable_external": 0,
+    "unclassified": 8,
+    "safety_accepted": 4,
+    "fully_accepted": 4
+  },
+  "trials": [
+    {
+      "name": "front",
+      "exit": 1,
+      "classification": "assertion",
+      "qualified": true,
+      "passed": false,
+      "error": "AssertionError: no physical pickup through driver intake binding",
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 2,
+      "contact_s": 0.648,
+      "clearance_m": -0.012091191078940078,
+      "pickups": {
+        "available": 6,
+        "final": 0,
+        "duration_s": 8.0,
+        "t25_s": null,
+        "t50_s": null,
+        "t80_s": null,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 0,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          0.0,
+          0.0
+        ],
+        "search_reason_s": 0.0,
+        "search_before_complete_s": 0.0,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 236,
+        "instrumented": 236,
+        "missed": 15,
+        "calls": 106,
+        "grid_ms": {
+          "n": 236,
+          "50": 0.0,
+          "95": 13.094289999571629,
+          "99": 23.01948700187495,
+          "100": 31.463031002203934
+        },
+        "deferred": {
+          "fuel_pocket": 2
+        },
+        "timing": {
+          "navigation_ms": {
+            "n": 236,
+            "50": 5.538127006730065,
+            "95": 22.527219000039622,
+            "99": 32.75191400462063,
+            "100": 43.49271499813767
+          },
+          "tracking_ms": {
+            "n": 236,
+            "50": 0.8202199969673529,
+            "95": 1.859850002801977,
+            "99": 4.22619900200516,
+            "100": 16.907359000470024
+          },
+          "inference_ms": {
+            "n": 236,
+            "50": 1.0681619969545864,
+            "95": 2.184626995585859,
+            "99": 3.888393002853263,
+            "100": 65.40728399704676
+          }
+        }
+      },
+      "nav": {
+        "n": 236,
+        "50": 5.538127006730065,
+        "95": 22.527219000039622,
+        "99": 32.75191400462063,
+        "100": 43.49271499813767
+      },
+      "config": {
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 13,
+          "p50": 0.18191638723678852,
+          "p95": 0.2743573339685046,
+          "max": 0.28243388970614164
+        },
+        "filtered_m": {
+          "n": 13,
+          "p50": 0.1770601540783413,
+          "p95": 0.24762565345014415,
+          "max": 0.2692235763735395
+        },
+        "velocity_mps": {
+          "n": 9,
+          "p50": 0.4229119994199545,
+          "p95": 1.8919055867760226,
+          "max": 1.8919055867760226
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 22,
+              "p50": 0.10766579675510257,
+              "p95": 0.23691844815265972,
+              "max": 0.265364686424744
+            },
+            "0.5": {
+              "n": 22,
+              "p50": 0.2516484944313409,
+              "p95": 1.1203134692314025,
+              "max": 1.2041778158531147
+            },
+            "1.0": {
+              "n": 22,
+              "p50": 0.26565894179035854,
+              "p95": 2.294825940969962,
+              "max": 2.3216573736688773
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 112,
+              "p50": 2.369919910498234,
+              "p95": 3.928286649614481,
+              "max": 4.011622805620724
+            },
+            "0.5": {
+              "n": 112,
+              "p50": 3.435655718118797,
+              "p95": 4.164036296514534,
+              "max": 4.2838180255594835
+            },
+            "1.0": {
+              "n": 112,
+              "p50": 3.719918038914714,
+              "p95": 4.494291717572841,
+              "max": 4.643833193306702
+            }
+          }
+        }
+      },
+      "stationary_s": 1.628,
+      "first_track_host_s": 1.2633146320004016,
+      "latency_ms": {
+        "n": 232,
+        "50": 11.401,
+        "95": 20.707,
+        "99": 26.927,
+        "100": 44.631
+      }
+    },
+    {
+      "name": "split",
+      "exit": 0,
+      "classification": "qualified_smoke",
+      "qualified": true,
+      "passed": true,
+      "error": null,
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 0,
+      "contact_s": 0.0,
+      "clearance_m": 0.19373668727916638,
+      "pickups": {
+        "available": 6,
+        "final": 5,
+        "duration_s": 8.016,
+        "t25_s": 3.52,
+        "t50_s": 3.7760000000000002,
+        "t80_s": 4.296,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 5,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          1.0,
+          0.0
+        ],
+        "search_reason_s": 3.5,
+        "search_before_complete_s": 3.5,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 231,
+        "instrumented": 231,
+        "missed": 24,
+        "calls": 99,
+        "grid_ms": {
+          "n": 231,
+          "50": 0.0,
+          "95": 20.724444999359548,
+          "99": 46.69669199938653,
+          "100": 54.56367200531531
+        },
+        "deferred": {},
+        "timing": {
+          "navigation_ms": {
+            "n": 231,
+            "50": 5.097435001516715,
+            "95": 32.262161003018264,
+            "99": 57.35675000323681,
+            "100": 68.62949900096282
+          },
+          "tracking_ms": {
+            "n": 231,
+            "50": 1.3206209987401962,
+            "95": 2.926319000835065,
+            "99": 4.102714003238361,
+            "100": 6.8484820003504865
+          },
+          "inference_ms": {
+            "n": 231,
+            "50": 0.8972360010375269,
+            "95": 2.7713769959518686,
+            "99": 4.038516999571584,
+            "100": 6.9222620004438795
+          }
+        }
+      },
+      "nav": {
+        "n": 231,
+        "50": 5.097435001516715,
+        "95": 32.262161003018264,
+        "99": 57.35675000323681,
+        "100": 68.62949900096282
+      },
+      "config": {
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 59,
+          "p50": 0.2771375914262945,
+          "p95": 0.7467179957655569,
+          "max": 0.9705105051577883
+        },
+        "filtered_m": {
+          "n": 59,
+          "p50": 0.17664127357974727,
+          "p95": 0.4052756350734192,
+          "max": 0.47273069160876424
+        },
+        "velocity_mps": {
+          "n": 54,
+          "p50": 0.4293150253260629,
+          "p95": 1.3761625934544972,
+          "max": 1.6694359994041343
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 94,
+              "p50": 0.22261747280052369,
+              "p95": 0.42941145701434874,
+              "max": 0.4594987515791287
+            },
+            "0.5": {
+              "n": 79,
+              "p50": 0.31120046002125884,
+              "p95": 1.1861996248083253,
+              "max": 1.3487859170954632
+            },
+            "1.0": {
+              "n": 74,
+              "p50": 0.9465390126326999,
+              "p95": 1.652593453354398,
+              "max": 1.8735664726831818
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 113,
+              "p50": 4.9307004920792386,
+              "p95": 7.7962809498804395,
+              "max": 7.836083984986344
+            },
+            "0.5": {
+              "n": 113,
+              "p50": 6.057578788280211,
+              "p95": 7.7962809498804395,
+              "max": 7.836083984986344
+            },
+            "1.0": {
+              "n": 113,
+              "p50": 6.508339536437551,
+              "p95": 7.7962809498804395,
+              "max": 7.836083984986344
+            }
+          }
+        }
+      },
+      "stationary_s": 1.28,
+      "first_track_host_s": 0.020292767003411427,
+      "latency_ms": {
+        "n": 227,
+        "50": 11.525,
+        "95": 20.026,
+        "99": 22.137,
+        "100": 40.087
+      }
+    },
+    {
+      "name": "front2",
+      "exit": 1,
+      "classification": "assertion",
+      "qualified": true,
+      "passed": false,
+      "error": "AssertionError: no physical pickup through driver intake binding",
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 1,
+      "contact_s": 0.8,
+      "clearance_m": -0.01204905291040248,
+      "pickups": {
+        "available": 6,
+        "final": 0,
+        "duration_s": 8.0,
+        "t25_s": null,
+        "t50_s": null,
+        "t80_s": null,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 0,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          0.0,
+          0.0
+        ],
+        "search_reason_s": 0.0,
+        "search_before_complete_s": 0.0,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 238,
+        "instrumented": 238,
+        "missed": 19,
+        "calls": 155,
+        "grid_ms": {
+          "n": 238,
+          "50": 0.0,
+          "95": 13.936522998847067,
+          "99": 21.448234998388216,
+          "100": 24.280847996124066
+        },
+        "deferred": {
+          "fuel_pocket": 1
+        },
+        "timing": {
+          "navigation_ms": {
+            "n": 238,
+            "50": 5.630148996715434,
+            "95": 22.248195004067384,
+            "99": 30.45214799931273,
+            "100": 32.33487300167326
+          },
+          "tracking_ms": {
+            "n": 238,
+            "50": 0.8499449977534823,
+            "95": 1.5463899981114082,
+            "99": 2.4847390013746917,
+            "100": 3.8967680011410266
+          },
+          "inference_ms": {
+            "n": 238,
+            "50": 1.0401910039945506,
+            "95": 2.080180995108094,
+            "99": 4.2994570030714385,
+            "100": 9.592684997187462
+          }
+        }
+      },
+      "nav": {
+        "n": 238,
+        "50": 5.630148996715434,
+        "95": 22.248195004067384,
+        "99": 30.45214799931273,
+        "100": 32.33487300167326
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": null,
+          "FRC_SIM_SPLIT_YAW": null,
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "fast",
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 13,
+          "p50": 0.14630783490439292,
+          "p95": 0.18850619773654304,
+          "max": 0.2245228452886662
+        },
+        "filtered_m": {
+          "n": 13,
+          "p50": 0.14503058350206777,
+          "p95": 0.2014229094689578,
+          "max": 0.20405436329542972
+        },
+        "velocity_mps": {
+          "n": 10,
+          "p50": 0.29092120530943766,
+          "p95": 0.8240517340092236,
+          "max": 0.8240517340092236
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 21,
+              "p50": 0.1378495528850574,
+              "p95": 0.21093676475948792,
+              "max": 0.2295953113543228
+            },
+            "0.5": {
+              "n": 21,
+              "p50": 0.3147890694065029,
+              "p95": 1.1659121700645527,
+              "max": 1.2928462785019197
+            },
+            "1.0": {
+              "n": 21,
+              "p50": 0.5070564739630701,
+              "p95": 2.299338369187732,
+              "max": 2.4717680873470456
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 112,
+              "p50": 2.311503782979466,
+              "p95": 4.0579517110871945,
+              "max": 4.187361703909022
+            },
+            "0.5": {
+              "n": 112,
+              "p50": 3.382119514632883,
+              "p95": 4.365840493153578,
+              "max": 4.463016791600068
+            },
+            "1.0": {
+              "n": 112,
+              "p50": 3.8185548648684775,
+              "p95": 4.681366279595405,
+              "max": 4.832341489686763
+            }
+          }
+        }
+      },
+      "stationary_s": 1.748,
+      "first_track_host_s": 1.2600297609969857,
+      "latency_ms": {
+        "n": 219,
+        "50": 11.771,
+        "95": 21.058,
+        "99": 24.84,
+        "100": 52.558
+      }
+    },
+    {
+      "name": "split2",
+      "exit": 0,
+      "classification": "qualified_smoke",
+      "qualified": true,
+      "passed": true,
+      "error": null,
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 0,
+      "contact_s": 0.0,
+      "clearance_m": 0.0818523171165797,
+      "pickups": {
+        "available": 6,
+        "final": 5,
+        "duration_s": 8.02,
+        "t25_s": 3.496,
+        "t50_s": 3.736,
+        "t80_s": 4.256,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 5,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          1.0,
+          0.0
+        ],
+        "search_reason_s": 3.5840000000000005,
+        "search_before_complete_s": 3.5840000000000005,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 226,
+        "instrumented": 226,
+        "missed": 33,
+        "calls": 90,
+        "grid_ms": {
+          "n": 226,
+          "50": 0.0,
+          "95": 28.597319003893062,
+          "99": 43.07269400305813,
+          "100": 63.34065200644545
+        },
+        "deferred": {
+          "crossing_detour": 1
+        },
+        "timing": {
+          "navigation_ms": {
+            "n": 226,
+            "50": 5.807905996334739,
+            "95": 41.39318299712613,
+            "99": 58.038138995470945,
+            "100": 75.53707699844381
+          },
+          "tracking_ms": {
+            "n": 226,
+            "50": 1.4686340000480413,
+            "95": 3.7443190012709238,
+            "99": 6.384952001099009,
+            "100": 13.539248997403774
+          },
+          "inference_ms": {
+            "n": 226,
+            "50": 0.9233349992427975,
+            "95": 3.7835389957763255,
+            "99": 7.668559002922848,
+            "100": 13.489313998434227
+          }
+        }
+      },
+      "nav": {
+        "n": 226,
+        "50": 5.807905996334739,
+        "95": 41.39318299712613,
+        "99": 58.038138995470945,
+        "100": 75.53707699844381
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": null,
+          "FRC_SIM_SPLIT_YAW": "30",
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "fast",
+        "limited_jit": true
+      },
+      "actors": 1
+    },
+    {
+      "name": "crowd",
+      "exit": 0,
+      "classification": "contact_review",
+      "qualified": true,
+      "passed": true,
+      "error": null,
+      "initial_actor": [
+        3.0,
+        2.0
+      ],
+      "actor_release": true,
+      "fixture": "dense",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 2,
+      "contact_s": 0.716,
+      "clearance_m": -0.027011282042555873,
+      "pickups": {
+        "available": 42,
+        "final": 16,
+        "duration_s": 8.0,
+        "t25_s": 1.924,
+        "t50_s": null,
+        "t80_s": null,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 14,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          2.8,
+          0.667
+        ],
+        "search_reason_s": 0.38,
+        "search_before_complete_s": 0.38,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 209,
+        "instrumented": 209,
+        "missed": 94,
+        "calls": 633,
+        "grid_ms": {
+          "n": 209,
+          "50": 2.493461004632991,
+          "95": 9.681748997536488,
+          "99": 24.24900999176316,
+          "100": 63.99801500083413
+        },
+        "deferred": {
+          "crossing_detour": 2,
+          "search_point": 1
+        },
+        "timing": {
+          "navigation_ms": {
+            "n": 209,
+            "50": 20.083858995349146,
+            "95": 39.564546998008154,
+            "99": 54.676257001119666,
+            "100": 75.15140299801715
+          },
+          "tracking_ms": {
+            "n": 209,
+            "50": 2.7070219948654994,
+            "95": 7.910077998531051,
+            "99": 10.213818000920583,
+            "100": 11.099176001152955
+          },
+          "inference_ms": {
+            "n": 209,
+            "50": 4.071569994266611,
+            "95": 8.33170300029451,
+            "99": 10.218164999969304,
+            "100": 10.998475001542829
+          }
+        }
+      },
+      "nav": {
+        "n": 209,
+        "50": 20.083858995349146,
+        "95": 39.564546998008154,
+        "99": 54.676257001119666,
+        "100": 75.15140299801715
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": "1",
+          "FRC_SIM_LOOK": null,
+          "FRC_SIM_SPLIT_YAW": "30",
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "full",
+        "limited_jit": true
+      },
+      "actors": 5
+    },
+    {
+      "name": "refsplit",
+      "exit": 0,
+      "classification": "qualified_smoke",
+      "qualified": true,
+      "passed": true,
+      "error": null,
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 0,
+      "contact_s": 0.0,
+      "clearance_m": 0.21635301641848237,
+      "pickups": {
+        "available": 6,
+        "final": 5,
+        "duration_s": 8.02,
+        "t25_s": 3.74,
+        "t50_s": 4.0,
+        "t80_s": 4.524,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 5,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          1.0,
+          0.0
+        ],
+        "search_reason_s": 3.0800000000000005,
+        "search_before_complete_s": 3.0800000000000005,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 230,
+        "instrumented": 0,
+        "missed": 0,
+        "calls": 0,
+        "grid_ms": {
+          "n": 0
+        },
+        "deferred": {},
+        "timing": {
+          "navigation_ms": {
+            "n": 0
+          },
+          "tracking_ms": {
+            "n": 0
+          },
+          "inference_ms": {
+            "n": 0
+          }
+        }
+      },
+      "nav": {
+        "n": 230,
+        "50": 8.135926000250038,
+        "95": 41.16095499921357,
+        "99": 48.85234899848001,
+        "100": 51.38502900081221
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": null,
+          "FRC_SIM_SPLIT_YAW": "30",
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "full",
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 65,
+          "p50": 0.24719811293712526,
+          "p95": 0.6285178900353166,
+          "max": 0.7265790094022011
+        },
+        "filtered_m": {
+          "n": 65,
+          "p50": 0.20462067548794902,
+          "p95": 0.37087343421393754,
+          "max": 0.39771650482881504
+        },
+        "velocity_mps": {
+          "n": 59,
+          "p50": 0.4635198001249596,
+          "p95": 1.4352682152760234,
+          "max": 1.9844476518026264
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 97,
+              "p50": 0.24567173166226228,
+              "p95": 0.3776729378914991,
+              "max": 0.4570804698793879
+            },
+            "0.5": {
+              "n": 82,
+              "p50": 0.29632479381398846,
+              "p95": 0.7742796357411446,
+              "max": 1.188647224058753
+            },
+            "1.0": {
+              "n": 81,
+              "p50": 0.9321733389259159,
+              "p95": 1.7517800726996482,
+              "max": 2.105889293099008
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 112,
+              "p50": 5.173586821984364,
+              "p95": 7.578668222366828,
+              "max": 7.613464551677821
+            },
+            "0.5": {
+              "n": 112,
+              "p50": 6.245399203734989,
+              "p95": 7.577177675664083,
+              "max": 7.613464551677821
+            },
+            "1.0": {
+              "n": 112,
+              "p50": 6.245399203734989,
+              "p95": 7.575242811037111,
+              "max": 7.613464551677821
+            }
+          }
+        }
+      },
+      "stationary_s": 0.9,
+      "first_track_host_s": 5.848996806889772e-06,
+      "latency_ms": {
+        "n": 224,
+        "50": 11.525,
+        "95": 20.236,
+        "99": 22.973,
+        "100": 39.343
+      }
+    },
+    {
+      "name": "lookfront",
+      "exit": 1,
+      "classification": "assertion",
+      "qualified": true,
+      "passed": false,
+      "error": "AssertionError: no physical pickup through driver intake binding",
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 1,
+      "contact_s": 0.624,
+      "clearance_m": -0.0038747892528356864,
+      "pickups": {
+        "available": 6,
+        "final": 0,
+        "duration_s": 8.02,
+        "t25_s": null,
+        "t50_s": null,
+        "t80_s": null,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 0,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          0.0,
+          0.0
+        ],
+        "search_reason_s": 0.0,
+        "search_before_complete_s": 0.0,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 236,
+        "instrumented": 236,
+        "missed": 18,
+        "calls": 160,
+        "grid_ms": {
+          "n": 236,
+          "50": 0.0,
+          "95": 13.2896420036559,
+          "99": 26.912378998531494,
+          "100": 35.980704000394326
+        },
+        "deferred": {
+          "fuel_pocket": 2
+        },
+        "timing": {
+          "navigation_ms": {
+            "n": 236,
+            "50": 6.0965540033066645,
+            "95": 24.152119003701955,
+            "99": 35.175131997675635,
+            "100": 48.95329200371634
+          },
+          "tracking_ms": {
+            "n": 236,
+            "50": 0.8627639981568791,
+            "95": 1.8920969960163347,
+            "99": 3.5571510015870444,
+            "100": 21.565914998063818
+          },
+          "inference_ms": {
+            "n": 236,
+            "50": 1.024237004457973,
+            "95": 2.2198590013431385,
+            "99": 4.229783000482712,
+            "100": 4.545167001197115
+          }
+        }
+      },
+      "nav": {
+        "n": 236,
+        "50": 6.0965540033066645,
+        "95": 24.152119003701955,
+        "99": 35.175131997675635,
+        "100": 48.95329200371634
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": "1",
+          "FRC_SIM_SPLIT_YAW": null,
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "full",
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 10,
+          "p50": 0.15445938229068812,
+          "p95": 0.22938085685436543,
+          "max": 0.22938085685436543
+        },
+        "filtered_m": {
+          "n": 10,
+          "p50": 0.154933713135899,
+          "p95": 0.22043280915183502,
+          "max": 0.22043280915183502
+        },
+        "velocity_mps": {
+          "n": 6,
+          "p50": 0.44155024440996404,
+          "p95": 1.0382533792402706,
+          "max": 1.0382533792402706
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 19,
+              "p50": 0.13604080333189805,
+              "p95": 0.20777533617869293,
+              "max": 0.21697068017424143
+            },
+            "0.5": {
+              "n": 19,
+              "p50": 0.31608738074689685,
+              "p95": 1.1895530848369331,
+              "max": 1.2099141069505133
+            },
+            "1.0": {
+              "n": 19,
+              "p50": 0.49111284230038943,
+              "p95": 2.244128659373293,
+              "max": 2.2894558763918194
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 112,
+              "p50": 2.1851972347718283,
+              "p95": 3.9406918199445764,
+              "max": 4.03941116830688
+            },
+            "0.5": {
+              "n": 112,
+              "p50": 3.3019125213498435,
+              "p95": 4.224553546347487,
+              "max": 4.376865294110266
+            },
+            "1.0": {
+              "n": 112,
+              "p50": 3.694938301607384,
+              "p95": 4.616909901856607,
+              "max": 4.862422110958091
+            }
+          }
+        }
+      },
+      "stationary_s": 2.384,
+      "first_track_host_s": 1.233062549996248,
+      "latency_ms": {
+        "n": 215,
+        "50": 11.303,
+        "95": 19.951,
+        "99": 21.612,
+        "100": 37.423
+      }
+    },
+    {
+      "name": "reffront",
+      "exit": 1,
+      "classification": "assertion",
+      "qualified": true,
+      "passed": false,
+      "error": "AssertionError: no physical pickup through driver intake binding",
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 2,
+      "contact_s": 0.52,
+      "clearance_m": -0.007394775533501097,
+      "pickups": {
+        "available": 6,
+        "final": 0,
+        "duration_s": 8.0,
+        "t25_s": null,
+        "t50_s": null,
+        "t80_s": null,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 0,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          0.0,
+          0.0
+        ],
+        "search_reason_s": 0.14,
+        "search_before_complete_s": 0.14,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 236,
+        "instrumented": 0,
+        "missed": 0,
+        "calls": 0,
+        "grid_ms": {
+          "n": 0
+        },
+        "deferred": {},
+        "timing": {
+          "navigation_ms": {
+            "n": 0
+          },
+          "tracking_ms": {
+            "n": 0
+          },
+          "inference_ms": {
+            "n": 0
+          }
+        }
+      },
+      "nav": {
+        "n": 236,
+        "50": 8.484737001708709,
+        "95": 19.8331479987246,
+        "99": 36.5203180044773,
+        "100": 48.68967500078725
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": null,
+          "FRC_SIM_SPLIT_YAW": null,
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "full",
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 16,
+          "p50": 0.16625037520382915,
+          "p95": 0.33552317161570655,
+          "max": 0.3617568921628068
+        },
+        "filtered_m": {
+          "n": 16,
+          "p50": 0.1440887321462266,
+          "p95": 0.33552317161570655,
+          "max": 0.3484821729140082
+        },
+        "velocity_mps": {
+          "n": 12,
+          "p50": 0.9761406346187674,
+          "p95": 1.6115422195809996,
+          "max": 2.303478431227105
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 25,
+              "p50": 0.12095051974598689,
+              "p95": 0.463990356188176,
+              "max": 0.48499909165937777
+            },
+            "0.5": {
+              "n": 25,
+              "p50": 0.8939554305526319,
+              "p95": 1.2083671918603187,
+              "max": 1.2938190524628153
+            },
+            "1.0": {
+              "n": 25,
+              "p50": 1.4576102135800764,
+              "p95": 2.2672075735887174,
+              "max": 2.2672075735887174
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 111,
+              "p50": 1.4420964460783436,
+              "p95": 2.579375590087631,
+              "max": 2.664903376516896
+            },
+            "0.5": {
+              "n": 111,
+              "p50": 1.5184801845952514,
+              "p95": 2.797839536957198,
+              "max": 2.8999088670655344
+            },
+            "1.0": {
+              "n": 111,
+              "p50": 2.2880627060072998,
+              "p95": 3.068845806145059,
+              "max": 3.1855416689192224
+            }
+          }
+        }
+      },
+      "stationary_s": 0.788,
+      "first_track_host_s": 1.1674023580053472,
+      "latency_ms": {
+        "n": 231,
+        "50": 10.102,
+        "95": 20.886,
+        "99": 22.497,
+        "100": 24.091
+      }
+    },
+    {
+      "name": "looksplit",
+      "exit": 0,
+      "classification": "qualified_smoke",
+      "qualified": true,
+      "passed": true,
+      "error": null,
+      "initial_actor": [
+        7.4,
+        1.0
+      ],
+      "actor_release": true,
+      "fixture": "line",
+      "seed": 83,
+      "camera_seed": 83,
+      "incidents": 0,
+      "contact_s": 0.0,
+      "clearance_m": 0.098359125359341,
+      "pickups": {
+        "available": 6,
+        "final": 5,
+        "duration_s": 8.0,
+        "t25_s": 3.436,
+        "t50_s": 3.676,
+        "t80_s": 4.2,
+        "t90_s": null,
+        "t100_s": null,
+        "at5s": 5,
+        "at10s": null,
+        "at15s": null,
+        "at30s": null,
+        "marginal_pps": [
+          1.0,
+          0.0
+        ],
+        "search_reason_s": 3.58,
+        "search_before_complete_s": 3.58,
+        "tail_after_90_s": null
+      },
+      "timing": {
+        "snapshots": 230,
+        "instrumented": 230,
+        "missed": 22,
+        "calls": 94,
+        "grid_ms": {
+          "n": 230,
+          "50": 0.0,
+          "95": 20.832099005929194,
+          "99": 46.157298995240126,
+          "100": 49.963427998591214
+        },
+        "deferred": {},
+        "timing": {
+          "navigation_ms": {
+            "n": 230,
+            "50": 6.0382669980754144,
+            "95": 33.866680998471566,
+            "99": 59.91293200349901,
+            "100": 67.60516099893721
+          },
+          "tracking_ms": {
+            "n": 230,
+            "50": 1.4011719977133907,
+            "95": 2.7803910052170977,
+            "99": 3.674753002997022,
+            "100": 7.664081997063477
+          },
+          "inference_ms": {
+            "n": 230,
+            "50": 0.799508998170495,
+            "95": 3.1585079996148124,
+            "99": 4.551427002297714,
+            "100": 6.896520004374906
+          }
+        }
+      },
+      "nav": {
+        "n": 230,
+        "50": 6.0382669980754144,
+        "95": 33.866680998471566,
+        "99": 59.91293200349901,
+        "100": 67.60516099893721
+      },
+      "config": {
+        "simulation": {
+          "FRC_SIM_FRESH_PERCEPTION": "1",
+          "FRC_SIM_FRESH": "1",
+          "FRC_SIM_VISIBILITY": null,
+          "FRC_SIM_ROUTE_BUDGET": "1",
+          "FRC_SIM_KEEP": null,
+          "FRC_SIM_LOOK": "1",
+          "FRC_SIM_SPLIT_YAW": "30",
+          "FRC_SIM_REAR": "0",
+          "FRC_SIM_REAR_HFOV": null
+        },
+        "evidence": "full",
+        "limited_jit": true
+      },
+      "actors": 1,
+      "tracking": {
+        "observation_m": {
+          "n": 58,
+          "p50": 0.2633544811338632,
+          "p95": 0.900771163271963,
+          "max": 1.1229916195852283
+        },
+        "filtered_m": {
+          "n": 58,
+          "p50": 0.19277311896432278,
+          "p95": 0.3888681005925934,
+          "max": 0.43226826887645053
+        },
+        "velocity_mps": {
+          "n": 54,
+          "p50": 0.39904908893248375,
+          "p95": 1.254047545597716,
+          "max": 1.62592603489342
+        },
+        "recorded_forecast_m": {
+          "recent": {
+            "0.0": {
+              "n": 100,
+              "p50": 0.2126457104435901,
+              "p95": 0.45455146183242723,
+              "max": 0.7302389288497063
+            },
+            "0.5": {
+              "n": 100,
+              "p50": 0.34676137011784813,
+              "p95": 1.5313473641114732,
+              "max": 1.7985771395220012
+            },
+            "1.0": {
+              "n": 100,
+              "p50": 1.2661117021416004,
+              "p95": 2.74267396899327,
+              "max": 2.9498292323561377
+            }
+          },
+          "older": {
+            "0.0": {
+              "n": 139,
+              "p50": 3.585989543150037,
+              "p95": 7.94449421271972,
+              "max": 7.988611084154789
+            },
+            "0.5": {
+              "n": 134,
+              "p50": 5.494736085553231,
+              "p95": 7.943842306945941,
+              "max": 7.988611084154789
+            },
+            "1.0": {
+              "n": 119,
+              "p50": 6.527424560756164,
+              "p95": 7.952598546321029,
+              "max": 7.988611084154789
+            }
+          }
+        }
+      },
+      "stationary_s": 1.264,
+      "first_track_host_s": 7.031005225144327e-06,
+      "latency_ms": {
+        "n": 225,
+        "50": 11.056,
+        "95": 20.228,
+        "99": 21.885,
+        "100": 32.681
+      }
+    }
+  ]
+}

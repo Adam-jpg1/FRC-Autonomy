@@ -133,7 +133,7 @@ def run(args):
         if os.environ.get("FRC_SIM_SESSION"):
             wait("runner session identity", lambda: session.get() == os.environ["FRC_SIM_SESSION"], 5)
         first_beat = beat.get()
-        fresh = os.environ.get("FRC_SIM_FRESH") == "1"
+        fresh = os.environ.get("FRC_SIM_FRESH_PERCEPTION") == "1"
         result["fresh_perception"] = fresh
         if not fresh:
             wait("new perception decision", lambda: beat.get() > max(0, first_beat), 25)

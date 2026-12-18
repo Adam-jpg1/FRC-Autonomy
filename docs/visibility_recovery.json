@@ -1,0 +1,138 @@
+{
+  "baseline_visibility": "f03f2a522db2028029be24cd2e289cebdecbdd84",
+  "python": "3.12.14",
+  "numpy": "2.5.5",
+  "samples": 60,
+  "stress": 60,
+  "seed": 7447,
+  "milliseconds": {
+    "fixed_single": {
+      "original": {
+        "p50": 4.098528,
+        "p95": 5.7622272,
+        "p99": 6.201145849999999,
+        "max": 6.423685
+      },
+      "current": {
+        "p50": 1.8776465,
+        "p95": 3.71501215,
+        "p99": 4.421624129999998,
+        "max": 4.800341
+      }
+    },
+    "fixed_batch": {
+      "original": {
+        "p50": 75.0853055,
+        "p95": 96.37180814999999,
+        "p99": 116.18519370999988,
+        "max": 136.005141
+      },
+      "current": {
+        "p50": 6.669351,
+        "p95": 10.8765685,
+        "p99": 11.747691439999995,
+        "max": 12.612799
+      }
+    },
+    "fixed_tactical": {
+      "original": {
+        "p50": 94.36231000000001,
+        "p95": 106.56809494999999,
+        "p99": 111.68572683999999,
+        "max": 114.77858
+      },
+      "current": {
+        "p50": 13.3573245,
+        "p95": 16.717900599999993,
+        "p99": 21.91522247999999,
+        "max": 23.938762
+      }
+    },
+    "varied_single": {
+      "original": {
+        "p50": 3.518269,
+        "p95": 4.7021653,
+        "p99": 5.04063922,
+        "max": 5.076418
+      },
+      "current": {
+        "p50": 1.614137,
+        "p95": 1.97214285,
+        "p99": 2.427868469999999,
+        "max": 2.591869
+      }
+    },
+    "varied_batch": {
+      "original": {
+        "p50": 67.42625100000001,
+        "p95": 82.72708954999999,
+        "p99": 90.39978973999997,
+        "max": 95.616637
+      },
+      "current": {
+        "p50": 8.4862305,
+        "p95": 12.16079715,
+        "p99": 13.856555369999988,
+        "max": 15.921471
+      }
+    },
+    "varied_tactical": {
+      "original": {
+        "p50": 90.5536495,
+        "p95": 106.77501855,
+        "p99": 121.75712612999999,
+        "max": 125.127143
+      },
+      "current": {
+        "p50": 13.161728499999999,
+        "p95": 21.873923399999995,
+        "p99": 33.14658386999995,
+        "max": 42.38351
+      }
+    }
+  },
+  "caps": 4440,
+  "decisions": 120,
+  "allocation_probe": {
+    "fixed": {
+      "original": {
+        "queries": 24,
+        "builds": 24,
+        "hits": 0,
+        "retained_masks": 1,
+        "mask_bytes": 9120,
+        "retained_traced_bytes": 13208,
+        "peak_traced_bytes": 469216
+      },
+      "current": {
+        "queries": 24,
+        "builds": 3,
+        "hits": 21,
+        "retained_masks": 3,
+        "mask_bytes": 27360,
+        "retained_traced_bytes": 122056,
+        "peak_traced_bytes": 568448
+      }
+    },
+    "varied": {
+      "original": {
+        "queries": 24,
+        "builds": 24,
+        "hits": 0,
+        "retained_masks": 1,
+        "mask_bytes": 8880,
+        "retained_traced_bytes": 12728,
+        "peak_traced_bytes": 472864
+      },
+      "current": {
+        "queries": 24,
+        "builds": 4,
+        "hits": 20,
+        "retained_masks": 4,
+        "mask_bytes": 36480,
+        "retained_traced_bytes": 37544,
+        "peak_traced_bytes": 478768
+      }
+    }
+  }
+}

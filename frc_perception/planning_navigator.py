@@ -124,6 +124,7 @@ class PlanningNavigator:
         self.search_density = {}
         self.geometry = geometry
         self.clock = clock
+        self._route_deadline = math.inf
         #: kind -> measured crossing speed; anything else is impassable.
         self.terrain_limits: Dict[str, float] = {
             k: float(v) for k, v in (cfg.terrain_crossing_speed_mps or {}).items()
@@ -238,12 +239,19 @@ class PlanningNavigator:
         robot_tracks: Sequence[Track],
         now: float,
     ) -> DesiredMotion:
+        # One monotonic deadline for all grid searches, including recovery.
+        # Cooperative only: mandatory safety checks always run to completion.
+        self._cycle_start = self.clock()
+        self._route_deadline = (self._cycle_start + min(self.cfg.max_plan_time_s, self.cfg.planning_deadline_s)
+                                if self.cfg.shared_route_budget else math.inf)
+        self._plans_before = self.plans_total
         dt = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
         self._last_time = now
         # K7: the robot's MEASURED velocity (DriveState/Speeds) when the
         # pose stream carries it.  Under Option A PathPlanner drives, so
         # the Jetson's last command is not the robot's speed.
         measured = getattr(pose_estimate, "velocity_field", None) if pose_estimate.valid else None
+        self._measured_xy = None if measured is None else tuple(measured[:2])
         self._measured_speed = 0.0 if measured is None else math.hypot(measured[0], measured[1])
         self._hold_ctx = None
         if not hasattr(self, "_hold_commit"):
@@ -254,6 +262,7 @@ class PlanningNavigator:
             "candidates": [], "selected": None, "obstacles": [],
             "plan": None, "replan_reason": "", "follower": None,
             "planning_ms": 0.0, "deadline_missed": False,
+            "route_budget": {"calls": 0, "deferred": [], "grid_ms": 0.0},
         }
         # Our stopping envelope from the speed we last commanded: we keep it for
         # the assumed latency, then brake at max_decel (both stated assumptions).
@@ -339,7 +348,6 @@ class PlanningNavigator:
             from .swerve import traffic_options
             candidates = traffic_options(self, pose, candidates, robot_tracks, now)
         cycle_started = self.clock()
-        plans_before = self.plans_total
         selected, replan_reason = self._select(pose, candidates, obstacles, now)
         pending = getattr(self, "_pending_replan", "")
         if pending and replan_reason:
@@ -350,12 +358,6 @@ class PlanningNavigator:
         decision["replan_reason"] = replan_reason
         if replan_reason and self.last_route_hysteresis:
             decision["route_hysteresis"] = self.last_route_hysteresis
-        decision["plans_this_cycle"] = self.plans_total - plans_before
-        if self.plans_total > plans_before:
-            self.cycle_plan_times_s.append(cycle_plan_s)
-            if cycle_plan_s > self.cfg.planning_deadline_s:
-                self.deadline_misses += 1
-                decision["deadline_missed"] = True
         decision["candidates"] = [c.as_dict() for c in candidates]
 
         if selected is None:
@@ -989,9 +991,7 @@ class PlanningNavigator:
             extra.append(CircleObstacle(x, y, r + cfg.unseen_guard_margin_m, t.track_id, "lost"))
         result = self._grid_plan((pose.x, pose.y), (selected.x, selected.y), list(obstacles) + extra,
                                    kind=selected.kind, goal_tolerance_m=selected.tolerance_m, max_expansions=cfg.max_expansions,
-                                   deadline_s=cfg.max_plan_time_s)
-        self.plans_total += 1
-        self.plan_times_s.append(result.plan_time_s)
+                                   purpose="lost_detour")
         if not result.ok:
             return None
         path = [(pose.x, pose.y)] + [tuple(p) for p in result.path[1:]]
@@ -1100,11 +1100,24 @@ class PlanningNavigator:
                 out.append(CircleObstacle(t.x, t.y, robot_radius(t, self.cfg), t.track_id, "observed"))
         return out
 
-    def _grid_plan(self, start, goal, obstacles, kind=None, **kw) -> PlanResult:
+    def _grid_plan(self, start, goal, obstacles, *, purpose, kind=None, **kw) -> PlanResult:
+        budget = self.last_decision.get("route_budget")
+        remaining = self._route_deadline - self.clock()
+        if remaining <= 0.0:
+            if budget is not None:
+                budget["deferred"].append(purpose)
+            return PlanResult(False, reason="planning_budget_exceeded")
+        kw["deadline_s"] = min(remaining, kw.get("deadline_s", self.cfg.max_plan_time_s))
         kw.setdefault("start_obstacles", getattr(self, "_start_obstacles", None))
         if kind == "search_point":
             kw.setdefault("escape_ratio", self.cfg.search_escape_min_outward_ratio)
-        return self.planner.plan(start, goal, obstacles, **kw)
+        result = self.planner.plan(start, goal, obstacles, **kw)
+        self.plans_total += 1
+        self.plan_times_s.append(result.plan_time_s)
+        if budget is not None:
+            budget["calls"] += 1
+            budget["grid_ms"] += result.plan_time_s * 1000.0
+        return result
 
     def moving_now(self, robot_tracks: Sequence[Track], now: float) -> List[CircleObstacle]:
         """Moving robots at their current estimated position (no sweep)."""
@@ -1121,9 +1134,7 @@ class PlanningNavigator:
                                    if o.track_id in {r.track_id for r in moving_robots(self.cfg, robot_tracks, now)}]
         result = self._grid_plan((pose.x, pose.y), (target.x, target.y), swept,
                                    goal_tolerance_m=target.tolerance_m, max_expansions=self.cfg.max_expansions,
-                                   deadline_s=self.cfg.max_plan_time_s)
-        self.plans_total += 1
-        self.plan_times_s.append(result.plan_time_s)
+                                   purpose="crossing_detour")
         return list(result.path) if result.ok else None
 
     # -- candidates ----------------------------------------------------------
@@ -1258,17 +1269,16 @@ class PlanningNavigator:
             # wall buffer and normal robot/structure clearance.
             start, end = (pose.x, pose.y), (c.x, c.y)
             safe = self._wall_leg(start, end, obstacles)
+            self.plans_total += 1
             result = PlanResult(safe, [start,end] if safe else [], reason="" if safe else "wall_clearance",
                                 length_m=math.dist(start,end))
         else:
             result = self._grid_plan(
-                (pose.x, pose.y), (c.x, c.y), obstacles, kind=c.kind,
+                (pose.x, pose.y), (c.x, c.y), obstacles, kind=c.kind, purpose=c.kind,
                 goal_tolerance_m=0. if c.sweep else c.tolerance_m,
                 max_expansions=self.cfg.max_expansions,
                 deadline_s=max(budget_left, 0.0),
             )
-        self.plans_total += 1
-        self.plan_times_s.append(result.plan_time_s)
         c.planned = True
         c.feasible = result.ok
         if result.ok:
@@ -1372,6 +1382,7 @@ class PlanningNavigator:
         started = self.clock()
         best: Optional[Candidate] = None
         best_result: Optional[PlanResult] = None
+        current_result: Optional[PlanResult] = None
         planned = 0
         ordered = sorted(candidates, key=lambda c: (c is not current, -c.desirability))
         for c in ordered:
@@ -1380,20 +1391,23 @@ class PlanningNavigator:
             if planned >= cfg.max_candidates_planned:
                 c.rejected = "not_planned:candidate_limit"
                 continue
-            budget_left = cfg.max_plan_time_s - (self.clock() - started)
+            budget_left = min(self._route_deadline, started + cfg.max_plan_time_s) - self.clock()
             if budget_left <= 0:
                 c.rejected = "not_planned:planning_time_budget"
+                self.last_decision["route_budget"]["deferred"].append(c.kind)
                 continue
             result = self._plan_to(pose, c, obstacles, budget_left)
             planned += 1
             if not result.ok:
                 continue
+            if c is current:
+                current_result = result
             if best is None or (c.score or 0.0) > (best.score or 0.0):
                 best, best_result = c, result
 
         # Hysteresis: keep the current target unless the best one is clearly
         # better AND we have held the current one long enough.
-        if current is not None and current.feasible and best is not None and best is not current:
+        if current_result is not None and best is not None and best is not current:
             held = now - self._target_since
             if held < cfg.target_min_dwell_s or (best.score or 0) < (current.score or 0) + cfg.target_switch_margin:
                 best.rejected = (
@@ -1401,11 +1415,22 @@ class PlanningNavigator:
                     f" < {cfg.target_switch_margin}, held {held:.2f}s)"
                 )
                 best = current
-                best_result = None  # re-plan stored below
-        if best is not None and best_result is None:
-            best_result = self._plan_to(pose, best, obstacles, cfg.max_plan_time_s)
-            if not best_result.ok:
-                best = None
+                best_result = current_result
+
+        # A periodic refresh can be deferred only for an identical target
+        # whose existing path passed this tick's clearance checks. Leave
+        # _last_plan_time unchanged so we retry on the next tick.
+        if (best is None and valid and current is not None
+                and current.rejected in ("not_planned:planning_time_budget",
+                                         "no_route:planning_budget_exceeded", "no_route:planning_timeout")
+                and (current.key, current.x, current.y, current.final_heading) ==
+                    (self.active.target.key, self.active.target.x, self.active.target.y,
+                     self.active.target.final_heading)):
+            current.selected = current.feasible = True
+            current.rejected = ""
+            self.last_route_hysteresis = {"kept_plan_id": self.active.plan_id,
+                                          "why": "periodic refresh deferred by route deadline"}
+            return current, replan_reason
 
         self._last_plan_time = now
         if best is None:
@@ -1479,7 +1504,7 @@ class PlanningNavigator:
         started = self.clock()
         result = self._grid_plan((pose.x, pose.y), (fuel.x, fuel.y), obstacles, kind="search_point",
                                  goal_tolerance_m=reach, max_expansions=cfg.max_expansions,
-                                 deadline_s=cfg.max_plan_time_s)
+                                 purpose="stage")
         decision = self.last_decision
         decision["planning_ms"] = decision.get("planning_ms", 0.0) + (self.clock() - started) * 1000.0
         if not result.ok or not result.path:
@@ -1660,8 +1685,7 @@ class PlanningNavigator:
             without = [o for o in obstacles if o.track_id != t.track_id]
             r = self._grid_plan((pose.x, pose.y), (target.x, target.y), without,
                                   goal_tolerance_m=target.tolerance_m, max_expansions=cfg.max_expansions,
-                                  deadline_s=cfg.max_plan_time_s)
-            self.plans_total += 1
+                                  purpose="counterfactual")
             if r.ok:
                 disputed = (t, r)
                 break
@@ -1706,8 +1730,7 @@ class PlanningNavigator:
         best = None
         for _, x, y, face in cands[:cfg.viewpoint_max_candidates]:
             r = self._grid_plan((pose.x, pose.y), (x, y), obstacles, goal_tolerance_m=0.15,
-                                  max_expansions=cfg.max_expansions, deadline_s=cfg.max_plan_time_s)
-            self.plans_total += 1
+                                  max_expansions=cfg.max_expansions, purpose="viewpoint")
             if not r.ok:
                 continue
             last = r.path[-2] if len(r.path) >= 2 else (pose.x, pose.y)
@@ -1720,7 +1743,9 @@ class PlanningNavigator:
         if best is None:
             rec["options"].append({"name": "drive to a viewpoint", "time_s": None,
                                    "why": "no reachable spot sees its last position"})
-            rec["why"] = "waiting: no reachable viewpoint"
+            rec["why"] = ("waiting: viewpoint search budget exhausted"
+                          if "viewpoint" in decision["route_budget"]["deferred"]
+                          else "waiting: no reachable viewpoint")
             self._vp = None
             return None
         t_go, x, y, face, r = best
@@ -2212,8 +2237,7 @@ class PlanningNavigator:
             for o in feas[:max(0, int(cfg.keep_moving_route_checks))]:
                 r = self._grid_plan(o["_end"], (route_target[0], route_target[1]), obs_all,
                                     goal_tolerance_m=0.3, max_expansions=cfg.max_expansions,
-                                    deadline_s=cfg.max_plan_time_s)
-                self.plans_total += 1
+                                    purpose="keep_moving")
                 o["route_from_end"] = bool(r.ok)
                 if r.ok:
                     o["score"] = round(o["score"] + 1.5, 3)
@@ -2342,7 +2366,8 @@ class PlanningNavigator:
                 age = now - self.search_visits.get(i, -math.inf)
                 regions.append((-min(age, 60.0), math.hypot(x - pose.x, y - pose.y), x, y, i))
             targets = [(x, y, 0.8, f"explore:{i}") for _, _, x, y, i in sorted(regions)[:1]] + targets
-        pvx, pvy, _ = self._last_cmd
+        # A veto clears the request immediately, but the chassis can still slide.
+        pvx, pvy = getattr(self, "_measured_xy", None) or self._last_cmd[:2]
         started = self.clock()
         choice = tp.choose((pose.x, pose.y, pose.theta), (pvx, pvy), robots,
                            [(t[0], t[1], t[2]) for t in targets], self.direction_speed_cap)
@@ -2389,6 +2414,15 @@ class PlanningNavigator:
     def _emit(self, decision: Dict[str, Any], motion: DesiredMotion, now: float) -> DesiredMotion:
         motion = self._hold_guard(decision, motion, now)
         motion = self._keep_moving(decision, motion, now)
+        if "route_budget" in decision:
+            elapsed = self.clock() - self._cycle_start
+            self._route_deadline = math.inf
+            decision["navigation_ms"] = elapsed * 1000.0
+            decision["plans_this_cycle"] = self.plans_total - self._plans_before
+            decision["deadline_missed"] = elapsed > self.cfg.planning_deadline_s
+            if decision["plans_this_cycle"] or decision["route_budget"]["deferred"]:
+                self.cycle_plan_times_s.append(elapsed)
+                self.deadline_misses += int(decision["deadline_missed"])
         decision["terrain"] = self.last_terrain
         decision["terrain_limits"] = dict(self.terrain_limits)
         if motion.hard_stop or motion.translation_inhibited:

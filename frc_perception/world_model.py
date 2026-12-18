@@ -1106,8 +1106,15 @@ class WorldModel:
             track = state.track
             # Restart the motion history: samples from before the gap would
             # fit a velocity across it.
-            px, py = track.predict(obs.timestamp, cfg.reacquire_window_s)
-            track.x, track.y = px, py
+            # The long extrapolation is an identity hypothesis only. Blending
+            # it into the first measured position after a blind gap offsets
+            # collision occupancy by up to half the gate at default alpha.
+            track.x, track.y = obs.x_field_m, obs.y_field_m
+            track.vx = track.vy = track.turn_rate = 0.0
+            track.velocity_valid = False
+            track.velocity_sigma = math.inf
+            state.last_valid_fit = state.last_full = None
+            state.velocities.clear()
             state.samples.clear()
             state.extents.clear()
             self._states[tid] = state
@@ -1141,6 +1148,10 @@ class WorldModel:
             state.samples.clear()
             state.samples.extend(moved_samples)
             track.vx, track.vy = c * track.vx - s * track.vy, s * track.vx + c * track.vy
+            # Turn rate compares velocity directions in the same frame.
+            if dth and state.velocities:
+                state.velocities = deque((t, c * vx - s * vy, s * vx + c * vy)
+                                         for t, vx, vy in state.velocities)
             moved += 1
         return moved
 
@@ -1180,6 +1191,9 @@ class WorldModel:
             track.velocity_valid = False
             track.velocity_span_s = 0.0
             track.velocity_sigma = math.inf
+            track.turn_rate = 0.0
+            state.velocities.clear()
+            state.last_valid_fit = None
         # Identity memory relies on the track's motion in the old frame.
         self._dormant.clear()
         if moved:

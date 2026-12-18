@@ -1062,6 +1062,8 @@ class NavigationConfig:
     max_expansions: int = 40000
     #: A per-cycle planning-time deadline; misses are counted and reported.
     planning_deadline_s: float = 0.020
+    #: Experimental shared cutoff. Long blocked routes can starve recovery.
+    shared_route_budget: bool = False
     #: Replan at least this often even if nothing changed...
     replan_period_s: float = 0.5
     #: ...and never more often than this, except on an obstruction.

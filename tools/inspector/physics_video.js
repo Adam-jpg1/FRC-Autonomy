@@ -3,13 +3,14 @@ const {chromium}=require("playwright");
 const fs=require("node:fs"), path=require("node:path"), os=require("node:os");
 const {pathToFileURL}=require("node:url"), {execFileSync}=require("node:child_process");
 (async()=>{
-  const [pageFile,output]=process.argv.slice(2);
+  const [pageFile,output,view="drive"]=process.argv.slice(2);
+  if(!["drive","field"].includes(view))throw Error("Expected drive or field");
   const frames=fs.mkdtempSync(path.join(os.tmpdir(),"inspector-frames-"));
   const browser=await chromium.launch();
   try {
     const page=await browser.newPage({viewport:{width:1024,height:576}});
     const errors=[];page.on("pageerror",e=>errors.push(e));
-    await page.goto(pathToFileURL(path.resolve(pageFile)).href+"#t=0");
+    await page.goto(pathToFileURL(path.resolve(pageFile)).href+"#t=0&view="+view);
     const end=await page.evaluate(()=>window.__inspector.S.header.clock_samples.at(-1)[1]);
     for(let i=0;i<Math.ceil(end*30);i++){
       await page.evaluate(t=>window.__inspector.frameAtPhysics(t),i/30);

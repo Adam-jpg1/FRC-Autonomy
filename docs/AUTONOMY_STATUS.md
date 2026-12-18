@@ -1,6 +1,32 @@
 # Team 7447 autonomy checkpoint
 
-Resume on [autonomy-engineering-takeover](https://github.com/Adam-jpg1/FRC-Autonomy/tree/autonomy-engineering-takeover). This checkpoint adds storage controls to implementation 5cd92ae5af7b26d989d89877404214f030d8921e. Its parent 92dcf15 extends Phase 3 d987dc6. Use the branch tip for the storage changes. No local branch, evidence archive or model weights are required for the synthetic camera simulation. Hardware activation stays disabled.
+Resume on [autonomy-performance-recovery](https://github.com/Adam-jpg1/FRC-Autonomy/tree/autonomy-performance-recovery). Based on f03f2a522db2028029be24cd2e289cebdecbdd84. Hardware activation remains disabled.
+
+## Performance recovery checkpoint
+
+**Navigation has failed acceptance.** [Measurements](recovery_trials.json) and [microbenchmarks](visibility_recovery.json) are separate. See [benchmark methodology](AUTONOMY_BENCHMARKS.md) for details. The independent audit ZIP was unavailable. Tests here compare the checked-in ancestor directly with an independently implemented optimization.
+
+* Phase 0 separates visibility TTL from process startup, records simulation settings, distinguishes sampled safety from smoke status, and adds post-run evidence modes. Nine sequential Java/MapleSim motion/coverage runs used eight physics seconds, synthetic cameras, seed 83 and camera seed 83. All qualified for timing. Five passed smoke, four met strict acceptance. Eight sampled incidents in five trials remain unclassified. No conclusions about preventability from onset alone.
+* Phase 1 keeps all 22 Java patches unchanged. Python tactical recovery now uses measured field velocity when present. Mirrored synthetic ±2 m/s lateral slides invalidate the straight 3.5 m/s candidate that a zero request would have allowed. Java still projects measured speed onto the requested direction. No new takeover or hardware measurements.
+* Phase 2 removes redundant visibility and cost calculations, fixes dormant-track position blending and rotates turn history with corrected poses. The noiseless 2.8 s occlusion test reduced a 0.70 m reappearance error below 1e-8 m. A 90° pose correction no longer invents a 5.236 rad/s turn. Reacquisition requires a new observation. Unseen returns remain hazardous.
+* Phase 3 strategies remain unchanged pending collision acceptance. One five-actor trial picked up 16 pieces in eight seconds with contact. No demonstrated throughput gain or hardware result.
+* Python 3.10 passed 1,206 tests with three skips after gating the experimental grid cutoff. Python 3.12 NTCore passed 3/3. Bridge smoke and offline 27/27 passed. Both generated replays passed clock controls. Pristine Java passed 123/126 and patched Java 160/163. The same FieldTargetsTest, RobustShotModelTest and ShotEvaluatorFixtureParityTest assertions failed in both. Patch reconstruction matched the tree below.
+
+| Trial | Pickups | Episodes | Overlap s | Min clearance m | Navigation p95 ms |
+|---|---:|---:|---:|---:|---:|
+| f03f2a5 front | 0 | 2 | .520 | −.007 | 19.83 |
+| Front repeat | 0 | 1 | .800 | −.012 | 22.25 |
+| Front with look | 0 | 1 | .624 | −.004 | 24.15 |
+| f03f2a5 split | 5 | 0 | 0 | .216 | 41.16 |
+| Split repeat | 5 | 0 | 0 | .082 | 41.39 |
+| Split with look | 5 | 0 | 0 | .098 | 33.87 |
+| Dense, split, five actors, tactical escape | 16 | 2 | .716 | −.027 | 39.56 |
+| Earlier front development run | 0 | 2 | .648 | −.012 | 22.53 |
+| Earlier split development run | 5 | 0 | 0 | .194 | 32.26 |
+
+The first two development runs (front and split in JSON) preceded the cost-field rewrite and flag separation, with shared route budget and one-second visibility lifetime. The repeats (front2 and split2) used fast evidence. Reference trials used the current harness with the reviewed perception checkout. Reference route counters are unavailable. Look means the existing optional turn toward capped travel, not a general hazard scan. There is one run per treatment. No causal timing or safety gain is established. In the first front run at 4.36 host seconds the command requested rotation with zero translation, the last track was near the far edge and contact began at 4.40 s. Before the second onset at 7.21 s there were no actor observations in the preceding three seconds. The crowd trial missed 94 planning deadlines in 209 cycles. Route p95 there was 9.68 ms while navigation reached 39.56 ms. Splitting the cameras advanced first tracking from 1.26 s to 0.02 s in the development pair, at the expense of rear coverage.
+
+Use the crossing function below with `FRC_SIM_ROUTE_BUDGET=1` and `FRC_SIM_FRESH=1` for candidate trials. Add `FRC_SIM_LOOK=1` for look and `FRC_SIM_SPLIT_YAW=30` for split. For reference use `--jetson-repo` with a separate f03f2a5 checkout containing the same map and welded layout. For crowd use benchmark.CROWD instead of [benchmark.CROSS], fixture dense, split and FRC_SIM_KEEP=1. Keep the cutoff off for ordinary use. Fresh launch previously changed the visibility lifetime. HTML regeneration alone took 0.366–0.398 s on three trials, small compared with 15.4–17.6 s launcher wall time. No persistent-worker speedup is claimed.
 
 ## Current implementation and phase gates
 
@@ -18,7 +44,7 @@ Read [architecture](AUTONOMY_ARCHITECTURE.md), [receiver contract](RECEIVER_CONT
 | 7 | Existing simulation defender is a test actor. | Selectable competitive defensive strategy and legality unverified. No new defensive authority. |
 | 8 | [Migration guide](AUTONOMY_NEXT_SEASON.md) and synthetic alternate field, footprint and piece tests | A second season has not been exercised end to end. |
 
-## Evidence at the implementation checkpoint
+## Historical evidence at the takeover checkpoint
 
 [Machine-readable crossing results](crossing_audit.json) retain all 15 eight-second attempts. All met timing bounds, nine passed smoke and ten had contact, totaling 13 debounced incidents. A smoke pass alone does not qualify a run. Each row below uses only fresh starts. Error columns are medians of per-trial medians. Latencies are medians of trial p95 values in milliseconds. Stationary time includes legitimate stops.
 
@@ -39,7 +65,7 @@ Two synthetic 70° cameras at ±30° detected lateral traffic earlier. This trad
 Use Linux or WSL with Git identity configured for git am, JDK 17, Python 3.12 with venv, and access to the Gradle and vendor repositories. Python 3.10 is the perception regression environment. Keep build and trial folders on the Linux filesystem.
 
 ```bash
-git clone -b autonomy-engineering-takeover https://github.com/Adam-jpg1/FRC-Autonomy.git
+git clone -b autonomy-performance-recovery https://github.com/Adam-jpg1/FRC-Autonomy.git
 git clone https://github.com/ronin7447/2026-rebuilt.git
 cd FRC-Autonomy
 git -C ../2026-rebuilt worktree add --detach ../takeover-team c2ba38a0694f364879c63880ed584896c09a12b6
@@ -66,7 +92,7 @@ actor=$(PYTHONPATH=scripts/sim "$PY" -c 'import benchmark,json; print(json.dumps
 run_crossing() {
   local label=$1
   shift
-  FRC_SIM_ACTOR_GO=1 "$PY" scripts/run_full_sim.py --team-repo "$TEAM" --nt direct \
+  FRC_SIM_FRESH=1 FRC_SIM_ACTOR_GO=1 "$PY" scripts/run_full_sim.py --team-repo "$TEAM" --nt direct \
     --limited-jit --execution motion --coverage --trace-execution --fixture line \
     --actors "$actor" --sample-20ms --settle --sync-reset --fresh-perception \
     --physics-duration --seconds 8 --out "out-cross/$label" "$@"

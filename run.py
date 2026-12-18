@@ -619,6 +619,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfg.navigation.collection.continuity = os.environ.get("FRC_SIM_STABLE") == "1"
         cfg.navigation.collection.refine = os.environ.get("FRC_SIM_REFINE") == "1"
         cfg.navigation.collection.swerve = os.environ.get("FRC_SIM_SWERVE") == "1"
+        cfg.navigation.shared_route_budget = os.environ.get("FRC_SIM_ROUTE_BUDGET") == "1"
         if os.environ.get("FRC_SIM_KEEP") == "1":
             cfg.navigation.keep_moving = True
         # Phase 1 execution experiment (simulation only): publish the bounded

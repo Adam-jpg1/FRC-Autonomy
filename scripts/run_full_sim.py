@@ -16,6 +16,15 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def perception_settings(env, fresh):
+    # FRC_SIM_FRESH is a duration consumed by run.py, including for old revisions.
+    env["FRC_SIM_FRESH_PERCEPTION"] = str(int(fresh))
+    return {k: env.get(k) for k in (
+        "FRC_SIM_FRESH_PERCEPTION", "FRC_SIM_FRESH", "FRC_SIM_VISIBILITY",
+        "FRC_SIM_ROUTE_BUDGET", "FRC_SIM_KEEP", "FRC_SIM_LOOK",
+        "FRC_SIM_SPLIT_YAW", "FRC_SIM_REAR", "FRC_SIM_REAR_HFOV")}
+
+
 def stop(process):
     try:
         os.killpg(process.pid, signal.SIGTERM)
@@ -62,6 +71,8 @@ def main():
     fault.add_argument("--stall-bridge", action="store_true", help="pause bridge forwarding for 600 ms")
     p.add_argument("--no-decision-log", action="store_true")
     p.add_argument("--compare", type=Path, help="previous trial folder with replay.html")
+    p.add_argument("--evidence", choices=("fast", "diagnostic", "full"), default="full",
+                   help="gzip decisions, retain raw decisions, or render inspector. Failures render automatically.")
     p.add_argument("--video", action="store_true", help="record inspector with Playwright after shutdown")
     p.add_argument("--fixture", choices=["standard", "single", "wall", "empty", *FUEL], default="standard")
     p.add_argument("--out", required=True, type=Path)
@@ -131,7 +142,7 @@ def main():
     if a.fresh_perception and (a.motion or a.nt != "direct" or not a.sync_reset
                                or env.get("FRC_SIM_ACTOR_GO") != "1"):
         p.error("--fresh-perception requires direct sensor mode, --sync-reset and FRC_SIM_ACTOR_GO=1")
-    env["FRC_SIM_FRESH"] = str(int(a.fresh_perception))
+    settings = perception_settings(env, a.fresh_perception)
     # Older revisions write to their own default directory. Copy only the
     # new log whose monotonic interval overlaps this trial.
     default_logs = jetson / "logs/decisions"
@@ -140,7 +151,7 @@ def main():
     if a.limited_jit:
         env.setdefault("JAVA_TOOL_OPTIONS", "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC")
         env.setdefault("OPENBLAS_NUM_THREADS", "1")
-    (a.out / "runtime.json").write_text(json.dumps({"limited_jit": "TieredStopAtLevel=1" in env.get("JAVA_TOOL_OPTIONS", "")}))
+    (a.out / "runtime.json").write_text(json.dumps({"simulation": settings, "evidence": a.evidence, "limited_jit": "TieredStopAtLevel=1" in env.get("JAVA_TOOL_OPTIONS", "")}))
     with contextlib.ExitStack() as cleanup:
         def start(name, cmd, cwd=jetson):
             log = cleanup.enter_context((a.out / (name + ".log")).open("w"))
@@ -243,6 +254,15 @@ def main():
                     if any(abs(json.loads(line)["t"] - start_time) < .1 for line in stream):
                         (a.out / "decisions").mkdir(exist_ok=True)
                         shutil.copy2(log, a.out / "decisions")
+        if a.evidence != "full" and not (a.video or a.compare):
+            from sim.acceptance import evaluate
+            verdict = evaluate(a.out, trial.returncode)
+            if verdict["classification"] == "qualified_smoke" and not trial.returncode:
+                if a.evidence == "fast":
+                    from sim.benchmark_storage import compress
+                    for log in (a.out / "decisions").glob("*.jsonl"):
+                        compress(log)
+                return trial.returncode
         page = a.out / "replay.html"
         subprocess.run([a.perception_python, ROOT / "scripts/sim/replay.py", report, "--out", page,
                         *(["--compare", a.compare, "--physics-compare"] if a.compare else [])], check=True, timeout=90)

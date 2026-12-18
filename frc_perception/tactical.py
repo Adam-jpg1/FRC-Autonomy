@@ -147,21 +147,44 @@ class CostToGo:
                 return np.full(self.free.shape, np.inf)
             k = int(np.argmin((fi - i) ** 2 + (fj - j) ** 2))
             i, j = int(fi[k]), int(fj[k])
-        d = np.full(self.free.shape, np.inf)
-        d[i, j] = 0.0
+        # A permanent one-cell halo prevents wraparound when applying
+        # flat contiguous stencil slices. Every pass still uses only the
+        # previous costs. Equal-cost neighbours need just one addition.
+        stride = self.ny + 2
+        d = np.full((self.nx + 2, stride), np.inf)
+        d[i + 1, j + 1] = 0.0
+        walls = np.ones_like(d, dtype=bool)
+        walls[1:-1, 1:-1] = ~free
+        walls = walls.ravel()[stride + 1:-stride - 1]
         r, diag = self.res, self.res * math.sqrt(2.0)
-        moves = ((1, 0, r), (-1, 0, r), (0, 1, r), (0, -1, r),
-                 (1, 1, diag), (1, -1, diag), (-1, 1, diag), (-1, -1, diag))
+        def views(buffer):
+            flat = buffer.ravel()
+            start = stride + 1
+            def shifted(offset):
+                index = start + offset
+                return flat[index:index + walls.size]
+            axial = tuple(shifted(k) for k in (-stride, stride, -1, 1))
+            diagonal = tuple(shifted(k) for k in (-stride-1, stride+1, -stride+1, stride-1))
+            return buffer, shifted(0), axial, diagonal
+
+        current, following = views(d), views(d.copy())
+        temp = np.empty(walls.shape)
         for _ in range(4 * (self.nx + self.ny)):
-            new = d.copy()
-            for a, b, c in moves:
-                src = d[max(-a, 0):self.nx - max(a, 0), max(-b, 0):self.ny - max(b, 0)]
-                dst = new[max(a, 0):self.nx - max(-a, 0), max(b, 0):self.ny - max(-b, 0)]
-                np.minimum(dst, src + c, out=dst)
-            new[~free] = np.inf
-            if np.array_equal(new, d):
+            _, old, axial, diagonal = current
+            dst = following[1]
+            for neighbours, out, cost in ((axial, dst, r), (diagonal, temp, diag)):
+                a, b, c, e = neighbours
+                np.minimum(a, b, out=out)
+                np.minimum(out, c, out=out)
+                np.minimum(out, e, out=out)
+                out += cost
+            np.minimum(dst, temp, out=dst)
+            np.minimum(dst, old, out=dst)
+            dst[walls] = np.inf
+            if np.array_equal(dst, old):
                 break
-            d = new
+            current, following = following, current
+        d = current[0][1:-1, 1:-1]
         if blocked is None:
             if len(self._cache) > 32:
                 self._cache.clear()
@@ -401,7 +424,7 @@ class TacticalPlanner:
                 # map (keep-out buffers we may slide along); on the robot map
                 # an end inside a robot's disc keeps its depth penalty below.
                 there = grid.at(d, ex, ey) if discs_now else grid.at_or_near(d, ex, ey)
-                if discs_now:
+                if discs_now and not np.isfinite(there).all():
                     # Ends still inside a robot's inflated disc: static
                     # distance plus how deep inside they are, so getting out
                     # of the disc counts as progress.

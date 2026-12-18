@@ -33,7 +33,8 @@ covers the unknown.  Nothing here ever raises a speed.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -116,6 +117,9 @@ class VisibilityMap:
         ys = (np.arange(self.ny) + 0.5) * c
         self._cx, self._cy = np.meshgrid(xs, ys, indexing="ij")
         self.cameras: List[CameraCone] = []
+        self._updates = 0
+        self._mask_key = None
+        self._masks = {}
         self.updated: Optional[float] = None
 
     # ------------------------------------------------------------- update
@@ -145,13 +149,13 @@ class VisibilityMap:
             seen |= mask
             stamp = now if cam.capture_time is None else cam.capture_time
             np.maximum(self.last_seen, stamp, out=self.last_seen, where=mask)
-        self._updates = getattr(self, "_updates", 0) + 1
+        self._updates += 1
         return seen
 
     def clear(self) -> None:
         """Forget everything (pose reset / relocalisation)."""
         self.last_seen[:] = -np.inf
-        self._updates = getattr(self, "_updates", 0) + 1
+        self._updates += 1
 
     # -------------------------------------------------------------- query
 
@@ -173,21 +177,28 @@ class VisibilityMap:
         unobserved slivers (beside the camera cone, just ahead of our bumper)
         cannot hide a robot, so they do not limit speed.
         """
-        key = (x, y, heading, half_length_m, half_width_m, robot_half_side_m, now, window_m,
-               int(getattr(self, "_updates", 0)))
-        memo = getattr(self, "_mask_memo", None)
-        if memo is not None and memo[0] == key:
-            return memo[1]
-        out = self._possible_robot_mask_uncached(x, y, heading, half_length_m, half_width_m,
-                                                 robot_half_side_m, now, window_m)
-        self._mask_memo = (key, out)
-        return out
+        c = self.cfg.cell_m
+        # Keep the original crop exactly. Even a one-cell extension can
+        # change which hidden centres fit at the edge of the window.
+        bounds = (max(0, int((x - window_m) / c)), min(self.nx, int((x + window_m) / c) + 1),
+                  max(0, int((y - window_m) / c)), min(self.ny, int((y + window_m) / c) + 1))
+        key = (x, y, heading, half_length_m, half_width_m, robot_half_side_m, now,
+               self._updates, c, self.cfg.fresh_s)
+        if key != self._mask_key:
+            self._masks.clear()
+            self._mask_key = key
+        if bounds not in self._masks:
+            mask = self._possible_robot_mask_uncached(x, y, heading, half_length_m,
+                                                       half_width_m, robot_half_side_m, now, bounds)
+            if len(self._masks) >= 8:
+                del self._masks[next(iter(self._masks))]
+            self._masks[bounds] = mask
+        return self._masks[bounds]
 
     def _possible_robot_mask_uncached(self, x, y, heading, half_length_m, half_width_m,
-                                      robot_half_side_m, now, window_m):
+                                      robot_half_side_m, now, bounds):
         c = self.cfg.cell_m
-        i0 = max(0, int((x - window_m) / c)); i1 = min(self.nx, int((x + window_m) / c) + 1)
-        j0 = max(0, int((y - window_m) / c)); j1 = min(self.ny, int((y + window_m) / c) + 1)
+        i0, i1, j0, j1 = bounds
         cx, cy = self._cx[i0:i1, j0:j1], self._cy[i0:i1, j0:j1]
         unknown = (now - self.last_seen[i0:i1, j0:j1]) > self.cfg.fresh_s
         # Our own footprint (plus half a cell of rounding) is known: no robot there.
@@ -199,15 +210,20 @@ class VisibilityMap:
         pad = int(math.ceil(robot_half_side_m * math.sqrt(2) / c)) + 1
         u = np.zeros((unknown.shape[0] + 2 * pad, unknown.shape[1] + 2 * pad), dtype=bool)
         u[pad:-pad, pad:-pad] = unknown
-        possible = np.zeros_like(u)
+        # Both operands have a known-zero border. Erosion cannot add
+        # centres outside the crop, so shifted views suffice for both passes.
+        possible = np.zeros_like(unknown)
+        centres = np.zeros_like(u)
+        hide = centres[pad:-pad, pad:-pad]
         for angle in _ORIENTATIONS:
-            # Hidden centres: the whole square fits in unknown space (shrunk
-            # by half a cell for rounding); occupancy: those centres grown by
-            # the full square (plus half a cell).
-            hide = _erode(u, _square(robot_half_side_m / c - 0.5, angle))
+            hide[:] = unknown
+            for rows, cols in _shifts(pad, robot_half_side_m / c - 0.5, angle):
+                hide &= u[rows, cols]
             if hide.any():
-                possible |= _dilate(hide, _square(robot_half_side_m / c, angle))
-        return possible[pad:-pad, pad:-pad], i0, j0
+                possible |= hide
+                for rows, cols in _shifts(pad, robot_half_side_m / c, angle):
+                    possible |= centres[rows, cols]
+        return possible, i0, j0
 
     def observed_distance(self, x: float, y: float, direction: float, half_width_m: float,
                           front_m: float, now: float, heading: float = 0.0,
@@ -225,15 +241,18 @@ class VisibilityMap:
         ux, uy = math.cos(direction), math.sin(direction)
         px, py = -uy, ux
         lateral = np.linspace(-half_width_m, half_width_m, max(3, int(2 * half_width_m / step) + 1))
-        d = 0.0
-        while d < cfg.horizon_m:
-            s = front_m + d + step
+        # Preserve repeated addition and operation order at cell boundaries.
+        distances = _distances(step, cfg.horizon_m)
+        for start in range(0, len(distances), 64):
+            batch = distances[start:start + 64]
+            s = front_m + batch[:, None] + step
             i = ((x + ux * s + px * lateral) / cfg.cell_m).astype(int) - i0
             j = ((y + uy * s + py * lateral) / cfg.cell_m).astype(int) - j0
             inside = (i >= 0) & (i < possible.shape[0]) & (j >= 0) & (j < possible.shape[1])
-            if inside.any() and np.any(possible[i[inside], j[inside]]):
-                return d
-            d += step
+            inside[inside] = possible[i[inside], j[inside]]
+            hit = inside.any(axis=1)
+            if hit.any():
+                return float(batch[hit.argmax()])
         return cfg.horizon_m
 
     def speed_cap(self, x: float, y: float, vx: float, vy: float, half_length_m: float,
@@ -276,32 +295,21 @@ def _square(half_cells: float, angle: float):
     return out or [(0, 0)]
 
 
-def _disc(radius_cells: float):
-    r = max(0, int(math.floor(radius_cells)))
-    return [(a, b) for a in range(-r, r + 1) for b in range(-r, r + 1)
-            if a * a + b * b <= radius_cells * radius_cells + 1e-9] or [(0, 0)]
+@lru_cache(maxsize=32)
+def _shifts(pad, half_cells, angle):
+    # pad exceeds every offset, so negative stops work for any crop.
+    return tuple((slice(pad + a, a - pad), slice(pad + b, b - pad))
+                 for a, b in _square(half_cells, angle) if a or b)
 
 
-def _shift(m: np.ndarray, a: int, b: int, fill: bool) -> np.ndarray:
-    out = np.full_like(m, fill)
-    xs = slice(max(a, 0), m.shape[0] + min(a, 0)); xd = slice(max(-a, 0), m.shape[0] + min(-a, 0))
-    ys = slice(max(b, 0), m.shape[1] + min(b, 0)); yd = slice(max(-b, 0), m.shape[1] + min(-b, 0))
-    out[xd, yd] = m[xs, ys]
-    return out
-
-
-def _erode(m: np.ndarray, disc) -> np.ndarray:
-    out = m.copy()
-    for a, b in disc:
-        out &= _shift(m, a, b, False)
-    return out
-
-
-def _dilate(m: np.ndarray, disc) -> np.ndarray:
-    out = m.copy()
-    for a, b in disc:
-        out |= _shift(m, a, b, False)
-    return out
+@lru_cache(maxsize=8)
+def _distances(step, horizon):
+    samples = []
+    d = 0.0
+    while d < horizon:
+        samples.append(d)
+        d += step
+    return np.asarray(samples)
 
 
 def camera_cones(cameras, pose, ranging_max_m: float, active: Optional[set] = None,
